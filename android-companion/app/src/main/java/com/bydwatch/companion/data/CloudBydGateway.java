@@ -544,6 +544,16 @@ public class CloudBydGateway implements BydGateway {
     }
 
     @Override
+    public synchronized boolean setSeatClimate(String vin, String chairType,
+                                               int driverHeatUi, int driverVentUi,
+                                               int passengerHeatUi, int passengerVentUi,
+                                               int steeringWheelHeatWireState) throws Exception {
+        syncConfigToClient();
+        return client != null && client.setSeatClimate(vin, chairType, driverHeatUi, driverVentUi,
+                passengerHeatUi, passengerVentUi, steeringWheelHeatWireState);
+    }
+
+    @Override
     public synchronized CloudCapabilities fetchCapabilities(String vin) throws Exception {
         syncConfigToClient();
         if (client == null || vin == null || vin.trim().isEmpty()) {
@@ -847,11 +857,20 @@ public class CloudBydGateway implements BydGateway {
         int seatHeatRaw = vi.optInt("mainSeatHeatState", -1);
         int driverSeatLevel = (seatHeatRaw >= 1 && seatHeatRaw <= 3) ? (seatHeatRaw - 1) : 0;
 
+        int seatVentRaw = vi.optInt("mainSeatVentilationState", -1);
+        int driverSeatVentLevel = (seatVentRaw >= 1 && seatVentRaw <= 3) ? (seatVentRaw - 1) : 0;
+        int copilotHeatRaw = vi.optInt("copilotSeatHeatState", -1);
+        int passengerSeatHeatLevel = (copilotHeatRaw >= 1 && copilotHeatRaw <= 3) ? (copilotHeatRaw - 1) : 0;
+        int copilotVentRaw = vi.optInt("copilotSeatVentilationState", -1);
+        int passengerSeatVentLevel = (copilotVentRaw >= 1 && copilotVentRaw <= 3) ? (copilotVentRaw - 1) : 0;
+        int steeringWheelHeatWireState = vi.optInt("steeringWheelHeatState", 1) == -1 ? 1 : 3;
+
         boolean canWin = caps == null
                 || caps.supports(CloudCapabilities.Feature.WINDOWS_CLOSE)
                 || caps.supports(CloudCapabilities.Feature.WINDOWS_OPEN_VENT);
         boolean canBat = caps != null && caps.supports(CloudCapabilities.Feature.BATTERY_HEAT);
         boolean canSeat = caps != null && caps.supports(CloudCapabilities.Feature.SEAT_DRIVER);
+        boolean canPassSeat = caps != null && caps.supports(CloudCapabilities.Feature.SEAT_PASSENGER);
 
         String resolvedModel = configStore != null ? configStore.getVehicleName() : VehicleSummary.DEFAULT_MODEL_NAME;
         List<VehicleSummary> cars = configStore != null ? configStore.getVehicles() : Collections.emptyList();
@@ -925,7 +944,12 @@ public class CloudBydGateway implements BydGateway {
                 .tirePressuresKpa(lfKpa, rfKpa, lrKpa, rrKpa)
                 .batteryHeatOn(batHeatOn)
                 .driverSeatLevel(driverSeatLevel)
+                .driverSeatVentLevel(driverSeatVentLevel)
+                .passengerSeatHeatLevel(passengerSeatHeatLevel)
+                .passengerSeatVentLevel(passengerSeatVentLevel)
+                .steeringWheelHeatWireState(steeringWheelHeatWireState)
                 .capabilities(canWin, canBat, canSeat)
+                .canPassengerSeatClimate(canPassSeat)
                 .manualAc(manualAc)
                 .acPreset(liveTempGear, liveFanLevel, liveWindMode)
                 .units(uDist, uTemp, uPres)

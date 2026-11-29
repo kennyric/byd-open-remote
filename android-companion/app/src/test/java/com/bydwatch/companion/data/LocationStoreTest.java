@@ -12,6 +12,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -122,6 +123,25 @@ public class LocationStoreTest {
         store.recordNowForTesting(status(-5.420600, 105.269650, now - 60L, 196.0), "test");
 
         assertFalse(store.isDriving("VIN1234567890"));
+    }
+
+    @Test
+    public void vinsWithPingsReturnsEachCarOnceInsideTheWindow() {
+        Application app = RuntimeEnvironment.getApplication();
+        LocationStore store = LocationStore.get(app);
+        store.resetForTesting();
+
+        long now = System.currentTimeMillis() / 1000L;
+        store.recordNowForTesting(
+                status(-5.420587, 105.269643, now - 600L, null).toBuilder().vin("VIN_A").build(), "test");
+        store.recordNowForTesting(
+                status(-5.430587, 105.279643, now - 300L, null).toBuilder().vin("VIN_A").build(), "test");
+        store.recordNowForTesting(
+                status(-5.440587, 105.289643, now - 200L, null).toBuilder().vin("VIN_B").build(), "test");
+
+        List<String> vins = store.vinsWithPings(now - 900L, now);
+        assertEquals(Arrays.asList("VIN_A", "VIN_B"), vins);
+        assertTrue(store.vinsWithPings(now + 100L, now + 200L).isEmpty());
     }
 
     @Test

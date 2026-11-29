@@ -93,6 +93,14 @@
     <string name="btn_close_windows">Tutup Kaca</string>
     <string name="btn_bat_heat">Pemanas Bat</string>
     <string name="btn_seat_heat">Kursi Hangat</string>
+    <string name="btn_seat_vent">Ventilasi Kursi</string>
+    <string name="btn_seat_vent_level">Ventilasi Kursi: %1$s</string>
+    <string name="label_seat_ventilation">Ventilasi Kursi</string>
+    <string name="seat_driver">Pengemudi</string>
+    <string name="seat_passenger">Penumpang</string>
+    <string name="seat_level_off">Mati</string>
+    <string name="seat_level_low">Rendah</string>
+    <string name="seat_level_high">Tinggi</string>
 
     <string name="label_vehicle_health">Kondisi Kendaraan &amp; Tekanan Ban (TPMS)</string>
     <string name="label_car_location">Lokasi Mobil</string>
@@ -138,6 +146,13 @@
     <string name="label_alerts_toggle">Peringatan Pintar (Belum Dikunci / Terbuka / Selesai Cas)</string>
     <string name="label_verbose_logs_toggle">Log Telemetri Ekstra (Kode Status Mentah)</string>
     <string name="label_hide_extra_controls">Sembunyikan Kontrol Ekstra (Kaca / Pemanas)</string>
+    <string name="pref_cat_general">Umum &amp; Perjalanan</string>
+    <string name="pref_cat_controls">Kontrol &amp; Iklim</string>
+    <string name="pref_cat_widgets">Widget &amp; Kombo</string>
+    <string name="pref_cat_security">Keamanan</string>
+    <string name="pref_cat_diagnostics">Diagnostik &amp; Lanjutan</string>
+    <string name="pref_hide_seat_vent_title">Sembunyikan Ventilasi Kursi</string>
+    <string name="pref_hide_seat_vent_desc">Sembunyikan Ventilasi Kursi di Beranda &amp; Popup AC</string>
     <string name="label_watch_edition">Edisi Aplikasi Jam:</string>
     <string name="label_widget_sync_freq">Sinkron Otomatis Widget</string>
     <string name="label_widget_battery_style">Gaya Widget 4×2 / 4×3</string>
@@ -665,6 +680,7 @@
     <string name="journeys_row_time_fmt">%1$s → %2$s</string>
     <string name="journeys_row_names_fmt">%1$s → %2$s</string>
     <string name="journeys_row_stats">%1$d km · %2$d mnt · %3$d titik</string>
+    <string name="journeys_filter_all">Semua Mobil</string>
     <string name="map_journeys">Perjalanan</string>
     <string name="crash_log_copied">Log crash disalin ke clipboard</string>
     <string name="timelapse_preparing">Menyiapkan video</string>

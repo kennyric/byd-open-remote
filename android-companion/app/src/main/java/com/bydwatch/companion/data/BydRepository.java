@@ -742,6 +742,52 @@ public class BydRepository {
                     String msg = nextLevel == 0 ? "Seat off" : (nextLevel == 2 ? "Seat high" : "Seat low");
                     return WatchProtocol.ok(cmd.id, cmd.action, msg, enrichedStatus(prevFor(vin)));
                 }
+                case WatchProtocol.ACTION_SEAT_VENT: {
+                    gateway.verifyControlPassword(vin);
+                    VehicleStatus prev = prevFor(vin);
+                    int driverHeat = prev != null ? prev.driverSeatLevel : 0;
+                    int driverVent = prev != null ? prev.driverSeatVentLevel : 0;
+                    int passHeat = prev != null ? prev.passengerSeatHeatLevel : 0;
+                    int passVent = prev != null ? prev.passengerSeatVentLevel : 0;
+                    int steeringWire = prev != null ? prev.steeringWheelHeatWireState : 3;
+                    int nextLevel = (cmd.level >= 0 && cmd.level <= 2)
+                            ? cmd.level
+                            : ((driverVent + 1) % 3);
+                    boolean ok = gateway.setSeatClimate(
+                            vin, "1", driverHeat, nextLevel, passHeat, passVent, steeringWire);
+                    if (!ok) {
+                        return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to update seat climate"));
+                    }
+                    if (prev != null) {
+                        storeStatusFor(vin, prev.toBuilder().driverSeatVentLevel(nextLevel).build());
+                    }
+                    String msg = nextLevel == 0 ? "Seat vent off"
+                            : (nextLevel == 2 ? "Seat vent high" : "Seat vent low");
+                    return WatchProtocol.ok(cmd.id, cmd.action, msg, enrichedStatus(prevFor(vin)));
+                }
+                case WatchProtocol.ACTION_PASSENGER_SEAT_VENT: {
+                    gateway.verifyControlPassword(vin);
+                    VehicleStatus prev = prevFor(vin);
+                    int driverHeat = prev != null ? prev.driverSeatLevel : 0;
+                    int driverVent = prev != null ? prev.driverSeatVentLevel : 0;
+                    int passHeat = prev != null ? prev.passengerSeatHeatLevel : 0;
+                    int passVent = prev != null ? prev.passengerSeatVentLevel : 0;
+                    int steeringWire = prev != null ? prev.steeringWheelHeatWireState : 3;
+                    int nextLevel = (cmd.level >= 0 && cmd.level <= 2)
+                            ? cmd.level
+                            : ((passVent + 1) % 3);
+                    boolean ok = gateway.setSeatClimate(
+                            vin, "2", driverHeat, driverVent, passHeat, nextLevel, steeringWire);
+                    if (!ok) {
+                        return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to update seat climate"));
+                    }
+                    if (prev != null) {
+                        storeStatusFor(vin, prev.toBuilder().passengerSeatVentLevel(nextLevel).build());
+                    }
+                    String msg = nextLevel == 0 ? "Passenger seat vent off"
+                            : (nextLevel == 2 ? "Passenger seat vent high" : "Passenger seat vent low");
+                    return WatchProtocol.ok(cmd.id, cmd.action, msg, enrichedStatus(prevFor(vin)));
+                }
                 case WatchProtocol.ACTION_SWITCH_CAR: {
                     String targetVin = cmd.vin;
                     if (targetVin == null || targetVin.isEmpty()) {

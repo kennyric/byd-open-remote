@@ -214,6 +214,7 @@ public class MainActivity extends AppCompatActivity {
     private View layoutPopupFanControl;
     private TextView tvPopupFanLevel;
     private View layoutPopupVentControl;
+    private View layoutPopupSeatVentControl;
     private MaterialButton btnPopupVentBody;
     private MaterialButton btnPopupVentBodyFeet;
     private MaterialButton btnPopupVentFeet;
@@ -222,6 +223,12 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnPopupAcTimer20;
     private MaterialButton btnPopupAcTimer25;
     private MaterialButton btnPopupAcTimer30;
+    private MaterialButton btnDriverVentOff;
+    private MaterialButton btnDriverVentLow;
+    private MaterialButton btnDriverVentHigh;
+    private MaterialButton btnPassVentOff;
+    private MaterialButton btnPassVentLow;
+    private MaterialButton btnPassVentHigh;
     private Button btnPopupApply;
     private Button btnLights;
     private Button btnHorn;
@@ -229,6 +236,9 @@ public class MainActivity extends AppCompatActivity {
     private View layoutAlertControls;
     private View layoutComfortRow1;
     private View layoutComfortRow2;
+    private View layoutComfortRow3;
+    private View layoutDriverSeatVent;
+    private View layoutPassengerSeatVent;
     private View layoutHealthPanel;
     private Button btnEditHomeLayout;
     private Button btnPrefsEditHomeLayout;
@@ -236,6 +246,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnCloseWindows;
     private Button btnBatHeat;
     private Button btnSeatHeat;
+    private Button btnSeatVent;
     private View layoutVehicleCarousel;
     private HorizontalScrollView scrollVehicle;
     private LinearLayout layoutVehicleCards;
@@ -307,9 +318,30 @@ public class MainActivity extends AppCompatActivity {
     private boolean updatingHideExtraSwitch = false;
     private SwitchCompat switchManualAc;
     private SwitchCompat switchHideExtraControls;
+    private SwitchCompat switchHideSeatVentilation;
     private SwitchCompat switchSmartAlerts;
     private SwitchCompat switchSingleFlightAction;
     private SwitchCompat switchVerboseLogs;
+    private View prefCatGeneralHeader;
+    private View prefCatGeneralBody;
+    private TextView tvPrefCatGeneralSummary;
+    private TextView tvPrefCatGeneralChev;
+    private View prefCatControlsHeader;
+    private View prefCatControlsBody;
+    private TextView tvPrefCatControlsSummary;
+    private TextView tvPrefCatControlsChev;
+    private View prefCatWidgetsHeader;
+    private View prefCatWidgetsBody;
+    private TextView tvPrefCatWidgetsSummary;
+    private TextView tvPrefCatWidgetsChev;
+    private View prefCatSecurityHeader;
+    private View prefCatSecurityBody;
+    private TextView tvPrefCatSecuritySummary;
+    private TextView tvPrefCatSecurityChev;
+    private View prefCatDiagnosticsHeader;
+    private View prefCatDiagnosticsBody;
+    private TextView tvPrefCatDiagnosticsSummary;
+    private TextView tvPrefCatDiagnosticsChev;
     private MaterialButtonToggleGroup toggleBiometricScope;
     private boolean updatingBiometricScopeUi = false;
     private View layoutBiometricOptions;
@@ -694,6 +726,7 @@ public class MainActivity extends AppCompatActivity {
         layoutAlertControls = findViewById(R.id.layoutAlertControls);
         layoutComfortRow1 = findViewById(R.id.layoutComfortRow1);
         layoutComfortRow2 = findViewById(R.id.layoutComfortRow2);
+        layoutComfortRow3 = findViewById(R.id.layoutComfortRow3);
         layoutHealthPanel = findViewById(R.id.layoutHealthPanel);
         btnEditHomeLayout = findViewById(R.id.btnEditHomeLayout);
         btnPrefsEditHomeLayout = findViewById(R.id.btnPrefsEditHomeLayout);
@@ -701,6 +734,7 @@ public class MainActivity extends AppCompatActivity {
         btnCloseWindows = findViewById(R.id.btnCloseWindows);
         btnBatHeat = findViewById(R.id.btnBatHeat);
         btnSeatHeat = findViewById(R.id.btnSeatHeat);
+        btnSeatVent = findViewById(R.id.btnSeatVent);
         layoutVehicleCarousel = findViewById(R.id.layoutVehicleCarousel);
         scrollVehicle = findViewById(R.id.scrollVehicle);
         layoutVehicleCards = findViewById(R.id.layoutVehicleCards);
@@ -808,6 +842,27 @@ public class MainActivity extends AppCompatActivity {
         toggleAppLanguage = findViewById(R.id.toggleAppLanguage);
         switchManualAc = findViewById(R.id.switchManualAc);
         switchHideExtraControls = findViewById(R.id.switchHideExtraControls);
+        switchHideSeatVentilation = findViewById(R.id.switchHideSeatVentilation);
+        prefCatGeneralHeader = findViewById(R.id.prefCatGeneralHeader);
+        prefCatGeneralBody = findViewById(R.id.prefCatGeneralBody);
+        tvPrefCatGeneralSummary = findViewById(R.id.tvPrefCatGeneralSummary);
+        tvPrefCatGeneralChev = findViewById(R.id.tvPrefCatGeneralChev);
+        prefCatControlsHeader = findViewById(R.id.prefCatControlsHeader);
+        prefCatControlsBody = findViewById(R.id.prefCatControlsBody);
+        tvPrefCatControlsSummary = findViewById(R.id.tvPrefCatControlsSummary);
+        tvPrefCatControlsChev = findViewById(R.id.tvPrefCatControlsChev);
+        prefCatWidgetsHeader = findViewById(R.id.prefCatWidgetsHeader);
+        prefCatWidgetsBody = findViewById(R.id.prefCatWidgetsBody);
+        tvPrefCatWidgetsSummary = findViewById(R.id.tvPrefCatWidgetsSummary);
+        tvPrefCatWidgetsChev = findViewById(R.id.tvPrefCatWidgetsChev);
+        prefCatSecurityHeader = findViewById(R.id.prefCatSecurityHeader);
+        prefCatSecurityBody = findViewById(R.id.prefCatSecurityBody);
+        tvPrefCatSecuritySummary = findViewById(R.id.tvPrefCatSecuritySummary);
+        tvPrefCatSecurityChev = findViewById(R.id.tvPrefCatSecurityChev);
+        prefCatDiagnosticsHeader = findViewById(R.id.prefCatDiagnosticsHeader);
+        prefCatDiagnosticsBody = findViewById(R.id.prefCatDiagnosticsBody);
+        tvPrefCatDiagnosticsSummary = findViewById(R.id.tvPrefCatDiagnosticsSummary);
+        tvPrefCatDiagnosticsChev = findViewById(R.id.tvPrefCatDiagnosticsChev);
         switchSmartAlerts = findViewById(R.id.switchSmartAlerts);
         switchSingleFlightAction = findViewById(R.id.switchSingleFlightAction);
         switchVerboseLogs = findViewById(R.id.switchVerboseLogs);
@@ -925,6 +980,9 @@ public class MainActivity extends AppCompatActivity {
             if (switchHideExtraControls != null) {
                 switchHideExtraControls.setChecked(configStore.isHideExtraControls());
             }
+            if (switchHideSeatVentilation != null) {
+                switchHideSeatVentilation.setChecked(configStore.isHideSeatVentilation());
+            }
             updateExtraControlsVisibility();
             int intervalMin = configStore.getWidgetSyncIntervalMinutes();
             syncIntervalUnitHours = intervalMin >= 60 && intervalMin % 60 == 0;
@@ -942,6 +1000,7 @@ public class MainActivity extends AppCompatActivity {
             updateWidgetStyleUi(configStore.getWidgetStyle());
             updateAppLanguageUi(configStore.getAppLanguage());
         }
+        updatePreferenceCategorySummaries();
         updateClimateControlsUi();
         updateUnitButtons();
         updateWatchTargetLabel();
@@ -1455,6 +1514,9 @@ public class MainActivity extends AppCompatActivity {
         if (btnSeatHeat != null) {
             btnSeatHeat.setOnClickListener(v -> dispatchSingleHomeAction(WidgetSlotConfig.SINGLE_SEAT_HEAT));
         }
+        if (btnSeatVent != null) {
+            btnSeatVent.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_SEAT_VENT, -1));
+        }
         if (btnRefreshGarage != null) {
             btnRefreshGarage.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_STATUS, -1));
         }
@@ -1544,6 +1606,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 updateClimateControlsUi();
                 logMessage("Manual AC mode (Atto 1) " + (isChecked ? "enabled" : "disabled") + ".");
+                updatePreferenceCategorySummaries();
             });
         }
         if (switchHideExtraControls != null) {
@@ -1553,7 +1616,38 @@ public class MainActivity extends AppCompatActivity {
                     configStore.setHideExtraControls(isChecked);
                 }
                 updateExtraControlsVisibility();
+                updatePreferenceCategorySummaries();
             });
+        }
+        if (switchHideSeatVentilation != null) {
+            switchHideSeatVentilation.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (configStore != null) {
+                    configStore.setHideSeatVentilation(isChecked);
+                }
+                updateExtraControlsVisibility();
+                updateClimatePopupUi();
+                updatePreferenceCategorySummaries();
+            });
+        }
+        if (prefCatGeneralHeader != null) {
+            prefCatGeneralHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatGeneralBody, tvPrefCatGeneralChev));
+        }
+        if (prefCatControlsHeader != null) {
+            prefCatControlsHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatControlsBody, tvPrefCatControlsChev));
+        }
+        if (prefCatWidgetsHeader != null) {
+            prefCatWidgetsHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatWidgetsBody, tvPrefCatWidgetsChev));
+        }
+        if (prefCatSecurityHeader != null) {
+            prefCatSecurityHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatSecurityBody, tvPrefCatSecurityChev));
+        }
+        if (prefCatDiagnosticsHeader != null) {
+            prefCatDiagnosticsHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatDiagnosticsBody, tvPrefCatDiagnosticsChev));
         }
         if (switchSmartAlerts != null) {
             switchSmartAlerts.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -1561,6 +1655,7 @@ public class MainActivity extends AppCompatActivity {
                     configStore.setAlertsEnabled(isChecked);
                     logMessage("Smart alerts " + (isChecked ? "enabled" : "disabled") + ".");
                 }
+                updatePreferenceCategorySummaries();
             });
         }
         if (switchSingleFlightAction != null) {
@@ -1571,6 +1666,7 @@ public class MainActivity extends AppCompatActivity {
                         setVehicleActionInFlight(false);
                     }
                 }
+                updatePreferenceCategorySummaries();
             });
         }
         if (switchVerboseLogs != null) {
@@ -1579,6 +1675,7 @@ public class MainActivity extends AppCompatActivity {
                     configStore.setVerboseLogsEnabled(isChecked);
                     logMessage("Extra telemetry logs " + (isChecked ? "enabled" : "disabled") + ".");
                 }
+                updatePreferenceCategorySummaries();
             });
         }
         if (toggleBiometricScope != null) {
@@ -2032,6 +2129,7 @@ public class MainActivity extends AppCompatActivity {
         layoutPopupFanControl = popupView.findViewById(R.id.layoutFanControl);
         tvPopupFanLevel = popupView.findViewById(R.id.tvFanLevel);
         layoutPopupVentControl = popupView.findViewById(R.id.layoutVentControl);
+        layoutPopupSeatVentControl = popupView.findViewById(R.id.layoutSeatVentControl);
         btnPopupVentBody = popupView.findViewById(R.id.btnVentBody);
         btnPopupVentBodyFeet = popupView.findViewById(R.id.btnVentBodyFeet);
         btnPopupVentFeet = popupView.findViewById(R.id.btnVentFeet);
@@ -2041,6 +2139,15 @@ public class MainActivity extends AppCompatActivity {
         btnPopupAcTimer25 = popupView.findViewById(R.id.btnAcTimer25);
         btnPopupAcTimer30 = popupView.findViewById(R.id.btnAcTimer30);
         btnPopupApply = popupView.findViewById(R.id.btnClimateApply);
+
+        layoutDriverSeatVent = popupView.findViewById(R.id.layoutDriverSeatVent);
+        layoutPassengerSeatVent = popupView.findViewById(R.id.layoutPassengerSeatVent);
+        btnDriverVentOff = popupView.findViewById(R.id.btnDriverVentOff);
+        btnDriverVentLow = popupView.findViewById(R.id.btnDriverVentLow);
+        btnDriverVentHigh = popupView.findViewById(R.id.btnDriverVentHigh);
+        btnPassVentOff = popupView.findViewById(R.id.btnPassVentOff);
+        btnPassVentLow = popupView.findViewById(R.id.btnPassVentLow);
+        btnPassVentHigh = popupView.findViewById(R.id.btnPassVentHigh);
 
         Button btnMinus = popupView.findViewById(R.id.btnTempMinus);
         Button btnPlus = popupView.findViewById(R.id.btnTempPlus);
@@ -2085,6 +2192,27 @@ public class MainActivity extends AppCompatActivity {
         if (btnPopupAcTimer30 != null) {
             btnPopupAcTimer30.setOnClickListener(v -> selectAcDuration(30));
         }
+        if (btnDriverVentOff != null) {
+            btnDriverVentOff.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_SEAT_VENT, -1, null, 0));
+        }
+        if (btnDriverVentLow != null) {
+            btnDriverVentLow.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_SEAT_VENT, -1, null, 1));
+        }
+        if (btnDriverVentHigh != null) {
+            btnDriverVentHigh.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_SEAT_VENT, -1, null, 2));
+        }
+        if (btnPassVentOff != null) {
+            btnPassVentOff.setOnClickListener(v ->
+                    executeWatchAction(WatchProtocol.ACTION_PASSENGER_SEAT_VENT, -1, null, 0));
+        }
+        if (btnPassVentLow != null) {
+            btnPassVentLow.setOnClickListener(v ->
+                    executeWatchAction(WatchProtocol.ACTION_PASSENGER_SEAT_VENT, -1, null, 1));
+        }
+        if (btnPassVentHigh != null) {
+            btnPassVentHigh.setOnClickListener(v ->
+                    executeWatchAction(WatchProtocol.ACTION_PASSENGER_SEAT_VENT, -1, null, 2));
+        }
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(popupView)
@@ -2120,6 +2248,7 @@ public class MainActivity extends AppCompatActivity {
         layoutPopupFanControl = null;
         tvPopupFanLevel = null;
         layoutPopupVentControl = null;
+        layoutPopupSeatVentControl = null;
         btnPopupVentBody = null;
         btnPopupVentBodyFeet = null;
         btnPopupVentFeet = null;
@@ -2129,6 +2258,14 @@ public class MainActivity extends AppCompatActivity {
         btnPopupAcTimer25 = null;
         btnPopupAcTimer30 = null;
         btnPopupApply = null;
+        layoutDriverSeatVent = null;
+        layoutPassengerSeatVent = null;
+        btnDriverVentOff = null;
+        btnDriverVentLow = null;
+        btnDriverVentHigh = null;
+        btnPassVentOff = null;
+        btnPassVentLow = null;
+        btnPassVentHigh = null;
     }
 
     private void adjustTargetTemp(int delta) {
@@ -2254,6 +2391,10 @@ public class MainActivity extends AppCompatActivity {
                 json.put("vin", vinOverride.trim());
             }
             if (WatchProtocol.ACTION_SEAT_HEAT.equals(action) && level >= 0) {
+                json.put("level", level);
+            }
+            if ((WatchProtocol.ACTION_SEAT_VENT.equals(action)
+                    || WatchProtocol.ACTION_PASSENGER_SEAT_VENT.equals(action)) && level >= 0) {
                 json.put("level", level);
             }
         } catch (JSONException e) {
@@ -2425,6 +2566,7 @@ public class MainActivity extends AppCompatActivity {
             }
             setVehicleControlEnabled(btnBatHeat, enabled && (lastStatus == null || lastStatus.canBatteryHeat));
             setVehicleControlEnabled(btnSeatHeat, enabled && (lastStatus == null || lastStatus.canSeatClimate));
+            setVehicleControlEnabled(btnSeatVent, enabled && (lastStatus == null || lastStatus.canSeatClimate));
             setContainerControlsEnabled(layoutHomeCustomGrid, enabled);
             setContainerControlsEnabled(layoutCombosContainer, enabled);
             if (enabled) {
@@ -2568,6 +2710,8 @@ public class MainActivity extends AppCompatActivity {
         if (WatchProtocol.ACTION_BATTERY_HEAT_ON.equals(action)) return "Battery Heat On";
         if (WatchProtocol.ACTION_BATTERY_HEAT_OFF.equals(action)) return "Battery Heat Off";
         if (WatchProtocol.ACTION_SEAT_HEAT.equals(action)) return "Seat Heat";
+        if (WatchProtocol.ACTION_SEAT_VENT.equals(action)) return "Seat Vent";
+        if (WatchProtocol.ACTION_PASSENGER_SEAT_VENT.equals(action)) return "Passenger Seat Vent";
         if (WatchProtocol.ACTION_SWITCH_CAR.equals(action)) return "Switch Vehicle";
         if (WatchProtocol.ACTION_LOCATION.equals(action)) return "GPS Location";
         if (WatchProtocol.ACTION_STATUS.equals(action)) return "Status";
@@ -2731,6 +2875,13 @@ public class MainActivity extends AppCompatActivity {
                     ? getString(R.string.btn_seat_heat_level, status.driverSeatLevel)
                     : getString(R.string.btn_seat_heat));
         }
+        if (btnSeatVent != null) {
+            btnSeatVent.setEnabled(status.canSeatClimate);
+            btnSeatVent.setText(status.driverSeatVentLevel > 0
+                    ? getString(R.string.btn_seat_vent_level,
+                    formatSeatLevelLabel(status.driverSeatVentLevel))
+                    : getString(R.string.btn_seat_vent));
+        }
 
         if (status.vin != null && !status.vin.isEmpty() && etVin != null
                 && !status.vin.equals(etVin.getText().toString().trim())) {
@@ -2785,8 +2936,12 @@ public class MainActivity extends AppCompatActivity {
             layoutAlertControls.setVisibility(showAlerts ? View.VISIBLE : View.GONE);
         }
         int extraVis = hideExtra ? View.GONE : View.VISIBLE;
+        boolean hideSeatVent = configStore != null && configStore.isHideSeatVentilation();
         if (layoutComfortRow1 != null) layoutComfortRow1.setVisibility(extraVis);
         if (layoutComfortRow2 != null) layoutComfortRow2.setVisibility(extraVis);
+        if (layoutComfortRow3 != null) {
+            layoutComfortRow3.setVisibility(hideExtra || hideSeatVent ? View.GONE : View.VISIBLE);
+        }
         if (cardLocation != null) {
             cardLocation.setVisibility(showLocation ? View.VISIBLE : View.GONE);
         }
@@ -2978,7 +3133,11 @@ public class MainActivity extends AppCompatActivity {
             layoutPopupFanControl.setVisibility(manual ? View.VISIBLE : View.GONE);
         }
         if (layoutPopupVentControl != null) {
-            layoutPopupVentControl.setVisibility(manual ? View.VISIBLE : View.GONE);
+            layoutPopupVentControl.setVisibility(View.VISIBLE);
+        }
+        boolean hideSeatVent = configStore != null && configStore.isHideSeatVentilation();
+        if (layoutPopupSeatVentControl != null) {
+            layoutPopupSeatVentControl.setVisibility(hideSeatVent ? View.GONE : View.VISIBLE);
         }
         if (tvPopupFanLevel != null) {
             tvPopupFanLevel.setText(getString(R.string.climate_level_fmt, targetFanLevel));
@@ -3002,6 +3161,30 @@ public class MainActivity extends AppCompatActivity {
         if (btnPopupApply != null) {
             btnPopupApply.setText(acOn ? R.string.btn_apply_now : R.string.btn_start_ac);
         }
+
+        int driverVentLevel = lastStatus != null ? lastStatus.driverSeatVentLevel : 0;
+        styleVentChip(btnDriverVentOff, driverVentLevel == 0);
+        styleVentChip(btnDriverVentLow, driverVentLevel == 1);
+        styleVentChip(btnDriverVentHigh, driverVentLevel == 2);
+        int passengerVentLevel = lastStatus != null ? lastStatus.passengerSeatVentLevel : 0;
+        styleVentChip(btnPassVentOff, passengerVentLevel == 0);
+        styleVentChip(btnPassVentLow, passengerVentLevel == 1);
+        styleVentChip(btnPassVentHigh, passengerVentLevel == 2);
+
+        boolean driverVentEnabled = lastStatus == null || lastStatus.canSeatClimate;
+        if (btnDriverVentOff != null) btnDriverVentOff.setEnabled(driverVentEnabled);
+        if (btnDriverVentLow != null) btnDriverVentLow.setEnabled(driverVentEnabled);
+        if (btnDriverVentHigh != null) btnDriverVentHigh.setEnabled(driverVentEnabled);
+        boolean passengerVentEnabled = lastStatus == null || lastStatus.canPassengerSeatClimate;
+        if (btnPassVentOff != null) btnPassVentOff.setEnabled(passengerVentEnabled);
+        if (btnPassVentLow != null) btnPassVentLow.setEnabled(passengerVentEnabled);
+        if (btnPassVentHigh != null) btnPassVentHigh.setEnabled(passengerVentEnabled);
+    }
+
+    private String formatSeatLevelLabel(int level) {
+        if (level == 2) return getString(R.string.seat_level_high);
+        if (level == 1) return getString(R.string.seat_level_low);
+        return getString(R.string.seat_level_off);
     }
 
     private static void styleVentChip(MaterialButton btn, boolean selected) {
@@ -3089,6 +3272,7 @@ public class MainActivity extends AppCompatActivity {
                     : totalMinutes + " " + getString(R.string.sync_unit_min_short);
             tvSyncIntervalLabel.setText(getString(R.string.label_widget_sync_freq) + " (" + summary + ")");
         }
+        updatePreferenceCategorySummaries();
     }
 
     private void saveWidgetSyncInterval() {
@@ -3134,6 +3318,7 @@ public class MainActivity extends AppCompatActivity {
             btnApplyDriveInterval.setEnabled(on);
             btnApplyDriveInterval.setAlpha(on ? 1f : 0.4f);
         }
+        updatePreferenceCategorySummaries();
     }
 
     private void saveDriveInterval() {
@@ -3204,6 +3389,87 @@ public class MainActivity extends AppCompatActivity {
         updatingAppLanguageUi = true;
         toggleAppLanguage.check(btnId);
         updatingAppLanguageUi = false;
+        updatePreferenceCategorySummaries();
+    }
+
+    private void togglePreferenceCategory(View body, TextView chevron) {
+        if (body == null) return;
+        boolean collapse = body.getVisibility() == View.VISIBLE;
+        body.setVisibility(collapse ? View.GONE : View.VISIBLE);
+        if (chevron != null) {
+            chevron.setText(collapse ? "▾" : "▴");
+        }
+    }
+
+    private static String prefStateMark(boolean on) {
+        return on ? "✓" : "✕";
+    }
+
+    private void updatePreferenceCategorySummaries() {
+        if (configStore == null) return;
+        Context resCtx = AppLocaleHelper.localizedContext(this, configStore);
+
+        if (tvPrefCatGeneralSummary != null) {
+            String lang = appLanguageDisplayLabel(resCtx, configStore.getAppLanguage());
+            tvPrefCatGeneralSummary.setText(lang
+                    + " · " + prefStateMark(configStore.isDriveTrackingEnabled())
+                    + " " + resCtx.getString(R.string.label_drive_tracking)
+                    + " · " + prefStateMark(configStore.isAlertsEnabled())
+                    + " " + resCtx.getString(R.string.label_alerts_toggle));
+        }
+        if (tvPrefCatControlsSummary != null) {
+            tvPrefCatControlsSummary.setText(prefStateMark(configStore.isManualAcMode())
+                    + " " + resCtx.getString(R.string.label_manual_ac_toggle)
+                    + " · " + prefStateMark(!configStore.isHideExtraControls())
+                    + " " + resCtx.getString(R.string.label_hide_extra_controls)
+                    + " · " + prefStateMark(!configStore.isHideSeatVentilation())
+                    + " " + resCtx.getString(R.string.pref_hide_seat_vent_title));
+        }
+        if (tvPrefCatWidgetsSummary != null) {
+            int interval = configStore.getWidgetSyncIntervalMinutes();
+            String intervalText = (interval >= 60 && interval % 60 == 0)
+                    ? (interval / 60) + " " + resCtx.getString(R.string.sync_unit_hr_short)
+                    : interval + " " + resCtx.getString(R.string.sync_unit_min_short);
+            tvPrefCatWidgetsSummary.setText(intervalText + " · "
+                    + widgetStyleName(resCtx, configStore.getWidgetStyle()));
+        }
+        if (tvPrefCatSecuritySummary != null) {
+            tvPrefCatSecuritySummary.setText(resCtx.getString(R.string.section_biometric_security)
+                    + ": " + biometricScopeLabel(resCtx, configStore.getBiometricScope()));
+        }
+        if (tvPrefCatDiagnosticsSummary != null) {
+            tvPrefCatDiagnosticsSummary.setText(prefStateMark(configStore.isSingleFlightActionEnabled())
+                    + " " + resCtx.getString(R.string.label_single_flight_action)
+                    + " · " + prefStateMark(configStore.isVerboseLogsEnabled())
+                    + " " + resCtx.getString(R.string.label_verbose_logs_toggle));
+        }
+    }
+
+    private String widgetStyleName(Context ctx, int style) {
+        switch (ConfigStore.normalizeWidgetStyle(style)) {
+            case ConfigStore.WIDGET_STYLE_RING:
+                return ctx.getString(R.string.widget_style_ring);
+            case ConfigStore.WIDGET_STYLE_BENTO:
+                return ctx.getString(R.string.widget_style_bento);
+            case ConfigStore.WIDGET_STYLE_TANK:
+                return ctx.getString(R.string.widget_style_tank);
+            case ConfigStore.WIDGET_STYLE_CAPSULE:
+            default:
+                return ctx.getString(R.string.widget_style_capsule);
+        }
+    }
+
+    private String biometricScopeLabel(Context ctx, String scope) {
+        if (ConfigStore.BIOMETRIC_SCOPE_APP.equals(scope)) {
+            return ctx.getString(R.string.biometric_scope_app);
+        }
+        if (ConfigStore.BIOMETRIC_SCOPE_WIDGET.equals(scope)) {
+            return ctx.getString(R.string.biometric_scope_widget);
+        }
+        if (ConfigStore.BIOMETRIC_SCOPE_BOTH.equals(scope)) {
+            return ctx.getString(R.string.biometric_scope_both);
+        }
+        return ctx.getString(R.string.biometric_scope_off);
     }
 
     private void updateWidgetStyleUi(int style) {
@@ -3223,6 +3489,7 @@ public class MainActivity extends AppCompatActivity {
         if (widgetComboUiHelper != null) {
             widgetComboUiHelper.refreshUi();
         }
+        updatePreferenceCategorySummaries();
     }
 
     private void runComboFromUi(CustomActionCombo combo) {
@@ -3309,6 +3576,7 @@ public class MainActivity extends AppCompatActivity {
                 updatingBiometricWidgetSyncUi = false;
             }
         }
+        updatePreferenceCategorySummaries();
     }
 
     private void applyBiometricGracePeriod() {

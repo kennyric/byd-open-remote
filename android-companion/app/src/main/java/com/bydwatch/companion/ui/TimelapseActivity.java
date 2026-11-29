@@ -74,6 +74,8 @@ public class TimelapseActivity extends AppCompatActivity {
     /** Optional window from the journey list; absent means "the last seven days". */
     public static final String EXTRA_SINCE_TS = "extra_since_ts";
     public static final String EXTRA_UNTIL_TS = "extra_until_ts";
+    /** Optional car to play; absent means "the active vehicle". */
+    public static final String EXTRA_VIN = "extra_vin";
     /** Preview playback durations in seconds, defaulting to 15s to match the default export. */
     static final int[] PREVIEW_DURATIONS_SEC = {5, 10, 15, 30};
     static final int DEFAULT_PREVIEW_DURATION_INDEX = 2;
@@ -220,10 +222,12 @@ public class TimelapseActivity extends AppCompatActivity {
     }
 
     private void loadPings() {
-        String vin = null;
+        String vin = getIntent().getStringExtra(EXTRA_VIN);
         try {
-            BydWatchApp app = BydWatchApp.getInstance();
-            vin = app != null ? app.getConfigStore().getVin() : null;
+            if (vin == null || vin.trim().isEmpty()) {
+                BydWatchApp app = BydWatchApp.getInstance();
+                vin = app != null ? app.getConfigStore().getVin() : null;
+            }
         } catch (Throwable ignored) {
             // No keystore yet: nothing to play.
         }

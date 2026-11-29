@@ -94,6 +94,14 @@
     <string name="btn_close_windows">Close Win</string>
     <string name="btn_bat_heat">Bat Heat</string>
     <string name="btn_seat_heat">Seat Heat</string>
+    <string name="btn_seat_vent">Seat Vent</string>
+    <string name="btn_seat_vent_level">Seat Vent: %1$s</string>
+    <string name="label_seat_ventilation">Seat Ventilation</string>
+    <string name="seat_driver">Driver</string>
+    <string name="seat_passenger">Passenger</string>
+    <string name="seat_level_off">Off</string>
+    <string name="seat_level_low">Low</string>
+    <string name="seat_level_high">High</string>
 
     <string name="label_vehicle_health">Vehicle Health &amp; TPMS</string>
     <string name="label_car_location">Car Location</string>
@@ -139,6 +147,13 @@
     <string name="label_alerts_toggle">Smart Alerts (Unlocked / Open / Charge Done)</string>
     <string name="label_verbose_logs_toggle">Extra Telemetry Logs (Raw Status Codes)</string>
     <string name="label_hide_extra_controls">Hide Extra Controls (Win / Heat)</string>
+    <string name="pref_cat_general">General &amp; Trips</string>
+    <string name="pref_cat_controls">Controls &amp; Climate</string>
+    <string name="pref_cat_widgets">Widgets &amp; Combos</string>
+    <string name="pref_cat_security">Security</string>
+    <string name="pref_cat_diagnostics">Diagnostics &amp; Advanced</string>
+    <string name="pref_hide_seat_vent_title">Hide Seat Ventilation</string>
+    <string name="pref_hide_seat_vent_desc">Hide Seat Vent on Home &amp; in Climate Popup</string>
     <string name="label_watch_edition">Watch App Edition:</string>
     <string name="label_widget_sync_freq">Widget Auto-Sync</string>
     <string name="label_widget_battery_style">4×2 / 4×3 Widget Style</string>
@@ -665,6 +680,7 @@
     <string name="journeys_row_time_fmt">%1$s → %2$s</string>
     <string name="journeys_row_names_fmt">%1$s → %2$s</string>
     <string name="journeys_row_stats">%1$d km · %2$d min · %3$d points</string>
+    <string name="journeys_filter_all">All Cars</string>
     <string name="map_journeys">Journeys</string>
     <string name="crash_log_copied">Crash log copied to clipboard</string>
     <string name="timelapse_preparing">Preparing video</string>

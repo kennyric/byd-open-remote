@@ -199,6 +199,9 @@ public interface ConfigStore {
     default boolean isHideExtraControls() { return false; }
     default void setHideExtraControls(boolean hide) {}
 
+    default boolean isHideSeatVentilation() { return false; }
+    default void setHideSeatVentilation(boolean hide) {}
+
     default boolean isVerboseLogsEnabled() { return false; }
 
     /** Poll more often while the car is moving, instead of the configured idle cadence. */

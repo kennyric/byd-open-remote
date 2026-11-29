@@ -232,6 +232,29 @@ public final class LocationStore {
         return pings;
     }
 
+    /** The distinct cars that have at least one breadcrumb inside the window, VIN ascending. */
+    public List<String> vinsWithPings(long sinceTs, long untilTs) {
+        List<String> vins = new ArrayList<>();
+        try {
+            SQLiteDatabase d = db();
+            try (Cursor c = d.rawQuery(
+                    "SELECT DISTINCT vin FROM loc_ping "
+                            + "WHERE last_ts >= ? AND first_ts <= ? "
+                            + "ORDER BY vin ASC",
+                    new String[]{String.valueOf(sinceTs), String.valueOf(untilTs)})) {
+                while (c.moveToNext()) {
+                    String vin = c.getString(0);
+                    if (vin != null && !vin.trim().isEmpty()) {
+                        vins.add(vin);
+                    }
+                }
+            }
+        } catch (Throwable unavailable) {
+            diag("[store] vinsWithPings failed: " + unavailable);
+        }
+        return vins;
+    }
+
     /**
      * True when the newest breadcrumbs say the car is actually moving.
      *

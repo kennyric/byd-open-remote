@@ -48,9 +48,14 @@ public final class VehicleStatus {
     public final Integer tireRrKpa;
     public final Boolean batteryHeatOn;
     public final int driverSeatLevel;
+    public final int driverSeatVentLevel;
+    public final int passengerSeatHeatLevel;
+    public final int passengerSeatVentLevel;
+    public final int steeringWheelHeatWireState;
     public final boolean canWindows;
     public final boolean canBatteryHeat;
     public final boolean canSeatClimate;
+    public final boolean canPassengerSeatClimate;
     public final boolean manualAc;
     public final Integer targetTempGear;
     public final Integer fanLevel;
@@ -105,9 +110,14 @@ public final class VehicleStatus {
         this.tireRrKpa = b.tireRrKpa;
         this.batteryHeatOn = b.batteryHeatOn;
         this.driverSeatLevel = b.driverSeatLevel;
+        this.driverSeatVentLevel = b.driverSeatVentLevel;
+        this.passengerSeatHeatLevel = b.passengerSeatHeatLevel;
+        this.passengerSeatVentLevel = b.passengerSeatVentLevel;
+        this.steeringWheelHeatWireState = b.steeringWheelHeatWireState;
         this.canWindows = b.canWindows;
         this.canBatteryHeat = b.canBatteryHeat;
         this.canSeatClimate = b.canSeatClimate;
+        this.canPassengerSeatClimate = b.canPassengerSeatClimate;
         this.manualAc = b.manualAc;
         this.targetTempGear = b.targetTempGear;
         this.fanLevel = b.fanLevel;
@@ -178,7 +188,12 @@ public final class VehicleStatus {
                 .tirePressuresKpa(tireLfKpa, tireRfKpa, tireLrKpa, tireRrKpa)
                 .batteryHeatOn(batteryHeatOn)
                 .driverSeatLevel(driverSeatLevel)
+                .driverSeatVentLevel(driverSeatVentLevel)
+                .passengerSeatHeatLevel(passengerSeatHeatLevel)
+                .passengerSeatVentLevel(passengerSeatVentLevel)
+                .steeringWheelHeatWireState(steeringWheelHeatWireState)
                 .capabilities(canWindows, canBatteryHeat, canSeatClimate)
+                .canPassengerSeatClimate(canPassengerSeatClimate)
                 .manualAc(manualAc)
                 .acPreset(targetTempGear, fanLevel, windMode)
                 .units(distanceUnit, tempUnit, pressureUnit)
@@ -226,9 +241,14 @@ public final class VehicleStatus {
             }
             if (batteryHeatOn != null) obj.put("batHeat", batteryHeatOn);
             if (driverSeatLevel > 0) obj.put("seat", driverSeatLevel);
+            if (driverSeatVentLevel > 0) obj.put("seatVent", driverSeatVentLevel);
+            if (passengerSeatHeatLevel > 0) obj.put("passHeat", passengerSeatHeatLevel);
+            if (passengerSeatVentLevel > 0) obj.put("passVent", passengerSeatVentLevel);
+            if (steeringWheelHeatWireState != 3) obj.put("swHeat", steeringWheelHeatWireState);
             obj.put("capWin", canWindows);
             obj.put("capBatHeat", canBatteryHeat);
             obj.put("capSeat", canSeatClimate);
+            obj.put("capPassSeat", canPassengerSeatClimate);
             if (manualAc) obj.put("manAc", true);
             if (targetTempGear != null) obj.put("tempGear", targetTempGear);
             if (fanLevel != null) obj.put("fanLevel", fanLevel);
@@ -307,11 +327,16 @@ public final class VehicleStatus {
 
         if (json.has("batHeat") && !json.isNull("batHeat")) b.batteryHeatOn(json.optBoolean("batHeat"));
         if (json.has("seat")) b.driverSeatLevel(json.optInt("seat", 0));
+        if (json.has("seatVent")) b.driverSeatVentLevel(json.optInt("seatVent", 0));
+        if (json.has("passHeat")) b.passengerSeatHeatLevel(json.optInt("passHeat", 0));
+        if (json.has("passVent")) b.passengerSeatVentLevel(json.optInt("passVent", 0));
+        if (json.has("swHeat")) b.steeringWheelHeatWireState(json.optInt("swHeat", 3));
         b.capabilities(
                 json.optBoolean("capWin", true),
                 json.optBoolean("capBatHeat", false),
                 json.optBoolean("capSeat", false)
         );
+        b.canPassengerSeatClimate(json.optBoolean("capPassSeat", false));
         if (json.optBoolean("manAc", false)) {
             b.manualAc(true);
         }
@@ -452,9 +477,14 @@ public final class VehicleStatus {
         private Integer tireRrKpa;
         private Boolean batteryHeatOn;
         private int driverSeatLevel;
+        private int driverSeatVentLevel;
+        private int passengerSeatHeatLevel;
+        private int passengerSeatVentLevel;
+        private int steeringWheelHeatWireState = 3;
         private boolean canWindows = true;
         private boolean canBatteryHeat;
         private boolean canSeatClimate;
+        private boolean canPassengerSeatClimate;
         private boolean manualAc;
         private Integer targetTempGear;
         private Integer fanLevel;
@@ -523,10 +553,30 @@ public final class VehicleStatus {
         }
         public Builder batteryHeatOn(Boolean on) { this.batteryHeatOn = on; return this; }
         public Builder driverSeatLevel(int level) { this.driverSeatLevel = Math.max(0, Math.min(2, level)); return this; }
+        public Builder driverSeatVentLevel(int level) {
+            this.driverSeatVentLevel = Math.max(0, Math.min(2, level));
+            return this;
+        }
+        public Builder passengerSeatHeatLevel(int level) {
+            this.passengerSeatHeatLevel = Math.max(0, Math.min(2, level));
+            return this;
+        }
+        public Builder passengerSeatVentLevel(int level) {
+            this.passengerSeatVentLevel = Math.max(0, Math.min(2, level));
+            return this;
+        }
+        public Builder steeringWheelHeatWireState(int state) {
+            this.steeringWheelHeatWireState = state == 1 ? 1 : 3;
+            return this;
+        }
         public Builder capabilities(boolean win, boolean batHeat, boolean seat) {
             this.canWindows = win;
             this.canBatteryHeat = batHeat;
             this.canSeatClimate = seat;
+            return this;
+        }
+        public Builder canPassengerSeatClimate(boolean can) {
+            this.canPassengerSeatClimate = can;
             return this;
         }
         public Builder manualAc(boolean manualAc) {

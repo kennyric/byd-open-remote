@@ -939,6 +939,56 @@ public class MainActivityTest {
     }
 
     @Test
+    public void preferenceCategoryHeaderExpandsAndCollapsesControlsBody() {
+        View header = activity.findViewById(R.id.prefCatControlsHeader);
+        View body = activity.findViewById(R.id.prefCatControlsBody);
+
+        assertNotNull(header);
+        assertNotNull(body);
+        assertEquals(View.GONE, body.getVisibility());
+
+        header.performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(View.VISIBLE, body.getVisibility());
+
+        header.performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(View.GONE, body.getVisibility());
+    }
+
+    @Test
+    public void hideSeatVentilationHidesHomeSeatVentAndClimatePopupControl() {
+        View homeSeatVentRow = activity.findViewById(R.id.layoutComfortRow3);
+        androidx.appcompat.widget.SwitchCompat toggle = activity.findViewById(R.id.switchHideSeatVentilation);
+
+        assertNotNull(homeSeatVentRow);
+        assertNotNull(toggle);
+        assertEquals(View.VISIBLE, homeSeatVentRow.getVisibility());
+        assertFalse(toggle.isChecked());
+
+        toggle.performClick();
+        ShadowLooper.idleMainLooper();
+        assertTrue(configStore.isHideSeatVentilation());
+        assertTrue(toggle.isChecked());
+        assertEquals(View.GONE, homeSeatVentRow.getVisibility());
+
+        activity.findViewById(R.id.btnAcAdjust).performClick();
+        ShadowLooper.idleMainLooper();
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        View popupSeatVentControl = dialog.findViewById(R.id.layoutSeatVentControl);
+        assertNotNull(popupSeatVentControl);
+        assertEquals(View.GONE, popupSeatVentControl.getVisibility());
+        dialog.dismiss();
+        ShadowLooper.idleMainLooper();
+
+        toggle.performClick();
+        ShadowLooper.idleMainLooper();
+        assertFalse(configStore.isHideSeatVentilation());
+        assertEquals(View.VISIBLE, homeSeatVentRow.getVisibility());
+    }
+
+    @Test
     public void appendsDiscoveredCarModelAndShowsChargeKwAndHoursMinutes() {
         TextView tvHeaderTitle = activity.findViewById(R.id.tvHeaderTitle);
         TextView tvControlsTitle = activity.findViewById(R.id.tvControlsTitle);
@@ -1209,8 +1259,8 @@ public class MainActivityTest {
         assertEquals(ConfigStore.WIND_MODE_FEET, fakeGateway.lastWindMode);
         dialog.dismiss();
 
-        // Switching to a car WITH climate control restores °C display, hides manual fan/vent controls,
-        // and routes quick AC toggle back through auto-climate startClimate()
+        // Switching to a car WITH climate control restores °C display, hides manual fan control,
+        // keeps vent direction visible, and routes quick AC toggle back through auto-climate startClimate()
         fakeGateway.currentStatus = new VehicleStatus.Builder(80, 320, true, false, 26, 17, 1700000600L)
                 .manualAc(false)
                 .build();
@@ -1222,7 +1272,7 @@ public class MainActivityTest {
         ShadowLooper.idleMainLooper();
         dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         assertEquals(View.GONE, dialog.findViewById(R.id.layoutFanControl).getVisibility());
-        assertEquals(View.GONE, dialog.findViewById(R.id.layoutVentControl).getVisibility());
+        assertEquals(View.VISIBLE, dialog.findViewById(R.id.layoutVentControl).getVisibility());
         assertEquals("17°C", ((TextView) dialog.findViewById(R.id.tvTargetTemp)).getText().toString());
         dialog.findViewById(R.id.btnClimateApply).performClick();
         awaitAsyncWork();
@@ -2237,5 +2287,43 @@ public class MainActivityTest {
         assertEquals(3, promptCount.get());
         assertEquals(realtimeBefore + 1, fakeGateway.fetchRealtimeCalls.get());
         syncProtectedCtrl.destroy();
+    }
+
+    @Test
+    public void seatVentButtonsDispatchDriverAndPassengerCommands() {
+        fakeGateway.currentStatus = new VehicleStatus.Builder(80, 300, true, false, 24, 17, 1700000100L)
+                .capabilities(true, false, true)
+                .canPassengerSeatClimate(true)
+                .build();
+        activity.findViewById(R.id.btnRefresh).performClick();
+        awaitAsyncWork();
+
+        Button btnSeatVent = activity.findViewById(R.id.btnSeatVent);
+        assertNotNull(btnSeatVent);
+        assertTrue(btnSeatVent.isEnabled());
+        assertEquals(activity.getString(R.string.btn_seat_vent), btnSeatVent.getText().toString());
+
+        btnSeatVent.performClick();
+        awaitAsyncWork();
+        assertEquals(1, fakeGateway.seatClimateCalls.get());
+        assertEquals("1", fakeGateway.lastSeatChairType);
+        assertEquals(1, fakeGateway.lastSeatDriverVent);
+        assertEquals(0, fakeGateway.lastSeatPassengerVent);
+
+        activity.findViewById(R.id.btnAcAdjust).performClick();
+        ShadowLooper.idleMainLooper();
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+
+        dialog.findViewById(R.id.btnDriverVentHigh).performClick();
+        awaitAsyncWork();
+        assertEquals(2, fakeGateway.lastSeatDriverVent);
+        assertEquals("1", fakeGateway.lastSeatChairType);
+
+        dialog.findViewById(R.id.btnPassVentLow).performClick();
+        awaitAsyncWork();
+        assertEquals(1, fakeGateway.lastSeatPassengerVent);
+        assertEquals("2", fakeGateway.lastSeatChairType);
+        dialog.dismiss();
     }
 }

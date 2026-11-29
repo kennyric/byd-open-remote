@@ -41,6 +41,7 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -408,6 +409,25 @@ public class LocationFeatureTest {
         assertEquals("LGX_SECOND_VIN",
                 prefs.getString("widget_status_vin_" + secondaryId, null));
         assertTrue(prefs.getLong("widget_sync_ms_" + secondaryId, 0L) > 0L);
+    }
+
+    @Test
+    public void journeyCarBadgeLabelResolvesModelNameAndVinSuffix() {
+        List<VehicleSummary> vehicles = Arrays.asList(
+                new VehicleSummary("LGX1234567890ABC", "Atto 3", "", ""),
+                new VehicleSummary("LGX9999999999XYZ", "Seal", "", ""));
+
+        assertEquals("Atto 3",
+                JourneyListActivity.formatCarBadgeLabel("LGX1234567890ABC", vehicles, false));
+        assertEquals("Atto 3 \u00B7 0ABC",
+                JourneyListActivity.formatCarBadgeLabel("LGX1234567890ABC", vehicles, true));
+        assertEquals("Seal",
+                JourneyListActivity.formatCarBadgeLabel("LGX9999999999XYZ", vehicles, false));
+        assertEquals("BYD",
+                JourneyListActivity.formatCarBadgeLabel("UNKNOWN_VIN_1234", vehicles, false));
+        assertEquals("BYD \u00B7 1234",
+                JourneyListActivity.formatCarBadgeLabel("UNKNOWN_VIN_1234", vehicles, true));
+        assertEquals("BYD", JourneyListActivity.formatCarBadgeLabel(null, vehicles, false));
     }
 
     @Test

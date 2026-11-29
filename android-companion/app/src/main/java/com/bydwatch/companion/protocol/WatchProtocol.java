@@ -32,6 +32,8 @@ public final class WatchProtocol {
     public static final String ACTION_BATTERY_HEAT_ON = "bat_heat_on";
     public static final String ACTION_BATTERY_HEAT_OFF = "bat_heat_off";
     public static final String ACTION_SEAT_HEAT = "seat_heat";
+    public static final String ACTION_SEAT_VENT = "SEAT_VENT";
+    public static final String ACTION_PASSENGER_SEAT_VENT = "PASSENGER_SEAT_VENT";
     public static final String ACTION_SWITCH_CAR = "switch_car";
     public static final String ACTION_LOCATION = "location";
 
@@ -49,6 +51,8 @@ public final class WatchProtocol {
                     ACTION_BATTERY_HEAT_ON,
                     ACTION_BATTERY_HEAT_OFF,
                     ACTION_SEAT_HEAT,
+                    ACTION_SEAT_VENT,
+                    ACTION_PASSENGER_SEAT_VENT,
                     ACTION_SWITCH_CAR,
                     ACTION_LOCATION
             ))

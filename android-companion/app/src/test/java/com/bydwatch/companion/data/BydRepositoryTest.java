@@ -431,6 +431,7 @@ public class BydRepositoryTest {
         private int widgetSyncIntervalMinutes = DEFAULT_WIDGET_SYNC_MINUTES;
         private int sessionTtlMinutes = DEFAULT_SESSION_TTL_MINUTES;
         private boolean hideExtraControls = false;
+        private boolean hideSeatVentilation = false;
         private boolean verboseLogsEnabled = false;
         private boolean driveTrackingEnabled = false;
         private String widgetStatusJson = null;
@@ -601,6 +602,9 @@ public class BydRepositoryTest {
 
         @Override public boolean isHideExtraControls() { return hideExtraControls; }
         @Override public void setHideExtraControls(boolean hide) { this.hideExtraControls = hide; }
+
+        @Override public boolean isHideSeatVentilation() { return hideSeatVentilation; }
+        @Override public void setHideSeatVentilation(boolean hide) { this.hideSeatVentilation = hide; }
 
         @Override public boolean isVerboseLogsEnabled() { return verboseLogsEnabled; }
         @Override public void setVerboseLogsEnabled(boolean enabled) { this.verboseLogsEnabled = enabled; }
@@ -969,7 +973,14 @@ public class BydRepositoryTest {
         public final AtomicInteger ventCalls = new AtomicInteger();
         public final AtomicInteger batHeatCalls = new AtomicInteger();
         public final AtomicInteger seatHeatCalls = new AtomicInteger();
+        public final AtomicInteger seatClimateCalls = new AtomicInteger();
         public int lastSeatLevel = -1;
+        public volatile String lastSeatChairType = null;
+        public volatile int lastSeatDriverHeat = -1;
+        public volatile int lastSeatDriverVent = -1;
+        public volatile int lastSeatPassengerHeat = -1;
+        public volatile int lastSeatPassengerVent = -1;
+        public volatile int lastSteeringWheelHeatWireState = -1;
 
         @Override
         public boolean ventAllWindows(String vin) {
@@ -993,6 +1004,26 @@ public class BydRepositoryTest {
             seatHeatCalls.incrementAndGet();
             lastSeatLevel = level;
             return true;
+        }
+
+        @Override
+        public boolean setSeatClimate(String vin, String chairType,
+                                      int driverHeatUi, int driverVentUi,
+                                      int passengerHeatUi, int passengerVentUi,
+                                      int steeringWheelHeatWireState) {
+            enterOp();
+            try {
+                seatClimateCalls.incrementAndGet();
+                lastSeatChairType = chairType;
+                lastSeatDriverHeat = driverHeatUi;
+                lastSeatDriverVent = driverVentUi;
+                lastSeatPassengerHeat = passengerHeatUi;
+                lastSeatPassengerVent = passengerVentUi;
+                lastSteeringWheelHeatWireState = steeringWheelHeatWireState;
+                return true;
+            } finally {
+                exitOp();
+            }
         }
 
         public volatile List<VehicleSummary> customVehicles = null;
@@ -1039,6 +1070,44 @@ public class BydRepositoryTest {
         assertFalse(unknownVin.getBoolean("ok"));
         assertEquals("BAD_REQUEST", unknownVin.getString("err"));
         assertEquals("LC0SECONDVIN99999", configStore.getVin());
+    }
+
+    @Test
+    public void seatVentCommandsPreserveOtherSeatAndSteeringWheelState() throws Exception {
+        VehicleStatus seeded = new VehicleStatus.Builder(80, 300, false, false, 25, 17, 1700000000L)
+                .driverSeatLevel(1)
+                .driverSeatVentLevel(0)
+                .passengerSeatHeatLevel(2)
+                .passengerSeatVentLevel(1)
+                .steeringWheelHeatWireState(1)
+                .build();
+        repository.setCachedStatus(seeded);
+
+        JSONObject driverLow = executeCommand("{\"id\":\"sv1\",\"action\":\"SEAT_VENT\",\"level\":1}");
+        assertTrue(driverLow.getBoolean("ok"));
+        assertEquals("1", fakeGateway.lastSeatChairType);
+        assertEquals(1, fakeGateway.lastSeatDriverHeat);
+        assertEquals(1, fakeGateway.lastSeatDriverVent);
+        assertEquals(2, fakeGateway.lastSeatPassengerHeat);
+        assertEquals(1, fakeGateway.lastSeatPassengerVent);
+        assertEquals(1, fakeGateway.lastSteeringWheelHeatWireState);
+        assertEquals(1, repository.getCachedStatus().driverSeatVentLevel);
+        assertEquals(1, repository.getCachedStatus().passengerSeatVentLevel);
+
+        JSONObject driverCycled = executeCommand("{\"id\":\"sv2\",\"action\":\"SEAT_VENT\"}");
+        assertTrue(driverCycled.getBoolean("ok"));
+        assertEquals(2, fakeGateway.lastSeatDriverVent);
+        assertEquals(2, repository.getCachedStatus().driverSeatVentLevel);
+
+        JSONObject passengerOff = executeCommand(
+                "{\"id\":\"sv3\",\"action\":\"PASSENGER_SEAT_VENT\",\"level\":0}");
+        assertTrue(passengerOff.getBoolean("ok"));
+        assertEquals("2", fakeGateway.lastSeatChairType);
+        assertEquals(2, fakeGateway.lastSeatDriverVent);
+        assertEquals(2, fakeGateway.lastSeatPassengerHeat);
+        assertEquals(0, fakeGateway.lastSeatPassengerVent);
+        assertEquals(1, fakeGateway.lastSteeringWheelHeatWireState);
+        assertEquals(0, repository.getCachedStatus().passengerSeatVentLevel);
     }
 
     @Test

@@ -88,6 +88,13 @@ public interface BydGateway {
         return false;
     }
 
+    default boolean setSeatClimate(String vin, String chairType,
+                                   int driverHeatUi, int driverVentUi,
+                                   int passengerHeatUi, int passengerVentUi,
+                                   int steeringWheelHeatWireState) throws Exception {
+        return false;
+    }
+
     final class VehicleLocation {
         public final double latitude;
         public final double longitude;

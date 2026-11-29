@@ -68,6 +68,7 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_BATTERY_CAPACITY_KWH = "byd_battery_capacity_kwh";
     private static final String PREF_WIDGET_STYLE = "byd_widget_style";
     private static final String PREF_HIDE_EXTRA_CONTROLS = "byd_hide_extra_controls";
+    private static final String PREF_HIDE_SEAT_VENTILATION = "hide_seat_ventilation";
     private static final String PREF_VERBOSE_LOGS = "byd_verbose_logs";
     private static final String PREF_APP_LANGUAGE = "byd_app_language";
     private static final String PREF_WIDGET_STATUS_JSON = "byd_widget_status_json";
@@ -732,6 +733,16 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void setHideExtraControls(boolean hide) {
         prefs.edit().putBoolean(PREF_HIDE_EXTRA_CONTROLS, hide).apply();
+    }
+
+    @Override
+    public boolean isHideSeatVentilation() {
+        return prefs.getBoolean(PREF_HIDE_SEAT_VENTILATION, false);
+    }
+
+    @Override
+    public void setHideSeatVentilation(boolean hide) {
+        prefs.edit().putBoolean(PREF_HIDE_SEAT_VENTILATION, hide).apply();
     }
 
     @Override
