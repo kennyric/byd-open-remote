@@ -872,4 +872,129 @@ public class VehicleWidgetProviderTest {
         assertEquals("3-row wide report must bind the 4x3 family", View.VISIBLE,
                 threeRowView.findViewById(R.id.layoutWidgetLocationBar).getVisibility());
     }
+
+    // ── Drive tracking without a widget ─────────────────────────────────────
+
+    /** In-memory store that actually persists the drive-tracking settings and ignition state. */
+    static class DriveTrackingConfigStore extends BydRepositoryTest.InMemoryConfigStore {
+        private boolean driveTrackingEnabled = false;
+        private int driveIntervalMinutes = com.bydwatch.companion.data.ConfigStore.DEFAULT_DRIVE_INTERVAL_MINUTES;
+        private boolean lastVehicleOn = false;
+        private long lastVehicleOnTs = 0L;
+
+        @Override public boolean isDriveTrackingEnabled() { return driveTrackingEnabled; }
+        @Override public void setDriveTrackingEnabled(boolean enabled) { driveTrackingEnabled = enabled; }
+
+        @Override public int getDriveIntervalMinutes() { return driveIntervalMinutes; }
+        @Override public void setDriveIntervalMinutes(int minutes) { driveIntervalMinutes = minutes; }
+
+        @Override public void setLastVehicleOn(boolean on, long timestampMs) {
+            lastVehicleOn = on;
+            lastVehicleOnTs = timestampMs;
+        }
+
+        @Override public boolean isRecentlyVehicleOn(long maxAgeMs) {
+            if (!lastVehicleOn) return false;
+            return lastVehicleOnTs > 0L
+                    && (System.currentTimeMillis() - lastVehicleOnTs) <= Math.max(0L, maxAgeMs);
+        }
+    }
+
+    private DriveTrackingConfigStore newConfiguredDriveTrackingStore() {
+        DriveTrackingConfigStore store = new DriveTrackingConfigStore();
+        store.setUsername("user@byd.example");
+        store.setPassword("secret123");
+        store.setPin("123456");
+        store.setVin("LGX_DRIVE_VIN");
+        store.setVehicleName("Atto 1");
+        store.setDistanceUnit(UnitPreferences.DIST_KM);
+        return store;
+    }
+
+    /** Unpins every widget so the drive-tracking path is exercised with no home-screen tile. */
+    private void clearPinnedWidgets() throws Exception {
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(app));
+        java.lang.reflect.Field infos = ShadowAppWidgetManager.class.getDeclaredField("widgetInfos");
+        infos.setAccessible(true);
+        ((java.util.Map<?, ?>) infos.get(shadowMgr)).clear();
+    }
+
+    /** Drops the already-armed wakeups so the next assertion proves a fresh one was registered. */
+    private static void clearScheduledAlarms(ShadowAlarmManager shadowAlarm) throws Exception {
+        java.lang.reflect.Field field = ShadowAlarmManager.class.getDeclaredField("scheduledAlarms");
+        field.setAccessible(true);
+        ((java.util.PriorityQueue<?>) field.get(shadowAlarm)).clear();
+    }
+
+    private static void awaitExecutor(BydRepository repo) throws Exception {
+        repo.getExecutor().submit(() -> {}).get(5, TimeUnit.SECONDS);
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test
+    public void driveTrackingWithoutWidgetsArmsShortAlarmAndSyncsOnAutoSync() throws Exception {
+        DriveTrackingConfigStore driveCfg = newConfiguredDriveTrackingStore();
+        driveCfg.setDriveTrackingEnabled(true);
+        driveCfg.setDriveIntervalMinutes(3);
+        driveCfg.setWidgetSyncIntervalMinutes(30);
+
+        BydRepositoryTest.FakeBydGateway driveGateway = new BydRepositoryTest.FakeBydGateway();
+        driveGateway.currentStatus = new VehicleStatus.Builder(70, 280, false, true, 26, 20, 1700001000L)
+                .vehicleOn(true)
+                .build();
+        BydRepository driveRepo = new BydRepository(driveGateway, driveCfg);
+        BydWatchApp.setTestDependencies(driveCfg, driveGateway, driveRepo);
+
+        clearPinnedWidgets();
+        assertFalse("No widget is pinned in this scenario",
+                WidgetSyncJobService.hasAnyActiveWidgets(app));
+        assertTrue("Drive tracking alone must keep the scheduler alive",
+                WidgetSyncJobService.isSchedulerNeeded(app));
+
+        JobScheduler scheduler = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+        ShadowAlarmManager shadowAlarm = Shadows.shadowOf(am);
+
+        // Parked: the 30-minute idle cadence goes through JobScheduler.
+        WidgetSyncJobService.reschedulePeriodicSync(app);
+        JobInfo idleJob = scheduler.getPendingJob(WidgetSyncJobService.JOB_ID_PERIODIC_SYNC);
+        assertNotNull("Idle cadence should be a periodic job", idleJob);
+        assertEquals(30L * 60L * 1000L, idleJob.getIntervalMillis());
+
+        // The car reports vehicleOn -> the 3-minute driving cadence replaces the job.
+        driveRepo.setCachedStatus(driveGateway.currentStatus);
+        assertNull("Driving cadence (<15m) must not stay on JobScheduler",
+                scheduler.getPendingJob(WidgetSyncJobService.JOB_ID_PERIODIC_SYNC));
+        assertFalse("Driving cadence should arm the short AlarmManager wakeup",
+                shadowAlarm.getScheduledAlarms().isEmpty());
+
+        // Firing the short alarm fetches status (and GPS in the real gateway) and re-arms itself.
+        clearScheduledAlarms(shadowAlarm);
+        int beforeCalls = driveGateway.fetchRealtimeCalls.get();
+        new WidgetActionReceiver().onReceive(app, new Intent(app, WidgetActionReceiver.class)
+                .setAction(VehicleWidgetProvider.ACTION_WIDGET_AUTO_SYNC));
+        awaitExecutor(driveRepo);
+        assertEquals("Auto-sync without a pinned widget must still fetch telemetry",
+                beforeCalls + 1, driveGateway.fetchRealtimeCalls.get());
+        assertFalse("The short alarm must be re-armed after the fetch completes",
+                shadowAlarm.getScheduledAlarms().isEmpty());
+    }
+
+    @Test
+    public void intervalFallsBackToDriveIntervalAfterBackgroundProcessRestart() {
+        DriveTrackingConfigStore driveCfg = newConfiguredDriveTrackingStore();
+        driveCfg.setDriveTrackingEnabled(true);
+        driveCfg.setDriveIntervalMinutes(3);
+        driveCfg.setWidgetSyncIntervalMinutes(30);
+
+        BydRepositoryTest.FakeBydGateway driveGateway = new BydRepositoryTest.FakeBydGateway();
+        BydRepository driveRepo = new BydRepository(driveGateway, driveCfg);
+        BydWatchApp.setTestDependencies(driveCfg, driveGateway, driveRepo);
+
+        // Cold background process: the RAM cache is gone, only the persisted ignition survives.
+        assertNull(driveRepo.getCachedStatus());
+        driveCfg.setLastVehicleOn(true, System.currentTimeMillis());
+
+        assertEquals(3, WidgetSyncJobService.getConfiguredIntervalMinutes(app));
+    }
 }

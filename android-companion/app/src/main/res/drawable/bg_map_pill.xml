@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No padding here on purpose: a View adopts its background's padding, which pushed the icon
+     off-centre inside the round buttons. Horizontal padding lives on the title TextView instead. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/surface_card" />
+    <corners android:radius="999dp" />
+</shape>

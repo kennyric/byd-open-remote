@@ -60,6 +60,10 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_ALERTS_ENABLED = "byd_alerts_enabled";
     private static final String PREF_DISCLAIMER_ACCEPTED = "byd_disclaimer_accepted";
     private static final String PREF_WIDGET_SYNC_MINUTES = "byd_widget_sync_minutes";
+    private static final String PREF_DRIVE_TRACKING = "byd_drive_tracking";
+    private static final String PREF_DRIVE_INTERVAL = "byd_drive_interval_minutes";
+    private static final String PREF_LAST_VEHICLE_ON = "byd_last_vehicle_on";
+    private static final String PREF_LAST_VEHICLE_ON_TS = "byd_last_vehicle_on_ts";
     private static final String PREF_SESSION_TTL_MINUTES = "byd_session_ttl_minutes";
     private static final String PREF_BATTERY_CAPACITY_KWH = "byd_battery_capacity_kwh";
     private static final String PREF_WIDGET_STYLE = "byd_widget_style";
@@ -76,7 +80,10 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_SHOW_HOME_LOCATION = "byd_show_home_location";
     private static final String PREF_SHOW_HOME_HEALTH = "byd_show_home_health";
     private static final String PREF_LAST_UPDATE_CHECK_MS = "byd_last_update_check_ms";
+    private static final String PREF_TIMELAPSE_BRANDING = "timelapse_branding";
+    private static final String PREF_TIMELAPSE_EXPORT_SECONDS = "timelapse_export_seconds";
     private static final String PREF_SUPPORT_CARD_DISMISSED = "byd_support_card_dismissed";
+    private static final String PREF_JOURNEY_TRACKING_PROMPT_DISMISSED = "journey_tracking_prompt_dismissed";
     private static final String PREF_SINGLE_FLIGHT_ACTION = "byd_single_flight_action";
     private static final String PREF_BIOMETRIC_SCOPE = "byd_biometric_scope";
     private static final String PREF_BIOMETRIC_GRACE_MINUTES = "byd_biometric_grace_minutes";
@@ -656,6 +663,45 @@ public class SecureConfigStore implements ConfigStore {
     }
 
     @Override
+    public boolean isDriveTrackingEnabled() {
+        return prefs.getBoolean(PREF_DRIVE_TRACKING, false);
+    }
+
+    @Override
+    public void setDriveTrackingEnabled(boolean enabled) {
+        prefs.edit().putBoolean(PREF_DRIVE_TRACKING, enabled).apply();
+    }
+
+    @Override
+    public int getDriveIntervalMinutes() {
+        return ConfigStore.normalizeDriveIntervalMinutes(
+                prefs.getInt(PREF_DRIVE_INTERVAL, DEFAULT_DRIVE_INTERVAL_MINUTES));
+    }
+
+    @Override
+    public void setDriveIntervalMinutes(int minutes) {
+        prefs.edit().putInt(PREF_DRIVE_INTERVAL,
+                ConfigStore.normalizeDriveIntervalMinutes(minutes)).apply();
+    }
+
+    @Override
+    public void setLastVehicleOn(boolean on, long timestampMs) {
+        prefs.edit()
+                .putBoolean(PREF_LAST_VEHICLE_ON, on)
+                .putLong(PREF_LAST_VEHICLE_ON_TS, timestampMs)
+                .apply();
+    }
+
+    @Override
+    public boolean isRecentlyVehicleOn(long maxAgeMs) {
+        if (!prefs.getBoolean(PREF_LAST_VEHICLE_ON, false)) {
+            return false;
+        }
+        long ts = prefs.getLong(PREF_LAST_VEHICLE_ON_TS, 0L);
+        return ts > 0L && (System.currentTimeMillis() - ts) <= Math.max(0L, maxAgeMs);
+    }
+
+    @Override
     public int getSessionTtlMinutes() {
         return ConfigStore.normalizeSessionTtlMinutes(
                 prefs.getInt(PREF_SESSION_TTL_MINUTES, DEFAULT_SESSION_TTL_MINUTES));
@@ -826,6 +872,28 @@ public class SecureConfigStore implements ConfigStore {
     }
 
     @Override
+    public boolean isTimelapseBrandingEnabled() {
+        return prefs.getBoolean(PREF_TIMELAPSE_BRANDING, false);
+    }
+
+    @Override
+    public void setTimelapseBrandingEnabled(boolean enabled) {
+        prefs.edit().putBoolean(PREF_TIMELAPSE_BRANDING, enabled).apply();
+    }
+
+    @Override
+    public int getTimelapseExportSeconds() {
+        return ConfigStore.normalizeTimelapseExportSeconds(
+                prefs.getInt(PREF_TIMELAPSE_EXPORT_SECONDS, DEFAULT_TIMELAPSE_EXPORT_SECONDS));
+    }
+
+    @Override
+    public void setTimelapseExportSeconds(int seconds) {
+        prefs.edit().putInt(PREF_TIMELAPSE_EXPORT_SECONDS,
+                ConfigStore.normalizeTimelapseExportSeconds(seconds)).apply();
+    }
+
+    @Override
     public boolean isSupportCardDismissed() {
         return prefs.getBoolean(PREF_SUPPORT_CARD_DISMISSED, false);
     }
@@ -833,6 +901,16 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void setSupportCardDismissed(boolean dismissed) {
         prefs.edit().putBoolean(PREF_SUPPORT_CARD_DISMISSED, dismissed).apply();
+    }
+
+    @Override
+    public boolean isJourneyTrackingPromptDismissed() {
+        return prefs.getBoolean(PREF_JOURNEY_TRACKING_PROMPT_DISMISSED, false);
+    }
+
+    @Override
+    public void setJourneyTrackingPromptDismissed(boolean dismissed) {
+        prefs.edit().putBoolean(PREF_JOURNEY_TRACKING_PROMPT_DISMISSED, dismissed).apply();
     }
 
     @Override

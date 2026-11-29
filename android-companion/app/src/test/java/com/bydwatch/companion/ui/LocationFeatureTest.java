@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.view.View;
 import android.widget.TextView;
 
@@ -15,7 +16,10 @@ import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
+import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.model.VehicleStatus;
+import com.bydwatch.companion.model.VehicleSummary;
 import com.bydwatch.companion.protocol.WatchProtocol;
 import com.overdrive.app.byd.cloud.BydCloudClient;
 
@@ -33,7 +37,12 @@ import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowAppWidgetManager;
 import org.robolectric.shadows.ShadowLooper;
 
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
@@ -204,6 +213,46 @@ public class LocationFeatureTest {
     }
 
     @Test
+    public void locationRefreshAdvancesSyncTimestampsEvenWhenGpsFixIsStale() throws Exception {
+        AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
+        LocationWidgetProvider provider = new LocationWidgetProvider();
+        provider.onEnabled(app);
+        provider.onUpdate(app, mgr, new int[]{locationWidgetId});
+
+        // A stale 2023 GPS fix must not be what the user reads as "last synced".
+        fakeGateway.currentLocation = new BydGateway.VehicleLocation(-6.2088, 106.8456, 1_700_000_000L);
+
+        WidgetActionReceiver actionReceiver = new WidgetActionReceiver();
+        actionReceiver.onReceive(app, new Intent(app, WidgetActionReceiver.class)
+                .setAction(LocationWidgetProvider.ACTION_LOCATION_REFRESH));
+        awaitRepo();
+
+        VehicleStatus cached = repository.getCachedStatus();
+        assertNotNull(cached);
+        assertTrue(cached.hasLocation());
+        assertEquals(Long.valueOf(1_700_000_000L), cached.gpsTs);
+        assertTrue("status ts advances on a GPS refresh", cached.ts > 1_700_000_000L);
+
+        long lastSyncMs = configStore.getWidgetLastSyncMs();
+        assertTrue("widget last-sync advances on a GPS refresh", lastSyncMs > 1_700_000_000_000L);
+
+        View view = shadowMgr.getViewFor(locationWidgetId);
+        String title = ((TextView) view.findViewById(R.id.tvLocationTitle)).getText().toString();
+        SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.US);
+        String expected = clock.format(new Date(lastSyncMs));
+        // Tolerate a minute rollover between the sync and this assertion.
+        String expectedNext = clock.format(new Date(lastSyncMs + 60_000L));
+        assertTrue("title shows the refresh clock: " + title,
+                title.contains(expected) || title.contains(expectedNext));
+        String staleClock = clock.format(new Date(1_700_000_000L * 1000L));
+        if (!staleClock.equals(expected) && !staleClock.equals(expectedNext)) {
+            assertFalse("title must not show the stale 2023 GPS clock: " + title,
+                    title.contains(staleClock));
+        }
+    }
+
+    @Test
     public void streetFormattingExtractsThoroughfareSkipsPlusCodesAndParsesNominatim() throws Exception {
         android.location.Address addr = new android.location.Address(Locale.US);
         addr.setThoroughfare("Jl. Pangeran Antasari");
@@ -221,5 +270,167 @@ public class LocationFeatureTest {
                         .put("suburb", "Enggal")
                         .put("city", "Bandar Lampung"));
         assertEquals("Jl. Jenderal Sudirman, Enggal", VehicleLocationHelper.parseNominatimStreet(nominatim));
+    }
+
+    @Test
+    public void explicitMapRefreshBypassesConsumerDebounceAndSurfacesErrors() throws Exception {
+        // Establish a known location, then a status payload without GPS: enrichment must keep it.
+        repository.setCachedStatus(fakeGateway.currentStatus.toBuilder()
+                .location(-6.2088, 106.8456, 1_700_000_200L)
+                .build());
+        int before = fakeGateway.fetchRealtimeCalls.get();
+
+        // A consumer refresh owns the 15s debounce window; the explicit UI path must still fetch.
+        repository.refreshNow(0);
+        awaitRepo();
+        assertEquals(before + 1, fakeGateway.fetchRealtimeCalls.get());
+
+        CompletableFuture<VehicleStatus> success = new CompletableFuture<>();
+        repository.refreshFromUi(new BydRepository.RefreshCallback() {
+            @Override
+            public void onSuccess(VehicleStatus status) {
+                success.complete(status);
+            }
+
+            @Override
+            public void onError(String message) {
+                success.completeExceptionally(new AssertionError(message));
+            }
+        });
+
+        VehicleStatus refreshed = success.get(5, TimeUnit.SECONDS);
+        assertEquals("explicit UI refresh must bypass the consumer debounce",
+                before + 2, fakeGateway.fetchRealtimeCalls.get());
+        assertNotNull(refreshed);
+        assertTrue(refreshed.hasLocation());
+        assertEquals(-6.2088, refreshed.latitude, 1e-5);
+        assertEquals(106.8456, refreshed.longitude, 1e-5);
+        assertTrue("manual sync must advance the widget sync clock",
+                configStore.getWidgetLastSyncMs() > 0L);
+
+        fakeGateway.transportError = new IOException("network down");
+        CompletableFuture<String> failure = new CompletableFuture<>();
+        repository.refreshFromUi(new BydRepository.RefreshCallback() {
+            @Override
+            public void onSuccess(VehicleStatus status) {
+                failure.completeExceptionally(new AssertionError("expected an error"));
+            }
+
+            @Override
+            public void onError(String message) {
+                failure.complete(message);
+            }
+        });
+        String error = failure.get(5, TimeUnit.SECONDS);
+        assertNotNull(error);
+        assertFalse(error.trim().isEmpty());
+    }
+
+    @Test
+    public void effectiveSyncSecondsReflectsManualSyncEvenWhenGpsFixIsOlder() {
+        // Manual sync (in millis) is newer than the stale 2023 GPS fix (in seconds).
+        assertEquals(1_800_000_000L,
+                LocationMapActivity.effectiveSyncSeconds(1_700_000_000L, 1_800_000_000_000L));
+        // Millisecond GPS timestamps are normalized to seconds.
+        assertEquals(1_800_000_000L,
+                LocationMapActivity.effectiveSyncSeconds(1_800_000_000_000L, 0L));
+        // Missing GPS falls back to the sync clock; both missing renders as unknown (0).
+        assertEquals(1_800_000_000L,
+                LocationMapActivity.effectiveSyncSeconds(null, 1_800_000_000_000L));
+        assertEquals(0L, LocationMapActivity.effectiveSyncSeconds(null, 0L));
+    }
+
+    @Test
+    public void statusTransitionToParkedCapturesParkedArrivalGps() throws Exception {
+        // Last driving fix: the car is still on and far from where it eventually parks.
+        repository.setCachedStatus(fakeGateway.currentStatus.toBuilder()
+                .vehicleOn(true)
+                .location(-6.2088, 106.8456, 1_700_000_200L)
+                .build());
+
+        // Realtime telemetry reports the car just switched off and carries no GPS.
+        fakeGateway.currentStatus = new VehicleStatus.Builder(70, 260, true, false, 25, 20, 1_700_000_500L)
+                .vin("LGX_LOC_VIN")
+                .modelName("Atto 1")
+                .vehicleOn(false)
+                .build();
+        fakeGateway.currentLocation = new BydGateway.VehicleLocation(
+                -6.9175, 107.6191, 1_700_000_400L, 187.5);
+
+        int gpsBefore = fakeGateway.fetchGpsCalls.get();
+        String resp = repository.processWatchJson(
+                "{\"id\":\"park1\",\"action\":\"" + WatchProtocol.ACTION_STATUS + "\"}");
+        assertTrue(resp.contains("\"ok\":true"));
+        assertEquals("parked arrival must query the GPS endpoint once",
+                gpsBefore + 1, fakeGateway.fetchGpsCalls.get());
+
+        VehicleStatus parked = repository.getCachedStatus();
+        assertNotNull(parked);
+        assertFalse(parked.vehicleOn);
+        assertTrue("the parked destination replaces the last driving fix", parked.hasLocation());
+        assertEquals(-6.9175, parked.latitude, 1e-5);
+        assertEquals(107.6191, parked.longitude, 1e-5);
+        assertEquals(Long.valueOf(1_700_000_400L), parked.gpsTs);
+        assertEquals(Double.valueOf(187.5), parked.gpsHeading);
+    }
+
+    @Test
+    public void autoRefreshPreservesKnownLocationAndRefreshVehiclePersistsSecondaryWidgetSync()
+            throws Exception {
+        // autoRefresh (through a mutating command) must not drop a known GPS fix.
+        repository.setCachedStatus(fakeGateway.currentStatus.toBuilder()
+                .location(-6.2088, 106.8456, 1_700_000_200L)
+                .build());
+        String lockResp = repository.processWatchJson(
+                "{\"id\":\"lk1\",\"action\":\"" + WatchProtocol.ACTION_LOCK + "\"}");
+        assertTrue(lockResp.contains("\"ok\":true"));
+        assertTrue(repository.getCachedStatus().hasLocation());
+        assertEquals(-6.2088, repository.getCachedStatus().latitude, 1e-5);
+
+        // A widget bound to a secondary car must persist its own telemetry and sync timestamp.
+        configStore.setVehicles(Arrays.asList(
+                new VehicleSummary("LGX_LOC_VIN", "Atto 1", "", ""),
+                new VehicleSummary("LGX_SECOND_VIN", "Seal", "", "")));
+        AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
+        int secondaryId = shadowMgr.createWidget(VehicleWidgetProvider.class, R.layout.widget_vehicle_4x1);
+        configStore.setWidgetVehicle(secondaryId, "LGX_SECOND_VIN");
+
+        fakeGateway.currentStatus = new VehicleStatus.Builder(66, 250, false, false, 25, 20, 1_700_000_300L)
+                .vin("LGX_SECOND_VIN")
+                .modelName("Seal")
+                .build();
+        VehicleWidgetProvider.refreshVehicleAsync(app, "LGX_SECOND_VIN");
+        awaitRepo();
+
+        android.content.SharedPreferences prefs =
+                app.getSharedPreferences("byd_widget_prefs", Context.MODE_PRIVATE);
+        assertEquals("LGX_SECOND_VIN",
+                prefs.getString("widget_status_vin_" + secondaryId, null));
+        assertTrue(prefs.getLong("widget_sync_ms_" + secondaryId, 0L) > 0L);
+    }
+
+    @Test
+    public void journeyTrackingPromptRespectsEnabledAndNeverShowAgain() {
+        SharedPreferences prefs = app.getSharedPreferences(
+                "test_journey_prompt_prefs", Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        ConfigStore store = new SecureConfigStore(prefs);
+
+        assertTrue("prompt shows when tracking is off and never dismissed",
+                JourneyListActivity.shouldShowTrackingPrompt(store, false));
+        assertFalse("null store must never show the prompt",
+                JourneyListActivity.shouldShowTrackingPrompt(null, false));
+        assertFalse("session dismissal hides the prompt",
+                JourneyListActivity.shouldShowTrackingPrompt(store, true));
+
+        store.setDriveTrackingEnabled(true);
+        assertFalse("enabled tracking hides the prompt",
+                JourneyListActivity.shouldShowTrackingPrompt(store, false));
+
+        store.setDriveTrackingEnabled(false);
+        store.setJourneyTrackingPromptDismissed(true);
+        assertFalse("never show again hides the prompt",
+                JourneyListActivity.shouldShowTrackingPrompt(store, false));
     }
 }

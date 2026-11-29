@@ -158,6 +158,10 @@ public interface ConfigStore {
     default void setDisclaimerAccepted(boolean accepted) {}
 
     int DEFAULT_WIDGET_SYNC_MINUTES = 30;
+    /** Only used while the car is moving and drive tracking is on. */
+    int DEFAULT_DRIVE_INTERVAL_MINUTES = 3;
+    int MIN_DRIVE_INTERVAL_MINUTES = 1;
+    int MAX_DRIVE_INTERVAL_MINUTES = 60;
     int MIN_WIDGET_SYNC_MINUTES = 1;
     int MAX_WIDGET_SYNC_MINUTES = 1440;
 
@@ -196,6 +200,18 @@ public interface ConfigStore {
     default void setHideExtraControls(boolean hide) {}
 
     default boolean isVerboseLogsEnabled() { return false; }
+
+    /** Poll more often while the car is moving, instead of the configured idle cadence. */
+    default boolean isDriveTrackingEnabled() { return false; }
+    default void setDriveTrackingEnabled(boolean enabled) {}
+    default int getDriveIntervalMinutes() { return DEFAULT_DRIVE_INTERVAL_MINUTES; }
+    default void setDriveIntervalMinutes(int minutes) {}
+    default void setLastVehicleOn(boolean on, long timestampMs) {}
+    default boolean isRecentlyVehicleOn(long maxAgeMs) { return false; }
+
+    static int normalizeDriveIntervalMinutes(int minutes) {
+        return Math.max(MIN_DRIVE_INTERVAL_MINUTES, Math.min(MAX_DRIVE_INTERVAL_MINUTES, minutes));
+    }
     default void setVerboseLogsEnabled(boolean enabled) {}
 
     String LANG_SYSTEM = "system";
@@ -272,11 +288,28 @@ public interface ConfigStore {
     default boolean isShowHomeHealth() { return true; }
     default void setShowHomeHealth(boolean show) {}
 
+    int MIN_TIMELAPSE_EXPORT_SECONDS = 5;
+    int MAX_TIMELAPSE_EXPORT_SECONDS = 120;
+    int DEFAULT_TIMELAPSE_EXPORT_SECONDS = 15;
+
+    default boolean isTimelapseBrandingEnabled() { return false; }
+    default void setTimelapseBrandingEnabled(boolean enabled) {}
+    default int getTimelapseExportSeconds() { return DEFAULT_TIMELAPSE_EXPORT_SECONDS; }
+    default void setTimelapseExportSeconds(int seconds) {}
+
+    static int normalizeTimelapseExportSeconds(int seconds) {
+        return Math.max(MIN_TIMELAPSE_EXPORT_SECONDS,
+                Math.min(MAX_TIMELAPSE_EXPORT_SECONDS, seconds));
+    }
+
     default long getLastUpdateCheckMs() { return 0L; }
     default void setLastUpdateCheckMs(long checkMs) {}
 
     default boolean isSupportCardDismissed() { return false; }
     default void setSupportCardDismissed(boolean dismissed) {}
+
+    default boolean isJourneyTrackingPromptDismissed() { return false; }
+    default void setJourneyTrackingPromptDismissed(boolean dismissed) {}
 
     default boolean isSingleFlightActionEnabled() { return true; }
     default void setSingleFlightActionEnabled(boolean enabled) {}

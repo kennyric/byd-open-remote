@@ -94,7 +94,7 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
     private static final String KEY_BANNER_EXPIRES_MS = "banner_expires_ms";
 
     private static final long BANNER_TTL_MS = 18_000L;
-    private static final long GO_ASYNC_GUARD_MS = 8_500L;
+    private static final long GO_ASYNC_GUARD_MS = 9_500L;
     private static final long STEP_TIMEOUT_MS = 45_000L;
     static volatile long comboStepDelayMs = 800L;
     private static final AtomicLong CMD_SEQ = new AtomicLong();
@@ -283,9 +283,18 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
         String act = baseAction(rawAct);
         int appWidgetId = parseWidgetId(rawAct);
         if (ACTION_WIDGET_AUTO_SYNC.equals(act)) {
-            if (WidgetSyncJobService.hasAnyActiveWidgets(context)) {
-                syncEveryWidgetVehicle(receiver, context);
-                WidgetSyncJobService.rescheduleShortAlarmIfNeeded(context);
+            if (WidgetSyncJobService.isSchedulerNeeded(context)) {
+                Context appCtx = context.getApplicationContext() != null
+                        ? context.getApplicationContext()
+                        : context;
+                Runnable afterSync = () -> WidgetSyncJobService.rescheduleShortAlarmIfNeeded(appCtx);
+                if (WidgetSyncJobService.hasAnyActiveWidgets(context)) {
+                    syncEveryWidgetVehicle(receiver, context, afterSync);
+                } else {
+                    // Drive tracking with no widget installed: refresh the active car so history
+                    // keeps filling, and hold the broadcast open until the fetch finishes.
+                    executeActionAsync(receiver, context, WatchProtocol.ACTION_STATUS, false, -1, afterSync);
+                }
             } else {
                 WidgetSyncJobService.cancelPeriodicSync(context);
             }
@@ -474,6 +483,17 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
             boolean showProgressBanner,
             int appWidgetId
     ) {
+        executeActionAsync(receiver, context, watchAction, showProgressBanner, appWidgetId, null);
+    }
+
+    static void executeActionAsync(
+            @Nullable BroadcastReceiver receiver,
+            Context context,
+            String watchAction,
+            boolean showProgressBanner,
+            int appWidgetId,
+            @Nullable Runnable onAfterComplete
+    ) {
         PendingResult pendingResult = receiver != null ? receiver.goAsync() : null;
         AtomicBoolean finished = new AtomicBoolean(false);
         Runnable finishOnce = () -> {
@@ -489,7 +509,13 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
 
         boolean started = executeWidgetAction(context, watchAction, showProgressBanner, appWidgetId, () -> {
             mainHandler.removeCallbacks(finishOnce);
-            finishOnce.run();
+            try {
+                if (onAfterComplete != null) {
+                    onAfterComplete.run();
+                }
+            } finally {
+                finishOnce.run();
+            }
         });
         if (!started) {
             mainHandler.removeCallbacks(finishOnce);
@@ -1132,8 +1158,12 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
     }
 
     /** Periodic sync: refresh the active car plus every car a widget is pinned to. */
-    private static void syncEveryWidgetVehicle(@Nullable BroadcastReceiver receiver, Context context) {
-        executeActionAsync(receiver, context, WatchProtocol.ACTION_STATUS, false, -1);
+    private static void syncEveryWidgetVehicle(
+            @Nullable BroadcastReceiver receiver,
+            Context context,
+            @Nullable Runnable onAfterPrimary
+    ) {
+        executeActionAsync(receiver, context, WatchProtocol.ACTION_STATUS, false, -1, onAfterPrimary);
 
         BydWatchApp app = resolveApp(context);
         ConfigStore cfg = app != null ? app.getConfigStore() : null;
@@ -1168,7 +1198,26 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
             cmd.put("id", "wdv_" + System.currentTimeMillis() + "_" + CMD_SEQ.incrementAndGet());
             cmd.put("action", WatchProtocol.ACTION_STATUS);
             cmd.put("vin", vin.trim());
-            repo.handleWatchJson(cmd.toString(), resp -> refreshWidgets(context));
+            repo.handleWatchJson(cmd.toString(), respStr -> {
+                try {
+                    WatchResponse resp = WatchResponse.fromJson(new JSONObject(respStr));
+                    if (resp != null && resp.ok && resp.state != null) {
+                        String target = vin.trim();
+                        AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+                        int[] ids = mgr.getAppWidgetIds(
+                                new ComponentName(context, VehicleWidgetProvider.class));
+                        if (ids != null) {
+                            for (int id : ids) {
+                                if (target.equals(boundVinFor(context, id))) {
+                                    persistStatus(context, resp.state, true, id);
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                refreshWidgets(context);
+            });
         } catch (Exception ignored) {
         }
     }

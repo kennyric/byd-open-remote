@@ -61,6 +61,8 @@ public final class VehicleStatus {
     public final Double latitude;
     public final Double longitude;
     public final Long gpsTs;
+    /** Heading in degrees clockwise from north, as reported by the car. */
+    public final Double gpsHeading;
     public final double recentKwhPer100Km;
     public final List<VehicleSummary> vehicles;
 
@@ -116,6 +118,7 @@ public final class VehicleStatus {
         this.latitude = b.latitude;
         this.longitude = b.longitude;
         this.gpsTs = b.gpsTs;
+        this.gpsHeading = b.gpsHeading;
         this.recentKwhPer100Km = b.recentKwhPer100Km;
         this.vehicles = b.vehicles != null
                 ? Collections.unmodifiableList(new ArrayList<>(b.vehicles))
@@ -180,6 +183,7 @@ public final class VehicleStatus {
                 .acPreset(targetTempGear, fanLevel, windMode)
                 .units(distanceUnit, tempUnit, pressureUnit)
                 .location(latitude, longitude, gpsTs)
+                .gpsHeading(gpsHeading)
                 .recentKwhPer100Km(recentKwhPer100Km)
                 .vehicles(vehicles);
     }
@@ -237,6 +241,9 @@ public final class VehicleStatus {
                 obj.put("lng", longitude);
                 if (gpsTs != null && gpsTs > 0) {
                     obj.put("gpsTs", gpsTs);
+                }
+                if (gpsHeading != null) {
+                    obj.put("gpsHeading", gpsHeading);
                 }
             }
             if (recentKwhPer100Km > 0d) obj.put("recentKwh", recentKwhPer100Km);
@@ -326,6 +333,9 @@ public final class VehicleStatus {
             double lng = json.optDouble("lng", Double.NaN);
             Long gTs = (json.has("gpsTs") && !json.isNull("gpsTs")) ? json.optLong("gpsTs", 0L) : null;
             b.location(lat, lng, gTs);
+            if (json.has("gpsHeading") && !json.isNull("gpsHeading")) {
+                b.gpsHeading(json.optDouble("gpsHeading", Double.NaN));
+            }
         }
 
         JSONArray carsArr = json.optJSONArray("cars");
@@ -419,7 +429,7 @@ public final class VehicleStatus {
         private final boolean locked;
         private boolean acOn;
         private Integer cabinTempC;
-        private final int targetTempC;
+        private int targetTempC;
         private long ts;
 
         private String vin = "";
@@ -455,6 +465,7 @@ public final class VehicleStatus {
         private Double latitude;
         private Double longitude;
         private Long gpsTs;
+        private Double gpsHeading;
         private double recentKwhPer100Km = -1d;
         private List<VehicleSummary> vehicles;
 
@@ -472,6 +483,10 @@ public final class VehicleStatus {
         public Builder vin(String vin) { this.vin = vin != null ? vin : ""; return this; }
         public Builder acOn(boolean acOn) { this.acOn = acOn; return this; }
         public Builder cabinTempC(Integer cabinTempC) { this.cabinTempC = cabinTempC; return this; }
+        public Builder targetTempC(int targetTempC) {
+            this.targetTempC = targetTempC;
+            return this;
+        }
         public Builder modelName(String modelName) { this.modelName = modelName != null ? modelName : ""; return this; }
         /** Battery percentage; used by the demo fleet to randomise values. */
         public Builder soc(int soc) { this.soc = Math.max(0, Math.min(100, soc)); return this; }
@@ -540,6 +555,12 @@ public final class VehicleStatus {
                 this.longitude = null;
                 this.gpsTs = null;
             }
+            return this;
+        }
+        public Builder gpsHeading(Double headingDeg) {
+            this.gpsHeading = headingDeg != null && Double.isFinite(headingDeg)
+                    ? LocationMath.normalizeHeading(headingDeg)
+                    : null;
             return this;
         }
         public Builder recentKwhPer100Km(double kwhPer100Km) {

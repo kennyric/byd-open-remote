@@ -880,15 +880,11 @@ public class MainActivityTest {
         cardLocation.performClick();
         ShadowLooper.idleMainLooper();
 
-        AlertDialog dialog = (AlertDialog) org.robolectric.shadows.ShadowAlertDialog.getLatestDialog();
-        assertNotNull("Clicking location card should show navigation confirmation dialog", dialog);
-        assertTrue(dialog.isShowing());
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
-        ShadowLooper.idleMainLooper();
-
         Intent launched = Shadows.shadowOf(activity).getNextStartedActivity();
-        assertNotNull("Confirming navigation dialog should open app chooser", launched);
-        assertEquals(Intent.ACTION_CHOOSER, launched.getAction());
+        assertNotNull("Tapping the location card opens the in-app map", launched);
+        assertEquals(LocationMapActivity.class.getName(), launched.getComponent().getClassName());
+        assertEquals(-6.19500, launched.getDoubleExtra(LocationMapActivity.EXTRA_LAT, 0), 1e-5);
+        assertEquals(106.82300, launched.getDoubleExtra(LocationMapActivity.EXTRA_LNG, 0), 1e-5);
     }
 
     @Test

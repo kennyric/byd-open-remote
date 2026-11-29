@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- My-location dot on the in-app map; requested at runtime, never at install. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -11,6 +14,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <queries>
         <package android:name="com.huawei.health" />
@@ -55,6 +60,21 @@
             android:name=".ui.MainActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <activity
+            android:name=".ui.JourneyListActivity"
+            android:exported="false"
+            android:label="@string/journeys_title" />
+
+        <activity
+            android:name=".ui.TimelapseActivity"
+            android:exported="false"
+            android:label="@string/timelapse_title" />
+
+        <activity
+            android:name=".ui.LocationMapActivity"
+            android:exported="false"
+            android:label="@string/map_title" />
 
         <activity
             android:name=".lab.CarWebActivity"
@@ -135,6 +155,15 @@
         <receiver
             android:name=".ui.WidgetActionReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".ui.WidgetSyncBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".ui.VehicleWidgetProvider"

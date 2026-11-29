@@ -51,9 +51,48 @@ public class BydWatchApp extends Application {
         super.onCreate();
         instance = this;
         DynamicColors.applyToActivitiesIfAvailable(this);
+        installCrashRecorder();
         // NOTE: Hardware keystore-backed SecureConfigStore and network gateway are
         // initialized lazily upon first getter access so JVM tests without hardware
         // KeyStore do not crash Application.onCreate().
+    }
+
+    /**
+     * Keeps the last crash on disk so the app can show it after the fact. A crash that happens on
+     * the map screen otherwise leaves the user with nothing to report.
+     */
+    private void installCrashRecorder() {
+        // Robolectric reports its own exceptions; recording them would leak a fake crash into the
+        // next test's app data folder.
+        if ("robolectric".equalsIgnoreCase(android.os.Build.FINGERPRINT)
+                || "robolectric".equalsIgnoreCase(android.os.Build.BRAND)) {
+            return;
+        }
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                java.io.StringWriter stack = new java.io.StringWriter();
+                throwable.printStackTrace(new java.io.PrintWriter(stack));
+                String report = stack.toString();
+                try (java.io.FileWriter writer = new java.io.FileWriter(
+                        new java.io.File(getFilesDir(), "last-crash.txt"))) {
+                    writer.write(report);
+                }
+                if (BuildConfig.DEBUG) {
+                    // Best effort: the clipboard usually survives the process death, and if it does
+                    // not, the next launch copies the same report.
+                    android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                                "BYD Open Remote crash", report));
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Never let the recorder replace the real crash.
+            }
+            if (previous != null) previous.uncaughtException(thread, throwable);
+        });
     }
 
     public synchronized ConfigStore getConfigStore() {

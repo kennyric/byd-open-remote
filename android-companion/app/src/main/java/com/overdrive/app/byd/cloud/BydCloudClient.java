@@ -1340,6 +1340,8 @@ public class BydCloudClient {
 
     private volatile String lastCommandError = "";
 
+    private static final int MAX_REMOTE_CONTROL_POLLS = 11;
+
     public String getLastCommandError() {
         return lastCommandError;
     }
@@ -1455,9 +1457,11 @@ public class BydCloudClient {
     private boolean pollRemoteControlResult(String vin, String requestSerial,
                                             String commandType, BydCloudSession s) throws IOException {
         String lastPollCode = "";
-        for (int attempt = 1; attempt <= 10; attempt++) {
+        final int maxPolls = MAX_REMOTE_CONTROL_POLLS;
+        for (int attempt = 1; attempt <= maxPolls; attempt++) {
+            long delayMs = attempt == 1 ? 750L : (attempt == 2 ? 1000L : 1500L);
             try {
-                Thread.sleep(1500L);
+                Thread.sleep(delayMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
@@ -1513,7 +1517,7 @@ public class BydCloudClient {
             }
         }
 
-        lastCommandError = commandType + " timed out waiting for vehicle result (10 polls"
+        lastCommandError = commandType + " timed out waiting for vehicle result (" + maxPolls + " polls"
                 + (lastPollCode.isEmpty() ? "" : ", lastCode=" + lastPollCode) + ")";
         logger.warn("Remote command polling timed out without terminal success");
         return false;
@@ -1666,7 +1670,7 @@ public class BydCloudClient {
      * Bounded GPS lookup suitable as a best-effort companion call during status refresh.
      */
     public JSONObject fetchGpsInfoFast(String vin) throws IOException {
-        return fetchGpsInfo(vin, 2, 5_000L);
+        return fetchGpsInfo(vin, 4, 5_000L);
     }
 
     /**
@@ -1827,6 +1831,29 @@ public class BydCloudClient {
                     tsSec = System.currentTimeMillis() / 1000L;
                 }
                 return new double[]{lat, lng, (double) tsSec};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Heading in degrees clockwise from north from a decoded getGpsInfo payload, or null when the
+     * car does not report one. Confirmed on an Atto 1: the field is {@code data.direction}.
+     */
+    public static Double extractGpsHeading(JSONObject root) {
+        if (root == null) return null;
+        JSONObject[] candidates = new JSONObject[]{
+                root,
+                root.optJSONObject("data"),
+                root.optJSONObject("gpsInfo"),
+                root.optJSONObject("resData")
+        };
+        for (JSONObject candidate : candidates) {
+            if (candidate == null) continue;
+            Double raw = readCoord(candidate, "direction", "heading", "course", "angle");
+            if (raw != null && Double.isFinite(raw)) {
+                double wrapped = ((raw % 360d) + 360d) % 360d;
+                return Math.round(wrapped * 10d) / 10d % 360d;
             }
         }
         return null;

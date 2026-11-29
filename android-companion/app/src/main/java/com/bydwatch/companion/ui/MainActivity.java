@@ -1,7 +1,6 @@
 package com.bydwatch.companion.ui;
 
-import android.Manifest;
-import android.content.ClipData;
+import android.Manifest;import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -58,10 +57,12 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.lab.AdvancedActivity;
 import com.bydwatch.companion.lab.CarWebActivity;
@@ -289,6 +290,9 @@ public class MainActivity extends AppCompatActivity {
     private EditText etSyncInterval;
     private Button btnSyncIntervalUnit;
     private Button btnApplySyncInterval;
+    private SwitchCompat switchDriveTracking;
+    private EditText etDriveInterval;
+    private Button btnApplyDriveInterval;
     private MaterialButtonToggleGroup toggleWidgetStyle;
     private TextView tvWidgetStyleDesc;
     private WidgetComboUiHelper widgetComboUiHelper;
@@ -426,6 +430,11 @@ public class MainActivity extends AppCompatActivity {
         super.onStart();
         if (repository != null) {
             repository.addStatusListener(backgroundStatusListener);
+        }
+        // Pick up status updates that arrived while the app was stopped or backgrounded.
+        VehicleStatus cached = repository != null ? repository.getCachedStatus() : null;
+        if (cached != null && !cached.equals(lastStatus)) {
+            updateTelemetryUi(cached, true);
         }
         enforceAppLockIfNeeded(true);
     }
@@ -590,6 +599,7 @@ public class MainActivity extends AppCompatActivity {
             updateUiHelper.destroy();
             updateUiHelper = null;
         }
+        LocationStore.setSink(null);
         super.onDestroy();
     }
 
@@ -725,6 +735,9 @@ public class MainActivity extends AppCompatActivity {
         etSyncInterval = findViewById(R.id.etSyncInterval);
         btnSyncIntervalUnit = findViewById(R.id.btnSyncIntervalUnit);
         btnApplySyncInterval = findViewById(R.id.btnApplySyncInterval);
+        switchDriveTracking = findViewById(R.id.switchDriveTracking);
+        etDriveInterval = findViewById(R.id.etDriveInterval);
+        btnApplyDriveInterval = findViewById(R.id.btnApplyDriveInterval);
         toggleWidgetStyle = findViewById(R.id.toggleWidgetStyle);
         tvWidgetStyleDesc = findViewById(R.id.tvWidgetStyleDesc);
         widgetComboUiHelper = new WidgetComboUiHelper(
@@ -827,6 +840,11 @@ public class MainActivity extends AppCompatActivity {
         btnUpdateBannerAction = findViewById(R.id.btnUpdateBannerAction);
         scrollStatusLog = findViewById(R.id.scrollStatusLog);
         tvStatusLog = findViewById(R.id.tvStatusLog);
+        replayLastCrash();
+        LocationStore.setSink(message -> {
+            if (isFinishing() || isDestroyed()) return;
+            logMessage(message);
+        });
 
         if (scrollStatusLog != null) {
             scrollStatusLog.setOnTouchListener((v, event) -> {
@@ -914,6 +932,13 @@ public class MainActivity extends AppCompatActivity {
                 etSyncInterval.setText(String.valueOf(syncIntervalUnitHours ? (intervalMin / 60) : intervalMin));
             }
             updateSyncIntervalUi(intervalMin);
+            if (switchDriveTracking != null) {
+                switchDriveTracking.setChecked(configStore.isDriveTrackingEnabled());
+            }
+            if (etDriveInterval != null) {
+                etDriveInterval.setText(String.valueOf(configStore.getDriveIntervalMinutes()));
+            }
+            updateDriveTrackingUi();
             updateWidgetStyleUi(configStore.getWidgetStyle());
             updateAppLanguageUi(configStore.getAppLanguage());
         }
@@ -1435,6 +1460,15 @@ public class MainActivity extends AppCompatActivity {
         }
         if (cardLocation != null) {
             cardLocation.setOnClickListener(v -> onLocationCardClicked());
+            cardLocation.setOnLongClickListener(v -> {
+                if (BuildConfig.DEBUG) {
+                    if (repository != null) repository.probeGps();
+                    Toast.makeText(this, "GPS probe: getGpsInfo only, see logcat tag BydLoc",
+                            Toast.LENGTH_LONG).show();
+                    return true;
+                }
+                return false;
+            });
         }
         if (btnRefreshLocation != null) {
             btnRefreshLocation.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_LOCATION, -1));
@@ -1456,6 +1490,20 @@ public class MainActivity extends AppCompatActivity {
         }
         if (btnApplySyncInterval != null) {
             btnApplySyncInterval.setOnClickListener(v -> saveWidgetSyncInterval());
+        }
+        if (switchDriveTracking != null) {
+            switchDriveTracking.setOnCheckedChangeListener((button, checked) -> {
+                if (configStore == null) return;
+                configStore.setDriveTrackingEnabled(checked);
+                updateDriveTrackingUi();
+                WidgetSyncJobService.reschedulePeriodicSync(this);
+                logMessage(checked
+                        ? getString(R.string.drive_tracking_on, configStore.getDriveIntervalMinutes())
+                        : getString(R.string.drive_tracking_off));
+            });
+        }
+        if (btnApplyDriveInterval != null) {
+            btnApplyDriveInterval.setOnClickListener(v -> saveDriveInterval());
         }
         if (toggleAppLanguage != null) {
             toggleAppLanguage.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
@@ -2536,7 +2584,6 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateTelemetryUi(VehicleStatus status) {
         updateTelemetryUi(status, true);
-        VehicleWidgetProvider.refreshWidgets(this);
     }
 
     private void updateTelemetryUi(VehicleStatus status, boolean syncActiveClimatePreset) {
@@ -2845,8 +2892,11 @@ public class MainActivity extends AppCompatActivity {
                     : ((lastStatus.modelName != null && !lastStatus.modelName.trim().isEmpty())
                             ? lastStatus.modelName.trim()
                             : (configStore != null ? configStore.getVehicleName() : "BYD Vehicle"));
-            VehicleLocationHelper.showNavigatePromptDialog(
-                    this, lastStatus.latitude, lastStatus.longitude, carLabel, null);
+            Intent intent = new Intent(this, LocationMapActivity.class);
+            intent.putExtra(LocationMapActivity.EXTRA_LAT, lastStatus.latitude);
+            intent.putExtra(LocationMapActivity.EXTRA_LNG, lastStatus.longitude);
+            intent.putExtra(LocationMapActivity.EXTRA_LABEL, carLabel);
+            startActivity(intent);
         } else {
             executeWatchAction(WatchProtocol.ACTION_LOCATION, -1);
         }
@@ -3070,6 +3120,43 @@ public class MainActivity extends AppCompatActivity {
         VehicleWidgetProvider.refreshWidgets(this);
         updateSyncIntervalUi(totalMinutes);
         String msg = "Widget auto-sync: every " + (syncIntervalUnitHours ? (value + " hr") : (totalMinutes + " min"));
+        logMessage(msg);
+        showToast(msg, false);
+    }
+
+    private void updateDriveTrackingUi() {
+        boolean on = configStore != null && configStore.isDriveTrackingEnabled();
+        if (etDriveInterval != null) {
+            etDriveInterval.setEnabled(on);
+            etDriveInterval.setAlpha(on ? 1f : 0.4f);
+        }
+        if (btnApplyDriveInterval != null) {
+            btnApplyDriveInterval.setEnabled(on);
+            btnApplyDriveInterval.setAlpha(on ? 1f : 0.4f);
+        }
+    }
+
+    private void saveDriveInterval() {
+        if (configStore == null || etDriveInterval == null) return;
+        String raw = etDriveInterval.getText() != null
+                ? etDriveInterval.getText().toString().trim() : "";
+        int value;
+        try {
+            value = Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            etDriveInterval.setError(getString(R.string.drive_interval_invalid));
+            return;
+        }
+        if (value < ConfigStore.MIN_DRIVE_INTERVAL_MINUTES
+                || value > ConfigStore.MAX_DRIVE_INTERVAL_MINUTES) {
+            etDriveInterval.setError(getString(R.string.drive_interval_invalid));
+            return;
+        }
+        etDriveInterval.setError(null);
+        configStore.setDriveIntervalMinutes(value);
+        WidgetSyncJobService.reschedulePeriodicSync(this);
+        String msg = getString(R.string.drive_tracking_on,
+                configStore.getDriveIntervalMinutes());
         logMessage(msg);
         showToast(msg, false);
     }
@@ -4174,6 +4261,38 @@ public class MainActivity extends AppCompatActivity {
             }
             cm.setPrimaryClip(clip);
             showToast(getString(R.string.log_copied_toast), false);
+        }
+    }
+
+    /**
+     * Surfaces the previous run's crash in the log panel and, in debug builds, copies it to the
+     * clipboard so reporting one is a paste. A debug build is the only place this runs: a release
+     * app should not leave stack traces lying around.
+     */
+    private void replayLastCrash() {
+        java.io.File crash = new java.io.File(getFilesDir(), "last-crash.txt");
+        if (!crash.exists()) return;
+        StringBuilder dump = new StringBuilder();
+        try (java.io.BufferedReader reader =
+                     new java.io.BufferedReader(new java.io.FileReader(crash))) {
+            String line;
+            int lines = 0;
+            while ((line = reader.readLine()) != null && lines++ < 30) {
+                dump.append(line).append(System.lineSeparator());
+                logMessage("[crash] " + line);
+            }
+        } catch (Exception ignored) {
+            // A unreadable crash file is not worth a second failure.
+        }
+        //noinspection ResultOfMethodCallIgnored
+        crash.delete();
+
+        if (BuildConfig.DEBUG && dump.length() > 0) {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("BYD crash log", dump.toString()));
+                Toast.makeText(this, R.string.crash_log_copied, Toast.LENGTH_LONG).show();
+            }
         }
     }
 

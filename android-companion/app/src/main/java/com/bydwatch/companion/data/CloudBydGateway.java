@@ -2,6 +2,7 @@ package com.bydwatch.companion.data;
 
 import android.content.Context;
 
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.model.UnitPreferences;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
@@ -242,7 +243,7 @@ public class CloudBydGateway implements BydGateway {
 
         VehicleLocation location = null;
         try {
-            location = gpsFuture.get(6, java.util.concurrent.TimeUnit.SECONDS);
+            location = gpsFuture.get(8, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception ignored) {}
 
         JSONObject hvac = null;
@@ -294,6 +295,7 @@ public class CloudBydGateway implements BydGateway {
         VehicleStatus.Builder builder = baseStatus.toBuilder();
         if (location != null) {
             builder.location(location.latitude, location.longitude, location.timestampSec);
+            builder.gpsHeading(location.headingDeg);
         }
         if (hvac != null) {
             boolean acOn = extractAcOn(new JSONObject(), hvac);
@@ -368,11 +370,57 @@ public class CloudBydGateway implements BydGateway {
     }
 
     static VehicleLocation parseGpsPayload(JSONObject gpsJson) {
+        logGpsPayload(gpsJson);
         double[] coords = BydCloudClient.extractGpsCoordinates(gpsJson);
         if (coords == null) {
             return null;
         }
-        return new VehicleLocation(coords[0], coords[1], (long) coords[2]);
+        return new VehicleLocation(coords[0], coords[1], (long) coords[2],
+                BydCloudClient.extractGpsHeading(gpsJson));
+    }
+
+    /**
+     * Dumps a GPS payload so the heading field can be identified on a real car. Debug builds only:
+     * publishing coordinates to logcat in a release build would hand them to any log reader.
+     */
+    private static void logGpsPayload(JSONObject gpsJson) {
+        if (!BuildConfig.DEBUG || gpsJson == null) return;
+        LocationStore.diag("[gps-raw] " + gpsJson);
+        StringBuilder candidates = new StringBuilder();
+        collectKeys(gpsJson, "", candidates);
+        LocationStore.diag("[gps-root-keys] " + new TreeSet<>(keysOf(gpsJson)));
+        LocationStore.diag("[gps-heading-candidates] "
+                + (candidates.length() == 0 ? "none" : candidates.toString().trim()));
+    }
+
+    private static List<String> keysOf(JSONObject object) {
+        List<String> keys = new ArrayList<>();
+        Iterator<String> it = object.keys();
+        while (it.hasNext()) keys.add(it.next());
+        return keys;
+    }
+
+    private static void collectKeys(Object value, String prefix, StringBuilder out) {
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            Iterator<String> it = object.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                Object child = object.opt(key);
+                String lower = key.toLowerCase(Locale.US);
+                if (lower.contains("direct") || lower.contains("head") || lower.contains("course")
+                        || lower.contains("angle") || lower.contains("bear")
+                        || lower.contains("orient") || lower.contains("azim")) {
+                    out.append(prefix).append(key).append('=').append(child).append(' ');
+                }
+                collectKeys(child, prefix + key + ".", out);
+            }
+        } else if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) {
+                collectKeys(array.opt(i), prefix + i + ".", out);
+            }
+        }
     }
 
     @Override
@@ -831,16 +879,19 @@ public class CloudBydGateway implements BydGateway {
         Double lat = null;
         Double lng = null;
         Long gpsTs = null;
+        Double heading = null;
         if (location != null && VehicleStatus.isValidCoordinates(location.latitude, location.longitude)) {
             lat = location.latitude;
             lng = location.longitude;
             gpsTs = location.timestampSec > 0 ? location.timestampSec : null;
+            heading = location.headingDeg;
         } else {
             double[] inlineCoords = BydCloudClient.extractGpsCoordinates(vi);
             if (inlineCoords != null) {
                 lat = inlineCoords[0];
                 lng = inlineCoords[1];
                 gpsTs = (long) inlineCoords[2];
+                heading = BydCloudClient.extractGpsHeading(vi);
             }
         }
 
@@ -879,6 +930,7 @@ public class CloudBydGateway implements BydGateway {
                 .acPreset(liveTempGear, liveFanLevel, liveWindMode)
                 .units(uDist, uTemp, uPres)
                 .location(lat, lng, gpsTs)
+                .gpsHeading(heading)
                 .recentKwhPer100Km(extractRecentKwhPer100Km(vi))
                 .vehicles(cars)
                 .build();

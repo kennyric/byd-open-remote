@@ -39,6 +39,52 @@ public class CloudBydGatewayTest {
     }
 
     @Test
+    public void parseGpsPayloadCarriesHeadingFromDirection() throws Exception {
+        JSONObject payload = new JSONObject(
+                "{\"res\":2,\"data\":{\"gpsTimeStamp\":1795782647,\"latitude\":-5.420587,"
+                        + "\"longitude\":105.269643,\"direction\":195.89999389648438}}");
+
+        BydGateway.VehicleLocation loc = CloudBydGateway.parseGpsPayload(payload);
+
+        assertNotNull(loc);
+        assertEquals(-5.420587, loc.latitude, 1e-6);
+        assertEquals(105.269643, loc.longitude, 1e-6);
+        assertEquals(1795782647L, loc.timestampSec);
+        assertNotNull(loc.headingDeg);
+        assertEquals(195.9, loc.headingDeg, 0.05);
+    }
+
+    @Test
+    public void parseGpsPayloadLeavesHeadingNullWhenTheCarOmitsIt() throws Exception {
+        JSONObject payload = new JSONObject(
+                "{\"data\":{\"gpsTimeStamp\":1795782647,\"latitude\":-5.42,\"longitude\":105.26}}");
+
+        BydGateway.VehicleLocation loc = CloudBydGateway.parseGpsPayload(payload);
+
+        assertNotNull(loc);
+        assertNull(loc.headingDeg);
+    }
+
+    @Test
+    public void parseVehicleStatusCarriesTheHeadingFromTheGpsPayload() throws Exception {
+        CloudBydGateway gateway = new CloudBydGateway(null, null, configStore);
+        JSONObject vi = new JSONObject();
+        vi.put("elecPercent", 46);
+        vi.put("totalMileage", 24859);
+
+        BydGateway.VehicleLocation location =
+                new BydGateway.VehicleLocation(-5.420587, 105.269643, 1795782647L, 195.9);
+
+        VehicleStatus status = gateway.parseVehicleStatus(vi, "VIN1234567890", null, location, null);
+
+        assertNotNull(status.gpsHeading);
+        assertEquals(195.9, status.gpsHeading, 0.05);
+        assertEquals(1795782647L, (long) status.gpsTs);
+        // The heading survives a builder round-trip, which is how widgets and the provider hand it on.
+        assertEquals(195.9, status.toBuilder().build().gpsHeading, 0.05);
+    }
+
+    @Test
     public void parseVehicleStatusHandlesDoorLockQuadVariants() throws Exception {
         CloudBydGateway gateway = new CloudBydGateway(null, null, configStore);
 

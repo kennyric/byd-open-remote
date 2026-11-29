@@ -52,6 +52,10 @@ cd android-companion
 ./gradlew.bat :app:assembleDemoDebug       # com.bydopenremote.demo (screenshots)
 ```
 
+## Local APK delivery
+
+- When delivering a built APK to the user locally, copy it to `D:\Nextcloud\BYD\BYD-Open-Remote-debug.apk` (Nextcloud auto-syncs `D:\Nextcloud\` to `/GKT`) instead of uploading to third-party file hosts unless asked otherwise.
+
 ## Release
 
 Follow `docs/RELEASING.md`: bump `versionCode`, build, verify the certificate, publish the

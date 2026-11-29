@@ -14,6 +14,7 @@ import android.os.SystemClock;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.protocol.WatchProtocol;
 
 /**
@@ -27,6 +28,10 @@ public class WidgetSyncJobService extends JobService {
     public static final int ALARM_REQ_AUTO_SYNC = 4102;
     public static final int MIN_JOB_SCHEDULER_MINUTES = 15;
     public static final long PERIOD_MS = ConfigStore.DEFAULT_WIDGET_SYNC_MINUTES * 60L * 1000L;
+    static final long RECENT_VEHICLE_ON_MAX_AGE_MS = 45L * 60L * 1000L;
+
+    /** Last interval armed on the short-interval alarm, so a cadence change re-arms immediately. */
+    private static volatile long lastShortIntervalMs = 0L;
 
     public static int getConfiguredIntervalMinutes(Context context) {
         BydWatchApp app = BydWatchApp.getInstance();
@@ -37,9 +42,45 @@ public class WidgetSyncJobService extends JobService {
         if (cfg == null) {
             return ConfigStore.DEFAULT_WIDGET_SYNC_MINUTES;
         }
-        int minutes = cfg.getWidgetSyncIntervalMinutes();
-        return Math.max(ConfigStore.MIN_WIDGET_SYNC_MINUTES,
-                Math.min(ConfigStore.MAX_WIDGET_SYNC_MINUTES, minutes));
+        int minutes = Math.max(ConfigStore.MIN_WIDGET_SYNC_MINUTES,
+                Math.min(ConfigStore.MAX_WIDGET_SYNC_MINUTES, cfg.getWidgetSyncIntervalMinutes()));
+        if (cfg.isDriveTrackingEnabled() && isDriving(context)) {
+            return Math.min(minutes, cfg.getDriveIntervalMinutes());
+        }
+        return minutes;
+    }
+
+    /** The periodic job is needed for widgets, and for history when drive tracking is on. */
+    public static boolean isSchedulerNeeded(Context context) {
+        if (hasAnyActiveWidgets(context)) return true;
+        BydWatchApp app = resolveApp(context);
+        ConfigStore cfg = app != null ? app.getConfigStore() : null;
+        return cfg != null && cfg.isDriveTrackingEnabled();
+    }
+
+    /** True when the car is moving: a recent breadcrumb pair that moved, or the ignition is on. */
+    private static boolean isDriving(Context context) {
+        BydWatchApp app = resolveApp(context);
+        ConfigStore cfg = app != null ? app.getConfigStore() : null;
+        if (cfg == null) return false;
+        LocationStore store = LocationStore.get(context);
+        if (store != null && store.isDriving(cfg.getVin())) return true;
+        try {
+            if (app.getRepository() != null && app.getRepository().getCachedStatus() != null) {
+                return app.getRepository().getCachedStatus().vehicleOn;
+            }
+        } catch (Throwable unavailable) {
+            // Fall through to persisted state when repository is unavailable.
+        }
+        return cfg.isRecentlyVehicleOn(RECENT_VEHICLE_ON_MAX_AGE_MS);
+    }
+
+    private static BydWatchApp resolveApp(Context context) {
+        BydWatchApp app = BydWatchApp.getInstance();
+        if (app == null && context != null && context.getApplicationContext() instanceof BydWatchApp) {
+            app = (BydWatchApp) context.getApplicationContext();
+        }
+        return app;
     }
 
     public static boolean hasAnyActiveWidgets(Context context) {
@@ -55,9 +96,14 @@ public class WidgetSyncJobService extends JobService {
         scheduleInternal(context, true);
     }
 
+    /** Re-arms the cadence when a driving transition changes the required interval. */
+    public static void rescheduleIfIntervalChanged(Context context) {
+        scheduleInternal(context, false);
+    }
+
     static void rescheduleShortAlarmIfNeeded(Context context) {
         if (context == null) return;
-        if (!hasAnyActiveWidgets(context)) {
+        if (!isSchedulerNeeded(context)) {
             cancelPeriodicSync(context);
             return;
         }
@@ -72,7 +118,7 @@ public class WidgetSyncJobService extends JobService {
 
     private static void scheduleInternal(Context context, boolean forceReschedule) {
         if (context == null) return;
-        if (!hasAnyActiveWidgets(context)) {
+        if (!isSchedulerNeeded(context)) {
             cancelPeriodicSync(context);
             return;
         }
@@ -113,7 +159,7 @@ public class WidgetSyncJobService extends JobService {
         Intent intent = new Intent(context, WidgetActionReceiver.class)
                 .setAction(VehicleWidgetProvider.ACTION_WIDGET_AUTO_SYNC);
         PendingIntent existing = PendingIntent.getBroadcast(context, ALARM_REQ_AUTO_SYNC, intent, noCreateFlags);
-        if (!forceReschedule && existing != null) {
+        if (!forceReschedule && existing != null && lastShortIntervalMs == intervalMs) {
             return;
         }
 
@@ -122,14 +168,23 @@ public class WidgetSyncJobService extends JobService {
                 : PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent pi = PendingIntent.getBroadcast(context, ALARM_REQ_AUTO_SYNC, intent, updateFlags);
         long triggerAt = SystemClock.elapsedRealtime() + intervalMs;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms())) {
+            try {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } catch (SecurityException se) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
         } else {
             am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
         }
+        lastShortIntervalMs = intervalMs;
     }
 
     private static void cancelShortIntervalAlarm(Context context) {
+        lastShortIntervalMs = 0L;
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         int noCreateFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 ? PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
@@ -157,7 +212,7 @@ public class WidgetSyncJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         Context appCtx = getApplicationContext();
-        if (!hasAnyActiveWidgets(appCtx)) {
+        if (!isSchedulerNeeded(appCtx)) {
             cancelPeriodicSync(appCtx);
             return false;
         }
@@ -165,7 +220,12 @@ public class WidgetSyncJobService extends JobService {
                 appCtx,
                 WatchProtocol.ACTION_STATUS,
                 false,
-                () -> jobFinished(params, false)
+                () -> {
+                    // The cadence may have changed between driving and parked. Register the next
+                    // schedule before releasing the JobService wakelock.
+                    reschedulePeriodicSync(appCtx);
+                    jobFinished(params, false);
+                }
         );
     }
 

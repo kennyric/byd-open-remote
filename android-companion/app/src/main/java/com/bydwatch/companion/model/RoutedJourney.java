@@ -1,0 +1,475 @@
+package com.bydwatch.companion.model;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * A journey with the road filled in between breadcrumbs.
+ *
+ * <p>Each leg keeps its own polyline, so a break in the record never becomes a line across a city.
+ * Time is distributed along a leg by distance, which is the closest honest guess when only the
+ * endpoints are timestamped.
+ */
+public final class RoutedJourney {
+
+    public static final class Vertex {
+        public final double lat;
+        public final double lng;
+
+        public Vertex(double lat, double lng) {
+            this.lat = lat;
+            this.lng = lng;
+        }
+    }
+
+    /**
+     * A partial trail leg plus, per vertex, how far along the whole active journey that vertex sits.
+     * {@code vertexProgress} is what lets the exporter fade history by age instead of drawing it flat.
+     */
+    public static final class TrailLeg {
+        public final List<Vertex> vertices;
+        public final float[] vertexProgress;
+        public final int tripIndex;
+
+        public TrailLeg(List<Vertex> vertices, float[] vertexProgress, int tripIndex) {
+            this.vertices = vertices;
+            this.vertexProgress = vertexProgress;
+            this.tripIndex = tripIndex;
+        }
+    }
+
+    private static final class Leg {
+        final long t0;
+        final long t1;
+        final List<Vertex> vertices;
+        final double[] cumulative;
+        final double meters;
+        /** Where this leg starts within the whole active playback, normalized to [0, 1]. */
+        double activeStart;
+        /** Where this leg ends within the whole active playback, normalized to [0, 1]. */
+        double activeEnd;
+        /** Bumped for every parked break before this leg, so prior drives can be told apart. */
+        int tripIndex;
+
+        Leg(long t0, long t1, List<Vertex> vertices) {
+            this.t0 = t0;
+            this.t1 = t1;
+            this.vertices = vertices;
+            this.cumulative = new double[vertices.size()];
+            double total = 0d;
+            for (int i = 1; i < vertices.size(); i++) {
+                Vertex a = vertices.get(i - 1);
+                Vertex b = vertices.get(i);
+                total += LocationMath.distanceMeters(a.lat, a.lng, b.lat, b.lng);
+                cumulative[i] = total;
+            }
+            this.meters = total;
+        }
+    }
+
+    private final List<Leg> legs;
+
+    private RoutedJourney(List<Leg> legs) {
+        double totalActive = 0d;
+        for (Leg leg : legs) {
+            totalActive += Math.max(1d, leg.t1 - leg.t0);
+        }
+        double accum = 0d;
+        for (int i = 0; i < legs.size(); i++) {
+            Leg leg = legs.get(i);
+            double span = Math.max(1d, leg.t1 - leg.t0);
+            if (legs.size() == 1) {
+                leg.activeStart = 0d;
+                leg.activeEnd = 1d;
+            } else if (totalActive > 0d) {
+                leg.activeStart = accum / totalActive;
+                leg.activeEnd = (accum + span) / totalActive;
+            } else {
+                leg.activeStart = 0d;
+                leg.activeEnd = 1d;
+            }
+            accum += span;
+            if (i == 0) {
+                leg.tripIndex = 0;
+            } else {
+                Leg previous = legs.get(i - 1);
+                leg.tripIndex = leg.t0 > previous.t1
+                        ? previous.tripIndex + 1
+                        : previous.tripIndex;
+            }
+        }
+        this.legs = Collections.unmodifiableList(legs);
+    }
+
+    /**
+     * @param timeline source pings, already split into legs
+     * @param routes   one entry per consecutive ping pair, in order; null or missing means "no road
+     *                 data, join them straight"
+     */
+    public static RoutedJourney of(JourneyTimeline timeline, List<List<double[]>> routes) {
+        List<Leg> legs = new ArrayList<>();
+        for (int i = 1; i < timeline.size(); i++) {
+            if (!timeline.connected(i)) continue;
+            JourneyTimeline.Point a = timeline.get(i - 1);
+            JourneyTimeline.Point b = timeline.get(i);
+            List<double[]> geometry = routes != null && routes.size() >= i ? routes.get(i - 1) : null;
+            List<Vertex> vertices = new ArrayList<>();
+            if (geometry != null && geometry.size() >= 2) {
+                for (double[] point : geometry) {
+                    vertices.add(new Vertex(point[0], point[1]));
+                }
+            } else {
+                vertices.add(new Vertex(a.lat, a.lng));
+                vertices.add(new Vertex(b.lat, b.lng));
+            }
+            legs.add(new Leg(a.ts, b.ts, vertices));
+        }
+        return new RoutedJourney(legs);
+    }
+
+    public boolean isEmpty() {
+        return legs.isEmpty();
+    }
+
+    public int legCount() {
+        return legs.size();
+    }
+
+    public long startTs() {
+        return legs.isEmpty() ? 0L : legs.get(0).t0;
+    }
+
+    public long endTs() {
+        return legs.isEmpty() ? 0L : legs.get(legs.size() - 1).t1;
+    }
+
+    public long durationSeconds() {
+        return Math.max(0L, endTs() - startTs());
+    }
+
+    public double distanceMeters() {
+        double total = 0d;
+        for (Leg leg : legs) total += leg.meters;
+        return total;
+    }
+
+    /** Total active driving time across legs, excluding long parked breaks between trips. */
+    public long activeDurationSeconds() {
+        long total = 0L;
+        for (Leg leg : legs) {
+            total += Math.max(0L, leg.t1 - leg.t0);
+        }
+        return total;
+    }
+
+    /**
+     * Maps normalized playback progress {@code [0, 1]} to a real timestamp across active legs,
+     * compressing multi-hour or multi-day parked gaps so multi-trip timelines animate smoothly.
+     */
+    public double timestampAtPlaybackProgress(double progress) {
+        if (legs.isEmpty()) return 0d;
+        double p = Math.max(0d, Math.min(1d, progress));
+        if (legs.size() == 1) {
+            Leg only = legs.get(0);
+            return only.t0 + (only.t1 - only.t0) * p;
+        }
+        double totalActive = 0d;
+        double[] spans = new double[legs.size()];
+        for (int i = 0; i < legs.size(); i++) {
+            Leg leg = legs.get(i);
+            spans[i] = Math.max(1d, leg.t1 - leg.t0);
+            totalActive += spans[i];
+        }
+        if (totalActive <= 0d) return legs.get(0).t0;
+        double target = p * totalActive;
+        double accum = 0d;
+        for (int i = 0; i < legs.size(); i++) {
+            Leg leg = legs.get(i);
+            if (target <= accum + spans[i] || i == legs.size() - 1) {
+                double f = Math.max(0d, Math.min(1d, (target - accum) / spans[i]));
+                return leg.t0 + (leg.t1 - leg.t0) * f;
+            }
+            accum += spans[i];
+        }
+        return legs.get(legs.size() - 1).t1;
+    }
+
+    public double[] positionAt(long ts) {
+        return positionAt((double) ts);
+    }
+
+    public double[] positionAt(double ts) {
+        if (legs.isEmpty()) return null;
+        if (ts <= legs.get(0).t0) return asArray(legs.get(0).vertices.get(0));
+        for (Leg leg : legs) {
+            if (ts > leg.t1) continue;
+            double span = leg.t1 - leg.t0;
+            double f = span <= 0 ? 1d : (ts - leg.t0) / span;
+            return asArray(pointAlong(leg, f));
+        }
+        Leg last = legs.get(legs.size() - 1);
+        return asArray(last.vertices.get(last.vertices.size() - 1));
+    }
+
+    public double speedKmhAt(long ts) {
+        return speedKmhAt((double) ts);
+    }
+
+    public double speedKmhAt(double ts) {
+        for (Leg leg : legs) {
+            if (ts > leg.t1) continue;
+            double span = Math.max(1d, leg.t1 - leg.t0);
+            return leg.meters / span * 3.6d;
+        }
+        return 0d;
+    }
+
+    /** The trail as it looked at this moment, one polyline per leg, for drawing or encoding. */
+    public List<List<Vertex>> partialLegsAt(long ts) {
+        return partialLegsAt((double) ts);
+    }
+
+    public List<List<Vertex>> partialLegsAt(double ts) {
+        List<List<Vertex>> result = new ArrayList<>();
+        for (Leg leg : legs) {
+            if (ts <= leg.t0) {
+                if (result.isEmpty()) {
+                    List<Vertex> single = new ArrayList<>(1);
+                    single.add(leg.vertices.get(0));
+                    result.add(single);
+                }
+                break;
+            }
+            if (ts >= leg.t1) {
+                result.add(leg.vertices);
+                continue;
+            }
+            double span = Math.max(1d, leg.t1 - leg.t0);
+            double f = (ts - leg.t0) / span;
+            result.add(prefix(leg, f * leg.meters));
+            break;
+        }
+        return result;
+    }
+
+    /**
+     * The trail as it looked at this moment, with per-vertex playback progress so callers can fade
+     * older history. Mirrors {@link #partialLegsAt(double)} leg for leg.
+     */
+    public List<TrailLeg> partialTrailLegsAt(double ts) {
+        List<TrailLeg> result = new ArrayList<>();
+        for (Leg leg : legs) {
+            if (ts <= leg.t0) {
+                if (result.isEmpty()) {
+                    List<Vertex> single = new ArrayList<>(1);
+                    single.add(leg.vertices.get(0));
+                    result.add(new TrailLeg(single,
+                            new float[]{(float) leg.activeStart}, leg.tripIndex));
+                }
+                break;
+            }
+            if (ts >= leg.t1) {
+                result.add(fullTrailLeg(leg));
+                continue;
+            }
+            double span = Math.max(1d, leg.t1 - leg.t0);
+            double f = (ts - leg.t0) / span;
+            result.add(prefixTrailLeg(leg, f));
+            break;
+        }
+        return result;
+    }
+
+    private TrailLeg fullTrailLeg(Leg leg) {
+        int count = leg.vertices.size();
+        float[] progress = new float[count];
+        for (int j = 0; j < count; j++) {
+            progress[j] = (float) vertexProgress(leg, j);
+        }
+        return new TrailLeg(leg.vertices, progress, leg.tripIndex);
+    }
+
+    private TrailLeg prefixTrailLeg(Leg leg, double f) {
+        List<Vertex> prefix = prefix(leg, f * leg.meters);
+        int count = prefix.size();
+        float[] progress = new float[count];
+        if (leg.meters <= 0d) {
+            for (int j = 0; j < count; j++) {
+                progress[j] = (float) (j == 0 ? leg.activeStart : leg.activeEnd);
+            }
+            return new TrailLeg(prefix, progress, leg.tripIndex);
+        }
+        int last = count - 1;
+        for (int j = 0; j < count; j++) {
+            double distFrac = j == last
+                    ? f
+                    : Math.max(0d, Math.min(1d, leg.cumulative[j] / leg.meters));
+            progress[j] = (float) (leg.activeStart
+                    + (leg.activeEnd - leg.activeStart) * distFrac);
+        }
+        return new TrailLeg(prefix, progress, leg.tripIndex);
+    }
+
+    private static double vertexProgress(Leg leg, int j) {
+        if (leg.meters <= 0d) {
+            return j == 0 ? leg.activeStart : leg.activeEnd;
+        }
+        double distFrac = Math.max(0d, Math.min(1d, leg.cumulative[j] / leg.meters));
+        return leg.activeStart + (leg.activeEnd - leg.activeStart) * distFrac;
+    }
+
+    /**
+     * Last point of every leg that ends at a parked break the playback has already passed, so a
+     * whole-day video can mark where the car slept between drives.
+     */
+    public List<double[]> parkedStopsAt(double ts) {
+        List<double[]> stops = new ArrayList<>();
+        for (int k = 0; k + 1 < legs.size(); k++) {
+            Leg current = legs.get(k);
+            Leg next = legs.get(k + 1);
+            if (next.t0 <= current.t1 || ts < current.t1) continue;
+            if (current.vertices.isEmpty()) continue;
+            Vertex last = current.vertices.get(current.vertices.size() - 1);
+            stops.add(new double[]{last.lat, last.lng});
+        }
+        return stops;
+    }
+
+    /**
+     * Heading of travel at this moment, degrees clockwise from north, or {@code fallbackDeg} when
+     * the car is parked, the moment sits on a break, or there is no road data to lean on.
+     *
+     * <p>Sampled inside one leg only, so a parked break never invents a bearing across a city.
+     */
+    public double bearingAt(double ts, double fallbackDeg) {
+        if (legs.isEmpty()) return fallbackDeg;
+        if (ts <= legs.get(0).t0) {
+            for (Leg leg : legs) {
+                if (leg.meters < 1d) continue;
+                return bearingAlong(leg, 0d, Math.min(35d, leg.meters), fallbackDeg);
+            }
+            return fallbackDeg;
+        }
+        int index = legIndexAt(ts);
+        Leg leg = legs.get(index);
+        if (leg.meters < 1d) return fallbackDeg;
+        double span = leg.t1 - leg.t0;
+        double fraction = span <= 0d ? 1d : Math.max(0d, Math.min(1d, (ts - leg.t0) / span));
+        double target = fraction * leg.meters;
+        double look = Math.min(35d, Math.max(8d, leg.meters * 0.15d));
+        return bearingAlong(leg, target, look, fallbackDeg);
+    }
+
+    /** Which drive {@code ts} belongs to, so callers can snap instead of smoothing across trips. */
+    public int tripIndexAt(double ts) {
+        if (legs.isEmpty()) return 0;
+        return legs.get(legIndexAt(ts)).tripIndex;
+    }
+
+    /** Index of the leg that owns {@code ts}; clamped at both ends. Never samples a break. */
+    private int legIndexAt(double ts) {
+        for (int i = 0; i < legs.size(); i++) {
+            if (ts <= legs.get(i).t1) return i;
+        }
+        return legs.size() - 1;
+    }
+
+    private static double bearingAlong(Leg leg, double targetMeters, double look,
+                                       double fallbackDeg) {
+        double from = Math.max(0d, targetMeters - look);
+        double to = Math.min(leg.meters, targetMeters + look);
+        Vertex a = pointAtDistance(leg, from);
+        Vertex b = pointAtDistance(leg, to);
+        double east = (b.lng - a.lng) * Math.cos(Math.toRadians((a.lat + b.lat) * 0.5d));
+        double north = b.lat - a.lat;
+        if (Math.abs(east) < 1e-9d && Math.abs(north) < 1e-9d) return fallbackDeg;
+        double degrees = Math.toDegrees(Math.atan2(east, north));
+        return ((degrees % 360d) + 360d) % 360d;
+    }
+
+    private static Vertex pointAtDistance(Leg leg, double targetMeters) {
+        if (leg.meters <= 0d || leg.vertices.isEmpty()) {
+            return leg.vertices.get(Math.max(0, leg.vertices.size() - 1));
+        }
+        double target = Math.max(0d, Math.min(leg.meters, targetMeters));
+        for (int i = 1; i < leg.vertices.size(); i++) {
+            if (leg.cumulative[i] < target) continue;
+            double segment = leg.cumulative[i] - leg.cumulative[i - 1];
+            double f = segment <= 0d ? 0d : (target - leg.cumulative[i - 1]) / segment;
+            Vertex a = leg.vertices.get(i - 1);
+            Vertex b = leg.vertices.get(i);
+            return new Vertex(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f);
+        }
+        return leg.vertices.get(leg.vertices.size() - 1);
+    }
+
+    /** Distance covered by this moment, so a HUD can show a live odometer. */
+    public double distanceMetersAt(double ts) {
+        double total = 0d;
+        for (Leg leg : legs) {
+            if (ts <= leg.t0) break;
+            if (ts >= leg.t1) {
+                total += leg.meters;
+                continue;
+            }
+            double span = leg.t1 - leg.t0;
+            double f = span <= 0 ? 1d : Math.max(0d, Math.min(1d, (ts - leg.t0) / span));
+            total += leg.meters * f;
+            break;
+        }
+        return total;
+    }
+
+    /** First vertex of the first leg, or null when there is nothing to draw. */
+    public double[] startPoint() {
+        if (legs.isEmpty()) return null;
+        Leg first = legs.get(0);
+        if (first.vertices.isEmpty()) return null;
+        return asArray(first.vertices.get(0));
+    }
+
+    /** Last vertex of the last leg, or null when there is nothing to draw. */
+    public double[] endPoint() {
+        if (legs.isEmpty()) return null;
+        Leg last = legs.get(legs.size() - 1);
+        if (last.vertices.isEmpty()) return null;
+        return asArray(last.vertices.get(last.vertices.size() - 1));
+    }
+
+    private List<Vertex> prefix(Leg leg, double targetMeters) {
+        List<Vertex> out = new ArrayList<>();
+        out.add(leg.vertices.get(0));
+        for (int i = 1; i < leg.vertices.size(); i++) {
+            if (leg.cumulative[i] <= targetMeters) {
+                out.add(leg.vertices.get(i));
+                continue;
+            }
+            double segment = leg.cumulative[i] - leg.cumulative[i - 1];
+            double f = segment <= 0d ? 0d : (targetMeters - leg.cumulative[i - 1]) / segment;
+            Vertex a = leg.vertices.get(i - 1);
+            Vertex b = leg.vertices.get(i);
+            out.add(new Vertex(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f));
+            break;
+        }
+        return out;
+    }
+
+    private Vertex pointAlong(Leg leg, double fraction) {
+        if (leg.meters <= 0d) return leg.vertices.get(leg.vertices.size() - 1);
+        double target = Math.max(0d, Math.min(1d, fraction)) * leg.meters;
+        for (int i = 1; i < leg.vertices.size(); i++) {
+            if (leg.cumulative[i] < target) continue;
+            double segment = leg.cumulative[i] - leg.cumulative[i - 1];
+            double f = segment <= 0d ? 0d : (target - leg.cumulative[i - 1]) / segment;
+            Vertex a = leg.vertices.get(i - 1);
+            Vertex b = leg.vertices.get(i);
+            return new Vertex(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f);
+        }
+        return leg.vertices.get(leg.vertices.size() - 1);
+    }
+
+    private static double[] asArray(Vertex vertex) {
+        return new double[]{vertex.lat, vertex.lng};
+    }
+}

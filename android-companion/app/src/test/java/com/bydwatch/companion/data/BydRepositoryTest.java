@@ -123,8 +123,10 @@ public class BydRepositoryTest {
         assertEquals(1, fakeGateway.maxObservedConcurrency.get());
         assertEquals(1, fakeGateway.lockCalls.get());
         assertEquals(1, fakeGateway.startClimateCalls.get());
-        // Each mutating command auto-refreshes telemetry: 1 after lock, 1 after ac_on = 2 total
-        assertEquals(2, fakeGateway.fetchRealtimeCalls.get());
+        // Only lock auto-refreshes telemetry; ac_on answers optimistically from the cached status.
+        assertEquals(1, fakeGateway.fetchRealtimeCalls.get());
+        assertTrue(resp2.getJSONObject("state").getBoolean("acOn"));
+        assertEquals(17, resp2.getJSONObject("state").getInt("targetTempC"));
     }
 
     @Test
@@ -218,8 +220,77 @@ public class BydRepositoryTest {
 
         assertEquals(1, fakeGateway.unlockCalls.get());
         assertEquals(1, fakeGateway.stopClimateCalls.get());
-        // 1 refresh after unlock + 1 refresh after ac_off = 2 total
-        assertEquals(2, fakeGateway.fetchRealtimeCalls.get());
+        // Only unlock auto-refreshes telemetry; ac_off answers optimistically from the cached status.
+        assertEquals(1, fakeGateway.fetchRealtimeCalls.get());
+        assertFalse(respAcOff.getJSONObject("state").getBoolean("acOn"));
+    }
+
+    @Test
+    public void acCommandsReturnOptimisticStateWithoutBlockingOnRefreshAndLockUsesFastRefresh() throws Exception {
+        class CountingGateway extends FakeBydGateway {
+            final AtomicInteger fastCalls = new AtomicInteger();
+            final AtomicInteger fullCalls = new AtomicInteger();
+
+            @Override
+            public VehicleStatus fetchVehicleRealtime(String vin) throws Exception {
+                fullCalls.incrementAndGet();
+                return super.fetchVehicleRealtime(vin);
+            }
+
+            @Override
+            public VehicleStatus fetchVehicleRealtimeFast(String vin) throws Exception {
+                fastCalls.incrementAndGet();
+                return super.fetchVehicleRealtime(vin);
+            }
+        }
+
+        VehicleStatus seeded = new VehicleStatus.Builder(91, 320, true, false, null, 22, 1699999999L)
+                .location(-6.2, 106.8, 1700000000L)
+                .build();
+        repository.setCachedStatus(seeded);
+
+        JSONObject respAcOn = executeCommand("{\"id\":\"70\",\"action\":\"ac_on\",\"tempC\":19}");
+        assertTrue(respAcOn.getBoolean("ok"));
+        JSONObject onState = respAcOn.getJSONObject("state");
+        assertTrue(onState.getBoolean("acOn"));
+        assertEquals(19, onState.getInt("targetTempC"));
+        assertEquals(91, onState.getInt("soc"));
+        assertEquals(320, onState.getInt("rangeKm"));
+        assertEquals(-6.2, onState.getDouble("lat"), 0.0001);
+        assertEquals(106.8, onState.getDouble("lng"), 0.0001);
+        assertEquals(0, fakeGateway.fetchRealtimeCalls.get());
+        assertEquals(91, repository.getCachedStatus().soc);
+        assertTrue(repository.getCachedStatus().acOn);
+        assertEquals(19, repository.getCachedStatus().targetTempC);
+
+        JSONObject respAcOff = executeCommand("{\"id\":\"71\",\"action\":\"ac_off\"}");
+        assertTrue(respAcOff.getBoolean("ok"));
+        JSONObject offState = respAcOff.getJSONObject("state");
+        assertFalse(offState.getBoolean("acOn"));
+        assertEquals(91, offState.getInt("soc"));
+        assertEquals(0, fakeGateway.fetchRealtimeCalls.get());
+
+        CountingGateway counting = new CountingGateway();
+        BydRepository countingRepo = new BydRepository(counting, configStore);
+        try {
+            CompletableFuture<String> lockFuture = new CompletableFuture<>();
+            countingRepo.handleWatchJson("{\"id\":\"72\",\"action\":\"lock\"}", lockFuture::complete);
+            JSONObject lockResp = new JSONObject(lockFuture.get(5, TimeUnit.SECONDS));
+            assertTrue(lockResp.getBoolean("ok"));
+            assertEquals(1, counting.fastCalls.get());
+            assertEquals(0, counting.fullCalls.get());
+
+            configStore.setDriveTrackingEnabled(true);
+            countingRepo.refreshNow(0L);
+            long deadline = System.currentTimeMillis() + 2000L;
+            while (counting.fullCalls.get() == 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20L);
+            }
+            assertEquals(1, counting.fullCalls.get());
+            assertEquals(1, counting.fastCalls.get());
+        } finally {
+            countingRepo.shutdown();
+        }
     }
 
     @Test
@@ -361,6 +432,7 @@ public class BydRepositoryTest {
         private int sessionTtlMinutes = DEFAULT_SESSION_TTL_MINUTES;
         private boolean hideExtraControls = false;
         private boolean verboseLogsEnabled = false;
+        private boolean driveTrackingEnabled = false;
         private String widgetStatusJson = null;
         private long widgetLastSyncMs = 0L;
         private int defaultTempC = 17;
@@ -532,6 +604,9 @@ public class BydRepositoryTest {
 
         @Override public boolean isVerboseLogsEnabled() { return verboseLogsEnabled; }
         @Override public void setVerboseLogsEnabled(boolean enabled) { this.verboseLogsEnabled = enabled; }
+
+        @Override public boolean isDriveTrackingEnabled() { return driveTrackingEnabled; }
+        @Override public void setDriveTrackingEnabled(boolean enabled) { this.driveTrackingEnabled = enabled; }
 
         @Override public String getWidgetStatusJson() { return widgetStatusJson; }
         @Override public void setWidgetStatusJson(String json) { this.widgetStatusJson = json; }

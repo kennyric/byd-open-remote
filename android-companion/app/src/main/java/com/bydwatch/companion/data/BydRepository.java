@@ -1,10 +1,13 @@
 package com.bydwatch.companion.data;
 
+import androidx.annotation.Nullable;
+
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.bydwatch.companion.protocol.WatchCommand;
 import com.bydwatch.companion.protocol.WatchProtocol;
+import com.bydwatch.companion.ui.WidgetSyncJobService;
 
 import org.json.JSONObject;
 
@@ -50,6 +53,11 @@ public class BydRepository {
 
     public interface StatusListener {
         void onStatusUpdated(VehicleStatus status);
+    }
+
+    public interface RefreshCallback {
+        void onSuccess(VehicleStatus status);
+        void onError(String message);
     }
 
     private static final Pattern PIN_PATTERN =
@@ -105,6 +113,7 @@ public class BydRepository {
             setCachedStatus(updated);
         } else if (updated.vin != null && !updated.vin.isEmpty()) {
             statusByVin.put(updated.vin, updated);
+            LocationStore.recordStatus(BydWatchApp.getInstance(), updated, "status-other");
         }
     }
 
@@ -113,8 +122,19 @@ public class BydRepository {
     }
 
     public void setCachedStatus(VehicleStatus status) {
+        setCachedStatus(status, "status");
+    }
+
+    /**
+     * Same as {@link #setCachedStatus(VehicleStatus)} but tags the history row, so a manual probe is
+     * distinguishable from a background sync in the location store.
+     */
+    public void setCachedStatus(VehicleStatus status, String historySource) {
         VehicleStatus previous = cachedStatus.getAndSet(status);
         if (status != null) {
+            if (configStore != null) {
+                configStore.setLastVehicleOn(status.vehicleOn, System.currentTimeMillis());
+            }
             if (status.vin != null && !status.vin.isEmpty()) statusByVin.put(status.vin, status);
             for (StatusListener listener : statusListeners) {
                 try {
@@ -128,7 +148,14 @@ public class BydRepository {
             // Nudge an external consumer (the patched Google Maps) so it refetches immediately
             // instead of polling. Carries no data: the provider stays the single source of truth.
             BydWatchApp app = BydWatchApp.getInstance();
-            if (app != null) VehicleStatusBroadcaster.notifyChanged(app);
+            if (app != null) {
+                LocationStore.recordStatus(app, status, historySource);
+                VehicleStatusBroadcaster.notifyChanged(app);
+                if (configStore != null && configStore.isDriveTrackingEnabled()
+                        && (status.vehicleOn || previous == null || previous.vehicleOn != status.vehicleOn)) {
+                    WidgetSyncJobService.rescheduleIfIntervalChanged(app);
+                }
+            }
         }
     }
 
@@ -245,9 +272,60 @@ public class BydRepository {
         lastRequestedRefreshAt = now;
         VehicleStatusContract.log("refresh requested by consumer");
         try {
-            executor.execute(() -> autoRefresh(vin));
+            executor.execute(() -> autoRefresh(vin, configStore != null && configStore.isDriveTrackingEnabled()));
         } catch (RuntimeException rejected) {
             VehicleStatusContract.log("refresh request rejected");
+        }
+    }
+
+    /**
+     * Explicit user-triggered refresh from the app UI. It intentionally bypasses the consumer
+     * debounce: the debounce exists to protect the BYD account from unattended polling, not to
+     * silently drop a button tap.
+     */
+    public void refreshFromUi(@Nullable RefreshCallback cb) {
+        String vin = configStore != null ? configStore.getVin() : null;
+        if (vin == null || vin.trim().isEmpty()) {
+            if (cb != null) {
+                cb.onError("No vehicle configured");
+            }
+            return;
+        }
+        lastRequestedRefreshAt = System.currentTimeMillis();
+        try {
+            executor.execute(() -> {
+                try {
+                    VehicleStatus fresh = gateway.fetchVehicleRealtime(vin);
+                    if (fresh == null) {
+                        if (cb != null) {
+                            cb.onError("Unable to refresh vehicle status");
+                        }
+                        return;
+                    }
+                    fresh = enrichedStatus(fresh);
+                    syncConfigStoreFromLiveAc(fresh);
+                    setCachedStatus(fresh);
+                    BydWatchApp app = BydWatchApp.getInstance();
+                    if (app != null) {
+                        com.bydwatch.companion.ui.VehicleWidgetProvider.recordSuccessfulSync(app, fresh);
+                        com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
+                    }
+                    if (cb != null) {
+                        cb.onSuccess(fresh);
+                    }
+                } catch (Exception e) {
+                    recordErrorDetail(e);
+                    String msg = toFriendlyErrorMessage(e, classifyErrorCode(e));
+                    if (cb != null) {
+                        cb.onError(msg);
+                    }
+                }
+            });
+        } catch (RuntimeException rejected) {
+            VehicleStatusContract.log("UI refresh request rejected");
+            if (cb != null) {
+                cb.onError("Unable to refresh vehicle status");
+            }
         }
     }
 
@@ -255,6 +333,46 @@ public class BydRepository {
         if (listener != null) {
             statusListeners.add(listener);
         }
+    }
+
+    /** Diagnostic: fetch the car position through the GPS endpoint only and log everything about it. */
+    public void probeGps() {
+        final String vin = configStore != null ? configStore.getVin() : null;
+        Thread worker = new Thread(() -> {
+            android.util.Log.i(LocationStore.TAG, "[probe] getGpsInfo vin=" + vin);
+            if (vin == null || vin.trim().isEmpty()) {
+                android.util.Log.w(LocationStore.TAG, "[probe] no VIN configured");
+                return;
+            }
+            try {
+                BydGateway.VehicleLocation loc = gateway.fetchGpsInfo(vin);
+                if (loc == null) {
+                    android.util.Log.w(LocationStore.TAG, "[probe] no coordinates returned");
+                    return;
+                }
+                long nowSec = System.currentTimeMillis() / 1000L;
+                android.util.Log.i(LocationStore.TAG, String.format(Locale.US,
+                        "[probe] fix lat=%.6f lng=%.6f ts=%d", loc.latitude, loc.longitude, loc.timestampSec));
+                VehicleStatus prev = prevFor(vin);
+                VehicleStatus base = prev != null
+                        ? prev
+                        : new VehicleStatus.Builder(0, 0, false, false, null,
+                        configStore.getDefaultTempC(), nowSec).build();
+                VehicleStatus updated = base.toBuilder()
+                        .vin(vin)
+                        .location(loc.latitude, loc.longitude, loc.timestampSec)
+                        .gpsHeading(loc.headingDeg)
+                        .ts(nowSec)
+                        .build();
+                setCachedStatus(updated, "probe");
+                LocationStore store = LocationStore.get(BydWatchApp.getInstance());
+                if (store != null) store.dumpRecent("after probe", 5);
+            } catch (Exception e) {
+                android.util.Log.w(LocationStore.TAG, "[probe] failed: " + e);
+            }
+        }, "byd-gps-probe");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     public void removeStatusListener(StatusListener listener) {
@@ -424,18 +542,27 @@ public class BydRepository {
                         VehicleStatus sample = currentStatusOrDemo();
                         return WatchProtocol.ok(cmd.id, cmd.action, "Demo sample data", sample);
                     }
-                    VehicleStatus fresh = gateway.fetchVehicleRealtimeFast(vin);
+                    VehicleStatus fresh = configStore.isDriveTrackingEnabled()
+                            ? gateway.fetchVehicleRealtime(vin)
+                            : gateway.fetchVehicleRealtimeFast(vin);
                     this.lastStatusDiag = (fresh != null && fresh.diagSummary != null)
                             ? fresh.diagSummary : "";
                     if (fresh != null) {
+                        fresh = withParkedArrivalGpsIfMissing(vin, fresh,
+                                backgroundTarget ? prevFor(vin) : cachedStatus.get());
                         fresh = enrichedStatus(fresh);
                         if (backgroundTarget) {
                             // A widget bound to another car: cache it only, never hijack the app's view.
-                            if (fresh.vin != null && !fresh.vin.isEmpty()) statusByVin.put(fresh.vin, fresh);
+                            if (fresh.vin != null && !fresh.vin.isEmpty()) {
+                                statusByVin.put(fresh.vin, fresh);
+                                LocationStore.recordStatus(BydWatchApp.getInstance(), fresh, "status-other");
+                            }
                         } else {
                             syncConfigStoreFromLiveAc(fresh);
                             setCachedStatus(fresh);
-                            triggerBackgroundEnrichment(vin, fresh);
+                            if (!configStore.isDriveTrackingEnabled()) {
+                                triggerBackgroundEnrichment(vin, fresh);
+                            }
                         }
                     }
                     VehicleStatus statusFallback = backgroundTarget ? prevFor(vin) : cachedStatus.get();
@@ -477,6 +604,9 @@ public class BydRepository {
                     int durationMin = cmd.acDurationMinutes > 0
                             ? ConfigStore.normalizeAcDurationMinutes(cmd.acDurationMinutes)
                             : configStore.getDefaultAcDurationMinutes();
+                    Integer tempGear = null;
+                    Integer fanLevel = null;
+                    Integer windMode = null;
                     boolean ok;
                     if (useManualAc) {
                         int gear = (cmd.tempGear >= ConfigStore.MIN_TEMP_GEAR && cmd.tempGear <= ConfigStore.MAX_TEMP_GEAR)
@@ -485,17 +615,20 @@ public class BydRepository {
                         int fan = (cmd.fanLevel >= ConfigStore.MIN_FAN_LEVEL && cmd.fanLevel <= ConfigStore.MAX_FAN_LEVEL)
                                 ? cmd.fanLevel
                                 : configStore.getDefaultFanLevel();
-                        int windMode = (cmd.windMode == ConfigStore.WIND_MODE_BODY
+                        int wind = (cmd.windMode == ConfigStore.WIND_MODE_BODY
                                 || cmd.windMode == ConfigStore.WIND_MODE_BODY_FEET
                                 || cmd.windMode == ConfigStore.WIND_MODE_FEET)
                                 ? cmd.windMode
                                 : configStore.getDefaultWindMode();
+                        tempGear = gear;
+                        fanLevel = fan;
+                        windMode = wind;
                         if (!explicitManual) {
                             configStore.setDefaultTempGear(gear);
                             configStore.setDefaultFanLevel(fan);
-                            configStore.setDefaultWindMode(windMode);
+                            configStore.setDefaultWindMode(wind);
                         }
-                        ok = gateway.startElectricClimate(vin, gear, fan, windMode, durationMin);
+                        ok = gateway.startElectricClimate(vin, gear, fan, wind, durationMin);
                     } else {
                         int temp = cmd.tempC;
                         ok = gateway.startClimate(vin, temp, durationMin);
@@ -503,7 +636,18 @@ public class BydRepository {
                     if (!ok) {
                         return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to start AC"));
                     }
+                    if (prev != null) {
+                        // The car is already at a known state, so answer from the command alone
+                        // instead of waiting ~17–23s for a telemetry round trip.
+                        VehicleStatus optimistic = optimisticAcStatus(
+                                vin, prev, true, useManualAc, cmd.tempC, tempGear, fanLevel, windMode);
+                        return WatchProtocol.ok(cmd.id, cmd.action, "AC started", optimistic);
+                    }
                     VehicleStatus fresh = autoRefresh(vin);
+                    if (fresh != null && !fresh.acOn) {
+                        fresh = optimisticAcStatus(
+                                vin, fresh, true, useManualAc, cmd.tempC, tempGear, fanLevel, windMode);
+                    }
                     return WatchProtocol.ok(cmd.id, cmd.action, "AC started", enrichedStatus(fresh));
                 }
                 case WatchProtocol.ACTION_AC_OFF: {
@@ -511,6 +655,13 @@ public class BydRepository {
                     boolean ok = gateway.stopClimate(vin);
                     if (!ok) {
                         return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to stop AC"));
+                    }
+                    VehicleStatus prev = prevFor(vin);
+                    if (prev != null) {
+                        VehicleStatus optimistic = optimisticAcStatus(
+                                vin, prev, false, prev.manualAc, prev.targetTempC,
+                                prev.targetTempGear, prev.fanLevel, prev.windMode);
+                        return WatchProtocol.ok(cmd.id, cmd.action, "AC stopped", optimistic);
                     }
                     VehicleStatus fresh = autoRefresh(vin);
                     return WatchProtocol.ok(cmd.id, cmd.action, "AC stopped", enrichedStatus(fresh));
@@ -644,12 +795,16 @@ public class BydRepository {
                         return WatchProtocol.error(cmd.id, cmd.action, "UNAVAILABLE", "Car GPS location unavailable");
                     }
                     VehicleStatus prev = prevFor(vin);
+                    long nowSec = System.currentTimeMillis() / 1000L;
                     VehicleStatus base = prev != null
                             ? prev
                             : new VehicleStatus.Builder(0, 0, false, false, null,
-                                    configStore.getDefaultTempC(), System.currentTimeMillis() / 1000L).build();
+                                    configStore.getDefaultTempC(), nowSec).build();
                     VehicleStatus updated = enrichedStatus(
-                            base.toBuilder().location(loc.latitude, loc.longitude, loc.timestampSec).build());
+                            base.toBuilder().location(loc.latitude, loc.longitude, loc.timestampSec)
+                                    .gpsHeading(loc.headingDeg)
+                                    .ts(nowSec)
+                                    .build());
                     setCachedStatus(updated);
                     return WatchProtocol.ok(cmd.id, cmd.action, "Location updated", updated);
                 }
@@ -688,6 +843,28 @@ public class BydRepository {
         return false;
     }
 
+    /**
+     * A drive that ends without a fresh fix leaves the last driving coordinate as the destination.
+     * On the driving-to-parked transition, ask the GPS endpoint once more for the parked position.
+     */
+    private VehicleStatus withParkedArrivalGpsIfMissing(String vin, VehicleStatus fresh,
+                                                        @Nullable VehicleStatus previous) {
+        if (fresh == null || fresh.hasLocation()) return fresh;
+        if (previous != null && previous.vehicleOn && !fresh.vehicleOn) {
+            try {
+                BydGateway.VehicleLocation parkedLoc = gateway.fetchGpsInfo(vin);
+                if (parkedLoc != null
+                        && VehicleStatus.isValidCoordinates(parkedLoc.latitude, parkedLoc.longitude)) {
+                    return fresh.toBuilder()
+                            .location(parkedLoc.latitude, parkedLoc.longitude, parkedLoc.timestampSec)
+                            .gpsHeading(parkedLoc.headingDeg)
+                            .build();
+                }
+            } catch (Exception ignored) {}
+        }
+        return fresh;
+    }
+
     private VehicleStatus enrichedStatus(VehicleStatus base) {
         if (base == null || configStore == null) {
             return base;
@@ -720,6 +897,45 @@ public class BydRepository {
                 .location(lat, lng, gpsTs)
                 .vehicles(cars)
                 .build();
+    }
+
+    /** Keep the active car's home-screen widgets in step with a status we just published. */
+    private void recordActiveWidgetSync(String vin, VehicleStatus status) {
+        if (status == null || vin == null || configStore == null || !vin.equals(configStore.getVin())) {
+            return;
+        }
+        BydWatchApp app = BydWatchApp.getInstance();
+        if (app != null) {
+            com.bydwatch.companion.ui.VehicleWidgetProvider.recordSuccessfulSync(app, status);
+            com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
+        }
+    }
+
+    /**
+     * Builds the AC state the car will reach once the command lands, so the caller does not have
+     * to wait for a full telemetry round trip. Only the AC fields change; everything else is kept.
+     */
+    private VehicleStatus optimisticAcStatus(String vin, VehicleStatus prev, boolean acOn,
+                                             boolean manualAc, int targetTempC,
+                                             Integer tempGear, Integer fanLevel, Integer windMode) {
+        if (prev == null) {
+            return null;
+        }
+        VehicleStatus.Builder builder = prev.toBuilder()
+                .acOn(acOn)
+                .ts(System.currentTimeMillis() / 1000L);
+        if (acOn) {
+            builder.manualAc(manualAc);
+            if (manualAc) {
+                builder.acPreset(tempGear, fanLevel, windMode);
+            } else {
+                builder.targetTempC(targetTempC);
+            }
+        }
+        VehicleStatus updated = enrichedStatus(builder.build());
+        storeStatusFor(vin, updated);
+        recordActiveWidgetSync(vin, updated);
+        return updated;
     }
 
     private boolean isDuplicateCommandId(String commandId) {
@@ -782,15 +998,26 @@ public class BydRepository {
     }
 
     private VehicleStatus autoRefresh(String vin) {
+        return autoRefresh(vin, false);
+    }
+
+    private VehicleStatus autoRefresh(String vin, boolean includeGps) {
         boolean active = vin != null && vin.equals(configStore.getVin());
         try {
-            VehicleStatus fresh = gateway.fetchVehicleRealtime(vin);
+            VehicleStatus fresh = includeGps
+                    ? gateway.fetchVehicleRealtime(vin)
+                    : gateway.fetchVehicleRealtimeFast(vin);
             if (fresh != null) {
+                fresh = withParkedArrivalGpsIfMissing(vin, fresh, prevFor(vin));
+                fresh = enrichedStatus(fresh);
                 if (active) {
+                    syncConfigStoreFromLiveAc(fresh);
                     setCachedStatus(fresh);
+                    recordActiveWidgetSync(vin, fresh);
                 } else if (fresh.vin != null && !fresh.vin.isEmpty()) {
                     // Another car: keep the app on its active car.
                     statusByVin.put(fresh.vin, fresh);
+                    LocationStore.recordStatus(BydWatchApp.getInstance(), fresh, "status-other");
                 }
                 return fresh;
             }
@@ -808,6 +1035,10 @@ public class BydRepository {
                 if (enriched != null) {
                     syncConfigStoreFromLiveAc(enriched);
                     setCachedStatus(enrichedStatus(enriched));
+                    BydWatchApp app = BydWatchApp.getInstance();
+                    if (app != null) {
+                        com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
+                    }
                 }
             } catch (Exception ignored) {
                 // Silent best-effort background enrichment
