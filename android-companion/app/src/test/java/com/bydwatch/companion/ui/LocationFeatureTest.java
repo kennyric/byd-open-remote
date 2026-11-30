@@ -3,13 +3,10 @@ package com.bydwatch.companion.ui;
 import android.app.Application;
 import android.appwidget.AppWidgetManager;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.view.View;
 import android.widget.TextView;
-
-import androidx.appcompat.app.AlertDialog;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
@@ -28,12 +25,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
-import org.robolectric.android.controller.ActivityController;
-import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowAppWidgetManager;
 import org.robolectric.shadows.ShadowLooper;
 
@@ -150,7 +144,7 @@ public class LocationFeatureTest {
     }
 
     @Test
-    public void compactLocationWidgetRefreshesGpsAndPromptsNavigationChooserOnTap() throws Exception {
+    public void locationWidgetTapOpensInAppMapWithCachedCoordinates() throws Exception {
         AppWidgetManager mgr = AppWidgetManager.getInstance(app);
         ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
         LocationWidgetProvider provider = new LocationWidgetProvider();
@@ -179,38 +173,33 @@ public class LocationFeatureTest {
                 ((TextView) updatedView.findViewById(R.id.tvLocationCoords)).getText().toString());
         String title = ((TextView) updatedView.findViewById(R.id.tvLocationTitle)).getText().toString();
         assertTrue(title.toUpperCase(Locale.US).contains("ATTO 1"));
-        assertTrue(title.contains("Navigate"));
+        assertTrue(title.endsWith("Map"));
 
-        // Tapping widget body launches NavigationPromptActivity without requiring MainActivity open
+        // Tapping widget body opens the in-app map, the same way the main screen's location card does
         actionReceiver.onReceive(app, new Intent(app, WidgetActionReceiver.class)
                 .setAction(LocationWidgetProvider.ACTION_LOCATION_NAVIGATE));
         ShadowLooper.idleMainLooper();
 
-        Intent launchedPrompt = Shadows.shadowOf(app).getNextStartedActivity();
-        assertNotNull(launchedPrompt);
-        assertEquals(NavigationPromptActivity.class.getName(), launchedPrompt.getComponent().getClassName());
-        assertEquals(-6.20880, launchedPrompt.getDoubleExtra(NavigationPromptActivity.EXTRA_LAT, 0), 1e-5);
-        assertEquals(106.84560, launchedPrompt.getDoubleExtra(NavigationPromptActivity.EXTRA_LNG, 0), 1e-5);
+        Intent launchedMap = Shadows.shadowOf(app).getNextStartedActivity();
+        assertNotNull(launchedMap);
+        assertEquals(LocationMapActivity.class.getName(), launchedMap.getComponent().getClassName());
+        assertEquals(-6.20880, launchedMap.getDoubleExtra(LocationMapActivity.EXTRA_LAT, 0), 1e-5);
+        assertEquals(106.84560, launchedMap.getDoubleExtra(LocationMapActivity.EXTRA_LNG, 0), 1e-5);
+        assertEquals("Atto 1", launchedMap.getStringExtra(LocationMapActivity.EXTRA_LABEL));
+        assertTrue((launchedMap.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
+    }
 
-        // Launch NavigationPromptActivity and verify it asks before opening navigation app chooser
-        try (ActivityController<NavigationPromptActivity> controller =
-                     Robolectric.buildActivity(NavigationPromptActivity.class, launchedPrompt).setup()) {
-            NavigationPromptActivity promptActivity = controller.get();
-            AlertDialog dialog = (AlertDialog) ShadowAlertDialog.getLatestDialog();
-            assertNotNull(dialog);
-            assertTrue(dialog.isShowing());
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
-            ShadowLooper.idleMainLooper();
+    @Test
+    public void locationWidgetTapWithoutLocationOpensAppInsteadOfEmptyMap() {
+        WidgetActionReceiver actionReceiver = new WidgetActionReceiver();
+        actionReceiver.onReceive(app, new Intent(app, WidgetActionReceiver.class)
+                .setAction(LocationWidgetProvider.ACTION_LOCATION_NAVIGATE));
+        ShadowLooper.idleMainLooper();
 
-            Intent navChooser = Shadows.shadowOf(promptActivity).getNextStartedActivity();
-            assertNotNull(navChooser);
-            assertEquals(Intent.ACTION_CHOOSER, navChooser.getAction());
-            Intent innerTarget = navChooser.getParcelableExtra(Intent.EXTRA_INTENT);
-            assertNotNull(innerTarget);
-            assertFalse(innerTarget.getDataString().isEmpty());
-            assertTrue(innerTarget.getDataString().contains("-6.208800"));
-            assertTrue(innerTarget.getDataString().contains("106.845600"));
-        }
+        Intent launched = Shadows.shadowOf(app).getNextStartedActivity();
+        assertNotNull(launched);
+        assertEquals(MainActivity.class.getName(), launched.getComponent().getClassName());
+        assertTrue((launched.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
     }
 
     @Test

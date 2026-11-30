@@ -21,7 +21,7 @@ import java.util.Locale;
 
 /**
  * Compact 4x1 Material You home-screen widget showing cached car GPS coordinates
- * and prompting to redirect into navigation apps when tapped.
+ * and opening the in-app map when tapped.
  */
 public class LocationWidgetProvider extends AppWidgetProvider {
 
@@ -84,19 +84,30 @@ public class LocationWidgetProvider extends AppWidgetProvider {
             VehicleWidgetProvider.executeActionAsync(receiver, context, WatchProtocol.ACTION_LOCATION, true);
         } else if (ACTION_LOCATION_NAVIGATE.equals(act)) {
             VehicleStatus st = VehicleWidgetProvider.resolveStatus(context);
-            Intent prompt = new Intent(context, NavigationPromptActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            Intent target;
             if (st != null && st.hasLocation()) {
                 BydWatchApp app = VehicleWidgetProvider.resolveApp(context);
                 ConfigStore cfg = app != null ? app.getConfigStore() : null;
-                String preferred = VehicleWidgetProvider.resolvePreferredModelName(cfg);
-                String navLabel = preferred != null ? preferred : st.modelName;
-                prompt.putExtra(NavigationPromptActivity.EXTRA_LAT, st.latitude);
-                prompt.putExtra(NavigationPromptActivity.EXTRA_LNG, st.longitude);
-                prompt.putExtra(NavigationPromptActivity.EXTRA_LABEL, navLabel);
+                String carLabel = mainAppLabel(cfg, st);
+                target = new Intent(context, LocationMapActivity.class)
+                        .putExtra(LocationMapActivity.EXTRA_LAT, st.latitude)
+                        .putExtra(LocationMapActivity.EXTRA_LNG, st.longitude)
+                        .putExtra(LocationMapActivity.EXTRA_LABEL, carLabel);
+            } else {
+                // No cached fix: the map would open empty, so land on the screen that can sync.
+                target = new Intent(context, MainActivity.class);
             }
-            context.startActivity(prompt);
+            target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            context.startActivity(target);
         }
+    }
+
+    /** Same label precedence as MainActivity's location card, so both entry points match. */
+    private static String mainAppLabel(ConfigStore cfg, VehicleStatus st) {
+        String preferred = VehicleWidgetProvider.resolvePreferredModelName(cfg);
+        if (preferred != null) return preferred;
+        if (st.modelName != null && !st.modelName.trim().isEmpty()) return st.modelName.trim();
+        return cfg != null ? cfg.getVehicleName() : null;
     }
 
     public static boolean hasActiveWidgets(Context context) {

@@ -37,7 +37,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Car Location · Navigate"
+                android:text="Car Location · Map"
                 android:textColor="@color/widget_on_surface_variant"
                 android:textSize="11sp"
                 android:textStyle="bold" />

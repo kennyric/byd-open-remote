@@ -290,7 +290,7 @@
     <string name="widget_last_sync_empty">Sinkron --:--</string>
     <string name="widget_ac_unknown">AC --</string>
     <string name="widget_plugged_short">Tercolok</string>
-    <string name="widget_location_navigate_suffix"> · Navigasi</string>
+    <string name="widget_location_navigate_suffix"> · Peta</string>
     <string name="climate_level_fmt">Lvl %1$d</string>
     <string name="climate_preset_manual_fmt">Lvl %1$d · Kipas %2$d · %3$s</string>
     <string name="charge_eta_fmt">%1$dj %2$dm</string>
