@@ -153,10 +153,6 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver
-            android:name=".ui.WidgetActionReceiver"
-            android:exported="false" />
-
-        <receiver
             android:name=".ui.WidgetSyncBootReceiver"
             android:exported="false">
             <intent-filter>
@@ -164,6 +160,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".ui.WidgetActionReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".ui.VehicleWidgetProvider"

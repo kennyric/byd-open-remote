@@ -913,6 +913,9 @@ public class CloudBydGateway implements BydGateway {
                 heading = BydCloudClient.extractGpsHeading(vi);
             }
         }
+        if (heading == null) {
+            heading = BydCloudClient.extractGpsHeading(vi);
+        }
 
         boolean verboseLogs = configStore != null && configStore.isVerboseLogsEnabled();
         if (activeVin != null && !activeVin.isEmpty()) {

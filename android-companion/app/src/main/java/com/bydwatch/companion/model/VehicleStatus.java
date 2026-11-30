@@ -362,6 +362,9 @@ public final class VehicleStatus {
                 b.gpsHeading(json.optDouble("gpsHeading", Double.NaN));
             }
         }
+        if (json.has("gpsHeading") && !json.isNull("gpsHeading")) {
+            b.gpsHeading(json.optDouble("gpsHeading", Double.NaN));
+        }
 
         JSONArray carsArr = json.optJSONArray("cars");
         if (carsArr != null) {

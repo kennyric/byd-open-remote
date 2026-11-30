@@ -56,8 +56,8 @@ import android.widget.HorizontalScrollView;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
-import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.BuildConfig;
+import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
@@ -462,6 +462,10 @@ public class MainActivity extends AppCompatActivity {
         super.onStart();
         if (repository != null) {
             repository.addStatusListener(backgroundStatusListener);
+            VehicleStatus cached = repository.getCachedStatus();
+            if (cached != null && !cached.equals(lastStatus)) {
+                updateTelemetryUi(cached, true);
+            }
         }
         // Pick up status updates that arrived while the app was stopped or backgrounded.
         VehicleStatus cached = repository != null ? repository.getCachedStatus() : null;

@@ -182,6 +182,7 @@
     <string name="card_preferences_title">Preferences</string>
     <string name="btn_copy_log">Copy</string>
     <string name="log_copied_toast">Logs copied to clipboard</string>
+    <string name="crash_log_copied">Crash log copied to clipboard</string>
 
     <string name="card_bridge_title">Watch Bridge &amp; Event Log</string>
     <string name="watch_integration_notice">Notice: Huawei Watch integration is currently not working. Phone app controls and home-screen widgets continue to work normally.</string>
@@ -682,7 +683,6 @@
     <string name="journeys_row_stats">%1$d km · %2$d min · %3$d points</string>
     <string name="journeys_filter_all">All Cars</string>
     <string name="map_journeys">Journeys</string>
-    <string name="crash_log_copied">Crash log copied to clipboard</string>
     <string name="timelapse_preparing">Preparing video</string>
     <string name="timelapse_remaining">%1$d s left</string>
     <string name="timelapse_meta">%1$d s · %2$s</string>

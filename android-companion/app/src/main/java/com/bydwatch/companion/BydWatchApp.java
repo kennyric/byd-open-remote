@@ -50,8 +50,8 @@ public class BydWatchApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
-        DynamicColors.applyToActivitiesIfAvailable(this);
         installCrashRecorder();
+        DynamicColors.applyToActivitiesIfAvailable(this);
         // NOTE: Hardware keystore-backed SecureConfigStore and network gateway are
         // initialized lazily upon first getter access so JVM tests without hardware
         // KeyStore do not crash Application.onCreate().
