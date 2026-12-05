@@ -1,0 +1,20 @@
+BYD Open Remote
+Copyright (c) 2026 Kenny Ricardo
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Trademarks
+----------
+BYD, DiLink and BYD model names are trademarks of BYD Company Limited.
+This project is an independent, unofficial community effort. It is not
+affiliated with, endorsed by, sponsored by, or connected to BYD Company
+Limited or any of its subsidiaries. Those marks are used only to describe
+what this software is compatible with, and no BYD logo or wordmark artwork
+is distributed with this project.
+
+Third-party components
+----------------------
+Portions of the Android companion app are ported from Overdrive,
+https://github.com/yash-srivastava/Overdrive-release
+Copyright (c) 2024 Yash Srivastava, licensed under the MIT License.
+See android-companion/NOTICE for details.

@@ -206,3 +206,11 @@ Hasil APK (`BYD-Open-Remote-v<versi>.apk`) berada di `android-companion/app/buil
 
 - Dibuat oleh **Kenny Ricardo**
 - Pemetaan wilayah luar negeri &amp; riset protokol cloud BYD mengacu pada [`hass-byd-vehicle`](https://github.com/tomer-w/hass-byd-vehicle) (MIT).
+
+---
+
+## Merek Dagang & Lisensi
+
+**BYD**, **DiLink** dan nama model kendaraan BYD adalah merek dagang milik BYD Company Limited. Proyek ini merupakan proyek komunitas independen dan tidak resmi. Proyek ini tidak berafiliasi dengan, tidak didukung oleh, tidak disponsori oleh, dan tidak terhubung dengan BYD Company Limited, serta tidak menyertakan logo atau wordmark BYD dalam repositori ini. Nama-nama tersebut hanya digunakan untuk menjelaskan kompatibilitas perangkat lunak ini.
+
+Dilisensikan di bawah **Apache License 2.0** — lihat [LICENSE](LICENSE). Atribusi pihak ketiga tercantum di [NOTICE](NOTICE).

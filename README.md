@@ -274,3 +274,11 @@ The demo code is gated on `BuildConfig.DEMO_BUILD`, a compile-time constant, so 
 
 - Created by **Kenny Ricardo**
 - BYD overseas region mapping & cloud protocol research informed by [`hass-byd-vehicle`](https://github.com/tomer-w/hass-byd-vehicle) (MIT).
+
+---
+
+## Trademarks & License
+
+**BYD**, **DiLink** and BYD vehicle model names are trademarks of BYD Company Limited. This is an independent, unofficial community project. It is not affiliated with, endorsed by, sponsored by, or connected to BYD Company Limited, and no BYD logo or wordmark artwork is included in this repository. Those names appear here only to describe what this software is compatible with.
+
+Licensed under the **Apache License 2.0** — see [LICENSE](LICENSE). Third-party attributions are listed in [NOTICE](NOTICE).

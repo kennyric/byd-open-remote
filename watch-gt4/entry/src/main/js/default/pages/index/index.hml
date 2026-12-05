@@ -22,9 +22,8 @@
         </progress>
 
         <div class="hero-center">
-          <!-- Official BYD logo + model title -->
+          <!-- Model title only: the BYD wordmark was removed for trademark reasons -->
           <div class="brand-row">
-            <image src="/common/icons/byd_logo.png" class="brand-logo"></image>
             <text class="brand-title">{{modelTitle}}</text>
           </div>
 
