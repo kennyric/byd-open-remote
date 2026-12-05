@@ -6,7 +6,11 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.OsrmRouteResolver;
+import com.bydwatch.companion.data.Ping;
+import com.bydwatch.companion.data.RouteResolver;
 import com.bydwatch.companion.model.JourneyTimeline;
+import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.RoutedJourney;
 
 import org.junit.Test;
@@ -154,18 +158,6 @@ public class TimelapseExporterTest {
     public void outOfRangeExportDurationIndicesFallBackToFifteenSeconds() {
         assertEquals(15, TimelapseActivity.resolveExportDurationSeconds(-1));
         assertEquals(15, TimelapseActivity.resolveExportDurationSeconds(99));
-    }
-
-    @Test
-    public void previewDurationsResolveToSecondsAndDefaultToFifteen() {
-        assertEquals(15, TimelapseActivity.resolvePreviewDurationSeconds(
-                TimelapseActivity.DEFAULT_PREVIEW_DURATION_INDEX));
-        assertEquals(5, TimelapseActivity.resolvePreviewDurationSeconds(0));
-        assertEquals(10, TimelapseActivity.resolvePreviewDurationSeconds(1));
-        assertEquals(15, TimelapseActivity.resolvePreviewDurationSeconds(2));
-        assertEquals(30, TimelapseActivity.resolvePreviewDurationSeconds(3));
-        assertEquals(15, TimelapseActivity.resolvePreviewDurationSeconds(-1));
-        assertEquals(15, TimelapseActivity.resolvePreviewDurationSeconds(99));
     }
 
     @Test
@@ -525,6 +517,168 @@ public class TimelapseExporterTest {
         assertEquals(15, ConfigStore.normalizeTimelapseExportSeconds(15));
         assertEquals(120, ConfigStore.normalizeTimelapseExportSeconds(120));
         assertEquals(120, ConfigStore.normalizeTimelapseExportSeconds(999));
+    }
+
+    @Test
+    public void resolveRouteLegsRoutesAllLegsAcrossMultipleTripsWithoutFortyLegCap() {
+        JourneyTimeline built = seventyFiveLegJourney();
+        RecordingRouteResolver resolver = new RecordingRouteResolver();
+
+        List<List<double[]>> routes =
+                TimelapseActivity.resolveRouteLegs(built, resolver, null, null);
+
+        assertEquals(built.size() - 1, routes.size());
+
+        int joinable = 0;
+        for (int i = 1; i < built.size(); i++) {
+            boolean expected = built.connected(i)
+                    && LocationMath.distanceMeters(built.get(i - 1).lat, built.get(i - 1).lng,
+                    built.get(i).lat, built.get(i).lng) >= 5d;
+            if (expected) {
+                joinable++;
+                assertNotNull("joinable leg " + i + " stopped before its road was resolved",
+                        routes.get(i - 1));
+            } else {
+                assertNull("leg " + i + " is a break or a parked stop, not a drive",
+                        routes.get(i - 1));
+            }
+        }
+        assertEquals("fixture must exceed the old 40-leg cutoff", 75, joinable);
+
+        for (List<RouteResolver.Waypoint> chunk : resolver.chunks) {
+            assertTrue("a chunk carried " + chunk.size() + " waypoints",
+                    chunk.size() <= OsrmRouteResolver.MAX_BATCH_WAYPOINTS);
+        }
+        assertTrue("batching must use fewer calls than legs, was " + resolver.chunks.size(),
+                resolver.chunks.size() < 75);
+
+        int nullHeadings = 0;
+        for (List<RouteResolver.Waypoint> chunk : resolver.chunks) {
+            for (RouteResolver.Waypoint waypoint : chunk) {
+                if (waypoint.heading == null) {
+                    nullHeadings++;
+                    assertTrue("only a trip boundary may drop its heading",
+                            matchesBoundaryPoint(built, waypoint.lat, waypoint.lng));
+                } else {
+                    int idx = (int) Math.round(waypoint.heading) - 100;
+                    assertTrue("heading must survive as its point's index, was "
+                            + waypoint.heading, idx >= 0 && idx < built.size());
+                    JourneyTimeline.Point point = built.get(idx);
+                    assertEquals(point.lat, waypoint.lat, 1e-9d);
+                    assertEquals(point.lng, waypoint.lng, 1e-9d);
+                    assertFalse("interior waypoint " + idx + " must keep its heading",
+                            isTripBoundary(built, idx));
+                }
+            }
+        }
+        assertEquals("one dropped heading per trip start and end", 6, nullHeadings);
+        assertEquals("batched answers must not need a per-leg fallback", 0, resolver.routeCalls);
+    }
+
+    @Test
+    public void resolveRouteLegsStopsWhenCancelled() {
+        JourneyTimeline built = seventyFiveLegJourney();
+        RecordingRouteResolver resolver = new RecordingRouteResolver();
+
+        List<List<double[]>> routes = TimelapseActivity.resolveRouteLegs(
+                built, resolver, () -> !resolver.chunks.isEmpty(), null);
+
+        assertEquals("cancellation must stop before the second chunk", 1, resolver.chunks.size());
+
+        int resolved = 0;
+        for (List<double[]> route : routes) {
+            if (route != null) resolved++;
+        }
+        assertEquals("only the first chunk's legs are resolved", 24, resolved);
+    }
+
+    /**
+     * Three drives separated by parking breaks, 75 joinable legs in total, plus one stationary
+     * ping pair that must never be sent to the router. Every point's heading encodes its index so
+     * the recorded waypoints can be matched back.
+     */
+    private static JourneyTimeline seventyFiveLegJourney() {
+        List<Ping> pings = new ArrayList<>();
+        long ts = 0L;
+
+        double lat = -6.20d;
+        for (int i = 0; i < 26; i++) {
+            pings.add(ping(ts, lat, 106.80d, pings.size()));
+            ts += 100L;
+            lat += 0.002d;
+        }
+
+        ts += 3600L;
+        lat = -6.10d;
+        for (int i = 0; i < 26; i++) {
+            pings.add(ping(ts, lat, 106.80d, pings.size()));
+            ts += 100L;
+            lat += 0.002d;
+        }
+
+        ts += 3600L;
+        lat = -6.00d;
+        for (int i = 0; i < 26; i++) {
+            if (i == 4) {
+                // Same place as the previous fix, 100 s later: a parked stop, not a drive.
+                pings.add(ping(ts, lat - 0.002d, 106.80d, pings.size()));
+                ts += 100L;
+            }
+            pings.add(ping(ts, lat, 106.80d, pings.size()));
+            ts += 100L;
+            lat += 0.002d;
+        }
+
+        return JourneyTimeline.fromPings(
+                pings, 0L, Long.MAX_VALUE, JourneyTimeline.DEFAULT_GAP_SECONDS);
+    }
+
+    private static Ping ping(long ts, double lat, double lng, int index) {
+        return new Ping(ts, ts, lat, lng, 100d + index, 1);
+    }
+
+    private static boolean isTripBoundary(JourneyTimeline built, int index) {
+        return index == 0
+                || index == built.size() - 1
+                || !built.connected(index)
+                || !built.connected(index + 1);
+    }
+
+    private static boolean matchesBoundaryPoint(JourneyTimeline built, double lat, double lng) {
+        for (int i = 0; i < built.size(); i++) {
+            if (!isTripBoundary(built, i)) continue;
+            if (Math.abs(built.get(i).lat - lat) < 1e-9d
+                    && Math.abs(built.get(i).lng - lng) < 1e-9d) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Records the waypoint chunks and answers every leg with a two-vertex straight line. */
+    private static final class RecordingRouteResolver implements RouteResolver {
+        final List<List<RouteResolver.Waypoint>> chunks = new ArrayList<>();
+        int routeCalls;
+
+        @Override
+        public List<double[]> route(double latA, double lngA, Double headingA,
+                                    double latB, double lngB, Double headingB) {
+            routeCalls++;
+            return Arrays.asList(new double[]{latA, lngA}, new double[]{latB, lngB});
+        }
+
+        @Override
+        public List<List<double[]>> routeChain(List<RouteResolver.Waypoint> waypoints) {
+            chunks.add(new ArrayList<>(waypoints));
+            List<List<double[]>> out = new ArrayList<>(waypoints.size() - 1);
+            for (int i = 1; i < waypoints.size(); i++) {
+                RouteResolver.Waypoint a = waypoints.get(i - 1);
+                RouteResolver.Waypoint b = waypoints.get(i);
+                out.add(Arrays.asList(
+                        new double[]{a.lat, a.lng}, new double[]{b.lat, b.lng}));
+            }
+            return out;
+        }
     }
 
     /** Two drives separated by a break longer than the timeline's gap threshold. */

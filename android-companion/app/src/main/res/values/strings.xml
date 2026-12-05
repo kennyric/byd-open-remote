@@ -182,6 +182,9 @@
     <string name="card_preferences_title">Preferences</string>
     <string name="btn_copy_log">Copy</string>
     <string name="log_copied_toast">Logs copied to clipboard</string>
+    <string name="btn_share_logs">Share</string>
+    <string name="share_logs_chooser_title">Share Debug Logs</string>
+    <string name="share_logs_empty_toast">No debug logs saved yet</string>
     <string name="crash_log_copied">Crash log copied to clipboard</string>
 
     <string name="card_bridge_title">Watch Bridge &amp; Event Log</string>
@@ -627,8 +630,8 @@
     <string name="timelapse_title">Timelapse</string>
     <string name="timelapse_play">▶</string>
     <string name="timelapse_pause">❙❙</string>
-    <string name="timelapse_preview_default">15s</string>
     <string name="timelapse_preview_duration_fmt">%1$ds</string>
+    <string name="timelapse_preview_speed_desc">Play the preview in %1$d seconds</string>
     <string name="timelapse_export">Export video</string>
     <string name="timelapse_export_duration_title">Video duration</string>
     <string name="timelapse_duration_10s">10 seconds</string>

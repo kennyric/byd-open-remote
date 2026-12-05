@@ -51,6 +51,11 @@ public class BydWatchApp extends Application {
         super.onCreate();
         instance = this;
         installCrashRecorder();
+        if (BuildConfig.DEBUG
+                && !"robolectric".equalsIgnoreCase(android.os.Build.FINGERPRINT)
+                && !"robolectric".equalsIgnoreCase(android.os.Build.BRAND)) {
+            com.bydwatch.companion.data.DebugLogStore.init(this);
+        }
         DynamicColors.applyToActivitiesIfAvailable(this);
         // NOTE: Hardware keystore-backed SecureConfigStore and network gateway are
         // initialized lazily upon first getter access so JVM tests without hardware

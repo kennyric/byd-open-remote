@@ -2,4 +2,6 @@
 <paths>
     <external-files-path name="timelapse" path="Movies/" />
     <cache-path name="apk_updates" path="updates/" />
+    <files-path name="debug_logs" path="debug-logs/" />
+    <cache-path name="shared_logs" path="shared-logs/" />
 </paths>

@@ -1,19 +1,28 @@
 package com.bydwatch.companion.ui;
 
 import android.content.Context;
+import android.content.ComponentName;
+import android.content.SharedPreferences;
+import android.appwidget.AppWidgetManager;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RemoteViews;
+import android.widget.TextView;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
+import com.bydwatch.companion.data.CloudBydGateway;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
+import com.bydwatch.companion.protocol.WatchProtocol;
+import com.overdrive.app.byd.cloud.BydCloudClient;
+import com.overdrive.app.byd.cloud.BydCloudConfig;
 
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -23,12 +32,16 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowAppWidgetManager;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -81,6 +94,160 @@ public class WidgetVehicleBindingTest {
                 .vin(vin)
                 .modelName("BYD")
                 .build();
+    }
+
+    private SharedPreferences widgetPrefs() {
+        return app.getSharedPreferences("byd_widget_prefs", Context.MODE_PRIVATE);
+    }
+
+    /** Register a widget instance so the provider's own id list includes it. */
+    private void bindWidget(int appWidgetId) {
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(app));
+        shadowMgr.bindAppWidgetId(appWidgetId,
+                new ComponentName(app, VehicleWidgetProvider.class));
+    }
+
+    @Test
+    public void coldStartBoundWidgetAcOnHydratesRepositoryAndUsesOptimisticPath() throws Exception {
+        twoCars();
+        bindWidget(42);
+        configStore.setWidgetVehicle(42, VIN_SEAL);
+        // A previous sync left Car B's telemetry (AC off) on this widget.
+        VehicleWidgetProvider.recordSuccessfulSyncForVin(app, VIN_SEAL, status(VIN_SEAL, 64, 352));
+        assertNotNull(widgetPrefs().getString("widget_status_vin_42", null));
+
+        // Cold start: a fresh repository has no in-memory telemetry for either car.
+        repository.shutdown();
+        repository = new BydRepository(gateway, configStore);
+        BydWatchApp.setTestDependencies(configStore, gateway, repository);
+        repository.setCachedStatus(status(VIN_ATTO, 78, 268));
+        assertNull(repository.getStatusForVin(VIN_SEAL));
+
+        CountDownLatch finished = new CountDownLatch(1);
+        assertTrue(VehicleWidgetProvider.executeWidgetAction(
+                app, WatchProtocol.ACTION_AC_ON, false, 42, finished::countDown));
+        assertTrue(finished.await(5, TimeUnit.SECONDS));
+
+        assertEquals("cold-start AC On must not wait for the cloud",
+                0, gateway.fetchRealtimeCalls.get());
+
+        VehicleStatus widgetStatus = VehicleWidgetProvider.resolveStatus(app, 42);
+        assertNotNull(widgetStatus);
+        assertEquals(VIN_SEAL, widgetStatus.vin);
+        assertTrue(widgetStatus.acOn);
+
+        VehicleStatus persisted = VehicleStatus.fromJson(new JSONObject(
+                widgetPrefs().getString("widget_status_42", "{}")));
+        assertNotNull(persisted);
+        assertTrue(persisted.acOn);
+        assertEquals(VIN_SEAL, widgetPrefs().getString("widget_status_vin_42", ""));
+
+        // Car A is untouched by the Car B widget tap.
+        assertEquals(VIN_ATTO, repository.getCachedStatus().vin);
+        assertEquals(78, repository.getCachedStatus().soc);
+        assertFalse(repository.getCachedStatus().acOn);
+
+        RemoteViews views = VehicleWidgetProvider.buildWidgetRemoteViews(
+                app, configStore, R.layout.widget_vehicle, true, false, false, widgetStatus, 0L, null, 42);
+        View root = views.apply(app, new FrameLayout(app));
+        assertEquals("AC On",
+                ((TextView) root.findViewById(R.id.tvWidgetAcStatus)).getText().toString());
+        assertEquals("AC Off",
+                ((TextView) root.findViewById(R.id.btnWidgetAc)).getText().toString());
+    }
+
+    @Test
+    public void boundWidgetSyncPicksUpHvacAcOnEvenWhenRealtimeOmitsIt() throws Exception {
+        twoCars();
+        bindWidget(42);
+        configStore.setWidgetVehicle(42, VIN_SEAL);
+
+        final JSONObject realtime = new JSONObject()
+                .put("elecPercent", 57)
+                .put("enduranceMileageV2", 218);
+        final JSONObject hvac = new JSONObject()
+                .put("statusNow", new JSONObject().put("status", 1));
+        BydCloudClient client = new BydCloudClient(new BydCloudConfig()) {
+            @Override
+            public JSONObject fetchVehicleRealtime(String vin) {
+                return realtime;
+            }
+
+            @Override
+            public JSONObject fetchHvacStatusFast(String vin) {
+                return hvac;
+            }
+
+            @Override
+            public org.json.JSONArray fetchVehicleList() {
+                return null;
+            }
+        };
+        CloudBydGateway cloudGateway = new CloudBydGateway(client, configStore);
+        repository.shutdown();
+        repository = new BydRepository(cloudGateway, configStore);
+        BydWatchApp.setTestDependencies(configStore, cloudGateway, repository);
+
+        CountDownLatch finished = new CountDownLatch(1);
+        assertTrue(VehicleWidgetProvider.executeWidgetAction(
+                app, WatchProtocol.ACTION_STATUS, false, 42, finished::countDown));
+        assertTrue(finished.await(10, TimeUnit.SECONDS));
+
+        VehicleStatus widgetStatus = VehicleWidgetProvider.resolveStatus(app, 42);
+        assertNotNull(widgetStatus);
+        assertTrue("HVAC must supply the AC state the realtime payload omits", widgetStatus.acOn);
+
+        VehicleStatus persisted = VehicleStatus.fromJson(new JSONObject(
+                widgetPrefs().getString("widget_status_42", "{}")));
+        assertNotNull(persisted);
+        assertTrue(persisted.acOn);
+        assertEquals(VIN_SEAL, widgetPrefs().getString("widget_status_vin_42", ""));
+
+        RemoteViews views = VehicleWidgetProvider.buildWidgetRemoteViews(
+                app, configStore, R.layout.widget_vehicle, true, false, false, widgetStatus, 0L, null, 42);
+        View root = views.apply(app, new FrameLayout(app));
+        assertEquals("AC On",
+                ((TextView) root.findViewById(R.id.tvWidgetAcStatus)).getText().toString());
+    }
+
+    @Test
+    public void appSyncForCarAAlsoRefreshesAWidgetPinnedToCarA() throws Exception {
+        twoCars();
+        bindWidget(42);
+        configStore.setWidgetVehicle(42, VIN_ATTO);
+
+        VehicleWidgetProvider.recordSuccessfulSync(app, status(VIN_ATTO, 78, 268));
+
+        SharedPreferences prefs = widgetPrefs();
+        assertNotNull(prefs.getString("widget_status_42", null));
+        assertEquals(VIN_ATTO, prefs.getString("widget_status_vin_42", ""));
+        assertTrue(prefs.getLong("widget_sync_ms_42", 0L) > 0L);
+        VehicleStatus persisted = VehicleStatus.fromJson(
+                new JSONObject(prefs.getString("widget_status_42", "{}")));
+        assertNotNull(persisted);
+        assertEquals(78, persisted.soc);
+        assertNotNull(configStore.getWidgetStatusJson());
+    }
+
+    @Test
+    public void boundAutoAcWidgetSendsTemperatureEvenWhenActiveCarIsManualAc() throws Exception {
+        twoCars();
+        configStore.setWidgetVehicle(42, VIN_SEAL);
+        // The active car is a manual-AC car; the bound widget's car is not.
+        configStore.setDetectedManualAcForVin(VIN_ATTO, true);
+        assertTrue(configStore.isDetectedManualAc());
+        repository.seedStatusForVinIfAbsent(VIN_SEAL, status(VIN_SEAL, 64, 352));
+
+        CountDownLatch finished = new CountDownLatch(1);
+        assertTrue(VehicleWidgetProvider.executeWidgetAction(
+                app, WatchProtocol.ACTION_AC_ON, false, 42, finished::countDown));
+        assertTrue(finished.await(5, TimeUnit.SECONDS));
+
+        assertEquals(1, gateway.startClimateCalls.get());
+        assertEquals(0, gateway.startElectricClimateCalls.get());
+        assertEquals(configStore.getDefaultTempC(), gateway.lastTempCelsius, 0.01);
+        assertTrue(configStore.isManualAcModeForVin(VIN_ATTO));
+        assertNull(repository.getCachedStatus());
     }
 
     @Test

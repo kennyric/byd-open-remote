@@ -118,23 +118,13 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <View
+            <include
+                android:id="@+id/rowTimelapseSpeed"
+                layout="@layout/view_timelapse_speed"
                 android:layout_width="0dp"
-                android:layout_height="1dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
                 android:layout_weight="1" />
-
-            <TextView
-                android:id="@+id/btnTimelapseSpeed"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_action_secondary"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/timelapse_preview_default"
-                android:textColor="@color/accent_cyan"
-                android:textSize="11sp"
-                android:textStyle="bold" />
         </LinearLayout>
 
         <SeekBar

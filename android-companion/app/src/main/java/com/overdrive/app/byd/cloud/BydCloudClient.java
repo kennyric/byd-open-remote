@@ -30,11 +30,13 @@ public class BydCloudClient {
     private final EnvelopeCodec codec;
     private BydCloudTransport transport;
     private volatile BydCloudSession session;
-    private volatile boolean commandsVerified = false;
+    private final java.util.Set<String> verifiedVins =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final java.util.Map<String, Boolean> guestVinMap = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final long CAPABILITY_CACHE_TTL_MS = 30L * 60L * 1000L;
-    private volatile CloudCapabilities cloudCapabilities;
+    private final java.util.Map<String, CloudCapabilities> cloudCapabilitiesByVin =
+            new java.util.concurrent.ConcurrentHashMap<>();
     static final String SMART_CHARGE_REQUEST_ORDER_KEY =
             "__overdriveSmartChargeRequestOrder";
     public static final String DRIVING_SAFETY_BLOCKED_CODE =
@@ -135,7 +137,7 @@ public class BydCloudClient {
         session = new BydCloudSession(userId, signToken, encryToken, superId,
                 config.sessionTtlMs);
         // The cloud binds control-PIN verification to the session token.
-        commandsVerified = false;
+        verifiedVins.clear();
         logger.info("Login succeeded: userId=***" + userId.substring(Math.max(0, userId.length() - 4)));
     }
 
@@ -238,7 +240,7 @@ public class BydCloudClient {
     private void invalidateSession(String reason) {
         boolean hadSession = session != null;
         session = null;
-        commandsVerified = false;
+        verifiedVins.clear();
         if (hadSession) {
             logger.warn("BYD Cloud rejected the session token (" + reason
                     + ") — signing in again on the next request");
@@ -342,9 +344,13 @@ public class BydCloudClient {
 
     /** Return cached capability data when it still belongs to {@code vin}. */
     public CloudCapabilities getCachedCloudCapabilities(String vin) {
-        CloudCapabilities cached = cloudCapabilities;
+        if (vin == null || vin.isEmpty()) return null;
+        CloudCapabilities cached = cloudCapabilitiesByVin.get(vin);
         if (cached == null || !cached.isForVin(vin)) return null;
-        if (System.currentTimeMillis() - cached.getFetchedAtMs() > CAPABILITY_CACHE_TTL_MS) return null;
+        if (System.currentTimeMillis() - cached.getFetchedAtMs() > CAPABILITY_CACHE_TTL_MS) {
+            cloudCapabilitiesByVin.remove(vin, cached);
+            return null;
+        }
         return cached;
     }
 
@@ -403,7 +409,7 @@ public class BydCloudClient {
         }
         CloudCapabilities parsed = CloudCapabilities.fromResponses(
                 vin, perVin, vehicle, System.currentTimeMillis());
-        cloudCapabilities = parsed;
+        cloudCapabilitiesByVin.put(vin, parsed);
         logger.info("Cloud window-vent gate: " + parsed.windowVentGateSummary());
         return parsed;
     }
@@ -415,14 +421,19 @@ public class BydCloudClient {
      */
     /** True once {@link #verifyControlPassword(String)} has succeeded this session. */
     public boolean isControlPasswordVerified() {
-        return commandsVerified;
+        return !verifiedVins.isEmpty();
+    }
+
+    /** True once the control PIN was verified for this VIN in the current session. */
+    public boolean isControlPasswordVerified(String vin) {
+        return vin != null && verifiedVins.contains(vin);
     }
 
     public void verifyControlPassword(String vin) throws IOException {
-        // Idempotent — once we've verified the PIN this session, every subsequent
+        // Idempotent — once we've verified the PIN for this car this session, every subsequent
         // /control/remoteControl call piggybacks on the same verification flag.
         // Re-posting wastes a round-trip and adds 2-4s of latency to every command.
-        if (commandsVerified) return;
+        if (vin != null && !vin.isEmpty() && verifiedVins.contains(vin)) return;
 
         JSONObject response = postVerifyControlPassword(vin, ensureSession());
         if (isSessionRejection(response)) {
@@ -438,7 +449,9 @@ public class BydCloudClient {
             throw new IOException("Control PIN verification failed: code=" + code + " " + msg);
         }
 
-        commandsVerified = true;
+        if (vin != null && !vin.isEmpty()) {
+            verifiedVins.add(vin);
+        }
         logger.info("Control PIN verified for VIN=***" + vin.substring(Math.max(0, vin.length() - 4)));
     }
 
@@ -1353,7 +1366,7 @@ public class BydCloudClient {
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("remote command cancelled");
         }
-        if (!commandsVerified) {
+        if (vin == null || !verifiedVins.contains(vin)) {
             throw new IOException("Control PIN not verified. Call verifyControlPassword() first.");
         }
 

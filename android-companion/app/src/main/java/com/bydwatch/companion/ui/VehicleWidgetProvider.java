@@ -23,6 +23,7 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.DebugLogStore;
 import com.bydwatch.companion.model.CustomActionCombo;
 import com.bydwatch.companion.model.UnitPreferences;
 import com.bydwatch.companion.model.VehicleStatus;
@@ -198,7 +199,7 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
         updateAllWidgets(context, appWidgetManager, owned);
 
         if (isAutoSyncNeeded(context)) {
-            executeActionAsync(this, context, WatchProtocol.ACTION_STATUS, false);
+            syncEveryWidgetVehicle(this, context, null);
         }
     }
 
@@ -282,6 +283,7 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
     static void handleInternalAction(BroadcastReceiver receiver, Context context, String rawAct) {
         String act = baseAction(rawAct);
         int appWidgetId = parseWidgetId(rawAct);
+        DebugLogStore.append("[widget] action=" + act + " wid=" + appWidgetId);
         if (ACTION_WIDGET_AUTO_SYNC.equals(act)) {
             if (WidgetSyncJobService.isSchedulerNeeded(context)) {
                 Context appCtx = context.getApplicationContext() != null
@@ -355,6 +357,9 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
         VehicleStatus live = repo != null ? repo.getCachedStatus() : null;
         if (live != null) {
             persistStatus(context, live, false);
+            if (live.vin != null && !live.vin.isEmpty()) {
+                persistStatusToBoundWidgets(context, live.vin, live, false);
+            }
         }
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         int[] ids = mgr.getAppWidgetIds(new ComponentName(context, VehicleWidgetProvider.class));
@@ -366,6 +371,39 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
 
     public static void recordSuccessfulSync(Context context, VehicleStatus status) {
         persistStatus(context, status, true);
+        if (status != null && status.vin != null && !status.vin.isEmpty()) {
+            persistStatusToBoundWidgets(context, status.vin, status, true);
+        }
+    }
+
+    /** App-initiated sync for one car: also refresh every widget explicitly pinned to that VIN. */
+    public static void recordSuccessfulSyncForVin(Context context, String vin, VehicleStatus status) {
+        if (context == null || status == null) return;
+        String targetVin = (vin != null && !vin.trim().isEmpty())
+                ? vin.trim()
+                : (status.vin != null ? status.vin.trim() : "");
+        BydWatchApp app = resolveApp(context);
+        ConfigStore cfg = app != null ? app.getConfigStore() : null;
+        if (cfg != null && targetVin.equals(cfg.getVin())) {
+            persistStatus(context, status, true);
+        }
+        if (!targetVin.isEmpty()) {
+            persistStatusToBoundWidgets(context, targetVin, status, true);
+        }
+    }
+
+    private static void persistStatusToBoundWidgets(Context context, String targetVin,
+                                                     VehicleStatus status,
+                                                     boolean updateLastSyncMs) {
+        if (context == null || status == null || targetVin == null || targetVin.isEmpty()) return;
+        AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+        int[] ids = mgr.getAppWidgetIds(new ComponentName(context, VehicleWidgetProvider.class));
+        if (ids == null) return;
+        for (int id : ids) {
+            if (targetVin.equals(boundVinFor(context, id))) {
+                persistStatus(context, status, updateLastSyncMs, id);
+            }
+        }
     }
 
     /**
@@ -413,7 +451,7 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                 cmd.put("vin", boundVin);
             }
             if (WatchProtocol.ACTION_AC_ON.equals(watchAction)) {
-                if (cfg.isManualAcMode()) {
+                if (isManualAcForWidget(context, cfg, appWidgetId, boundVin)) {
                     cmd.put("tempGear", cfg.getDefaultTempGear());
                     cmd.put("fanLevel", cfg.getDefaultFanLevel());
                     cmd.put("windMode", cfg.getDefaultWindMode());
@@ -436,9 +474,16 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                 }
                 return true;
             }
+            DebugLogStore.append("[widget] dispatch=" + watchAction + " wid=" + appWidgetId
+                    + " vin=" + maskVin(boundVin));
             repo.handleWatchJson(cmd.toString(), respStr -> {
                 try {
                     WatchResponse resp = WatchResponse.fromJson(new JSONObject(respStr));
+                    DebugLogStore.append("[widget] result=" + watchAction + " wid=" + appWidgetId
+                            + " ok=" + (resp != null && resp.ok)
+                            + (resp != null && resp.state != null
+                                    ? (" acOn=" + resp.state.acOn + " locked=" + resp.state.locked)
+                                    : (" err=" + (resp != null ? resp.err : "null"))));
                     if (resp != null && resp.ok && resp.state != null) {
                         persistStatus(context, resp.state, true, appWidgetId);
                         clearTransientBanner(context);
@@ -739,7 +784,7 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                     cmd.put("tempC", step.tempC);
                 }
                 cmd.put("acDurationMin", step.acDurationMinutes);
-            } else if (cfg != null && cfg.isManualAcMode()) {
+            } else if (cfg != null && cfg.isManualAcModeForVin(vin)) {
                 cmd.put("tempGear", cfg.getDefaultTempGear());
                 cmd.put("fanLevel", cfg.getDefaultFanLevel());
                 cmd.put("windMode", cfg.getDefaultWindMode());
@@ -926,6 +971,14 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
         return "";
     }
 
+    /** Safe VIN fragment for debug logs: only the last four characters, or "active". */
+    private static String maskVin(@Nullable String vin) {
+        if (vin == null) return "active";
+        String clean = vin.trim();
+        if (clean.length() <= 4) return "active";
+        return clean.substring(clean.length() - 4);
+    }
+
     static boolean canBindWidgetToVehicle(@Nullable ConfigStore cfg) {
         return cfg != null && cfg.getVehicles() != null && cfg.getVehicles().size() > 1;
     }
@@ -952,10 +1005,33 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
         String raw = prefs.getString(KEY_STATUS_PREFIX + appWidgetId, null);
         if (raw == null || raw.isEmpty()) return null;
         try {
-            return VehicleStatus.fromJson(new JSONObject(raw));
+            VehicleStatus restored = VehicleStatus.fromJson(new JSONObject(raw));
+            if (restored == null) return null;
+            VehicleStatus withVin = (restored.vin != null && !restored.vin.isEmpty())
+                    ? restored
+                    : restored.toBuilder().vin(bound).build();
+            // Cold start: feed the persisted telemetry back to the repository so the first AC tap
+            // can answer optimistically instead of waiting for a cloud round trip.
+            if (repo != null) {
+                repo.seedStatusForVinIfAbsent(bound, withVin);
+            }
+            return withVin;
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    /**
+     * Whether AC for the car this widget shows uses the manual (gear/fan/vent) contract. The
+     * widget's own last-known telemetry wins over the account-wide detection flag.
+     */
+    static boolean isManualAcForWidget(Context context, @Nullable ConfigStore cfg,
+                                       int appWidgetId, String boundVin) {
+        if (cfg == null) return false;
+        if (cfg.getManualAcOverride() != null) return cfg.getManualAcOverride().booleanValue();
+        VehicleStatus st = resolveStatus(context, appWidgetId);
+        if (st != null) return st.manualAc;
+        return cfg.isManualAcModeForVin(boundVin);
     }
 
     private static long lastSyncFor(Context context, @Nullable ConfigStore cfg, int appWidgetId) {
@@ -1189,10 +1265,21 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
 
     /** Fetch one specific car (widget binding) without disturbing the app's active car. */
     public static void refreshVehicleAsync(Context context, String vin) {
-        if (context == null || vin == null || vin.trim().isEmpty()) return;
+        refreshVehicleAsync(context, vin, null);
+    }
+
+    /** Same, notifying {@code onComplete} exactly once when the fetch finishes (success or not). */
+    public static void refreshVehicleAsync(Context context, String vin, @Nullable Runnable onComplete) {
+        if (context == null || vin == null || vin.trim().isEmpty()) {
+            if (onComplete != null) onComplete.run();
+            return;
+        }
         BydWatchApp app = resolveApp(context);
         BydRepository repo = app != null ? app.getRepository() : null;
-        if (repo == null) return;
+        if (repo == null) {
+            if (onComplete != null) onComplete.run();
+            return;
+        }
         try {
             JSONObject cmd = new JSONObject();
             cmd.put("id", "wdv_" + System.currentTimeMillis() + "_" + CMD_SEQ.incrementAndGet());
@@ -1216,10 +1303,60 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                     }
                 } catch (Exception ignored) {
                 }
-                refreshWidgets(context);
+                try {
+                    refreshWidgets(context);
+                } finally {
+                    if (onComplete != null) onComplete.run();
+                }
             });
         } catch (Exception ignored) {
+            if (onComplete != null) onComplete.run();
         }
+    }
+
+    /**
+     * Periodic/app sync for a multi-car garage: refresh the active car plus every distinct car a
+     * widget is pinned to, and release {@code onComplete} once all of them finish.
+     */
+    public static boolean executeSyncAllWidgets(Context context, @Nullable Runnable onComplete) {
+        if (context == null) {
+            if (onComplete != null) onComplete.run();
+            return false;
+        }
+        BydWatchApp app = resolveApp(context);
+        ConfigStore cfg = app != null ? app.getConfigStore() : null;
+        String activeVin = cfg != null ? cfg.getVin() : null;
+        java.util.Set<String> extraVins = new java.util.LinkedHashSet<>();
+        AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+        int[] ids = mgr.getAppWidgetIds(new ComponentName(context, VehicleWidgetProvider.class));
+        if (ids != null) {
+            for (int id : ids) {
+                String bound = boundVinFor(context, id);
+                if (!bound.isEmpty() && !bound.equals(activeVin)) {
+                    extraVins.add(bound);
+                }
+            }
+        }
+
+        java.util.concurrent.atomic.AtomicInteger remaining =
+                new java.util.concurrent.atomic.AtomicInteger(1 + extraVins.size());
+        Runnable done = () -> {
+            if (remaining.decrementAndGet() == 0 && onComplete != null) {
+                onComplete.run();
+            }
+        };
+
+        boolean started = executeWidgetAction(
+                context, WatchProtocol.ACTION_STATUS, false, -1, done);
+        if (!started) {
+            // Nothing was dispatched (setup missing): release the caller right away.
+            if (onComplete != null) onComplete.run();
+            return false;
+        }
+        for (String vin : extraVins) {
+            refreshVehicleAsync(context, vin, done);
+        }
+        return true;
     }
 
     public static RemoteViews buildWidgetRemoteViews(

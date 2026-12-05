@@ -47,6 +47,7 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_DEFAULT_AC_DURATION_MINUTES = "byd_default_ac_duration_min";
     private static final String PREF_MANUAL_AC_OVERRIDE = "byd_manual_ac_override";
     private static final String PREF_MANUAL_AC_DETECTED = "byd_manual_ac_detected";
+    private static final String PREF_VEHICLE_MANUAL_AC_MAP = "byd_vehicle_manual_ac_map";
     private static final String PREF_DIST_UNIT = "byd_dist_unit";
     private static final String PREF_TEMP_UNIT = "byd_temp_unit";
     private static final String PREF_PRES_UNIT = "byd_pres_unit";
@@ -83,6 +84,8 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_LAST_UPDATE_CHECK_MS = "byd_last_update_check_ms";
     private static final String PREF_TIMELAPSE_BRANDING = "timelapse_branding";
     private static final String PREF_TIMELAPSE_EXPORT_SECONDS = "timelapse_export_seconds";
+    private static final String PREF_TIMELAPSE_PREVIEW_SECONDS = "timelapse_preview_seconds";
+    private static final String PREF_DRIVE_BURST_UNTIL_MS = "byd_drive_burst_until_ms";
     private static final String PREF_SUPPORT_CARD_DISMISSED = "byd_support_card_dismissed";
     private static final String PREF_JOURNEY_TRACKING_PROMPT_DISMISSED = "journey_tracking_prompt_dismissed";
     private static final String PREF_SINGLE_FLIGHT_ACTION = "byd_single_flight_action";
@@ -207,7 +210,8 @@ public class SecureConfigStore implements ConfigStore {
         SharedPreferences.Editor editor = prefs.edit().putString(PREF_VIN, next);
         if (prev != null && !prev.trim().isEmpty() && next != null && !next.isEmpty()
                 && !prev.trim().equals(next)) {
-            editor.putBoolean(PREF_MANUAL_AC_DETECTED, false);
+            editor.putBoolean(PREF_MANUAL_AC_DETECTED,
+                    Boolean.TRUE.equals(getDetectedManualAcForVin(next)));
         }
         editor.apply();
     }
@@ -331,7 +335,32 @@ public class SecureConfigStore implements ConfigStore {
 
     @Override
     public void setDetectedManualAc(boolean detected) {
+        String active = getVin();
         prefs.edit().putBoolean(PREF_MANUAL_AC_DETECTED, detected).apply();
+        if (active != null && !active.trim().isEmpty()) {
+            writeVinMap(PREF_VEHICLE_MANUAL_AC_MAP, active, detected ? "1" : "0");
+        }
+    }
+
+    @Override
+    public Boolean getDetectedManualAcForVin(String vin) {
+        if (vin == null || vin.trim().isEmpty()) return null;
+        String value = readVinMap(PREF_VEHICLE_MANUAL_AC_MAP).optString(keyFor(vin), "");
+        if ("1".equals(value)) return Boolean.TRUE;
+        if ("0".equals(value)) return Boolean.FALSE;
+        return null;
+    }
+
+    @Override
+    public void setDetectedManualAcForVin(String vin, boolean detected) {
+        if (vin == null || vin.trim().isEmpty()) {
+            setDetectedManualAc(detected);
+            return;
+        }
+        writeVinMap(PREF_VEHICLE_MANUAL_AC_MAP, vin, detected ? "1" : "0");
+        if (keyFor(vin).equals(keyFor(getVin()))) {
+            prefs.edit().putBoolean(PREF_MANUAL_AC_DETECTED, detected).apply();
+        }
     }
 
     @Override
@@ -703,6 +732,16 @@ public class SecureConfigStore implements ConfigStore {
     }
 
     @Override
+    public long getDriveBurstUntilMs() {
+        return prefs.getLong(PREF_DRIVE_BURST_UNTIL_MS, 0L);
+    }
+
+    @Override
+    public void setDriveBurstUntilMs(long untilMs) {
+        prefs.edit().putLong(PREF_DRIVE_BURST_UNTIL_MS, Math.max(0L, untilMs)).apply();
+    }
+
+    @Override
     public int getSessionTtlMinutes() {
         return ConfigStore.normalizeSessionTtlMinutes(
                 prefs.getInt(PREF_SESSION_TTL_MINUTES, DEFAULT_SESSION_TTL_MINUTES));
@@ -902,6 +941,16 @@ public class SecureConfigStore implements ConfigStore {
     public void setTimelapseExportSeconds(int seconds) {
         prefs.edit().putInt(PREF_TIMELAPSE_EXPORT_SECONDS,
                 ConfigStore.normalizeTimelapseExportSeconds(seconds)).apply();
+    }
+
+    @Override
+    public int getTimelapsePreviewSeconds() {
+        return prefs.getInt(PREF_TIMELAPSE_PREVIEW_SECONDS, DEFAULT_TIMELAPSE_PREVIEW_SECONDS);
+    }
+
+    @Override
+    public void setTimelapsePreviewSeconds(int seconds) {
+        prefs.edit().putInt(PREF_TIMELAPSE_PREVIEW_SECONDS, seconds).apply();
     }
 
     @Override

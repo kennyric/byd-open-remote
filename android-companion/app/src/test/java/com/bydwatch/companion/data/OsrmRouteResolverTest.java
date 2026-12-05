@@ -1,6 +1,8 @@
 package com.bydwatch.companion.data;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -175,5 +177,61 @@ public class OsrmRouteResolverTest {
         assertFalse(OsrmRouteResolver.isRetryableStatus(200));
         assertFalse(OsrmRouteResolver.isRetryableStatus(400));
         assertFalse(OsrmRouteResolver.isRetryableStatus(404));
+    }
+
+    @Test
+    public void parseMultiLegConcatenatesStepsAndDeduplicatesBoundaryVertices() {
+        String json = "{\"routes\":[{\"legs\":["
+                + "{\"steps\":["
+                + "{\"geometry\":{\"coordinates\":[[106.80,-6.20],[106.81,-6.21]]}},"
+                + "{\"geometry\":{\"coordinates\":[[106.81,-6.21],[106.82,-6.22]]}}"
+                + "]},"
+                + "{\"steps\":["
+                + "{\"geometry\":{\"coordinates\":[[106.82,-6.22],[106.83,-6.23],[106.84,-6.24]]}}"
+                + "]}"
+                + "]}]}";
+
+        List<List<double[]>> parsed = OsrmRouteResolver.parseMultiLeg(json, 2);
+
+        assertNotNull(parsed);
+        assertEquals(2, parsed.size());
+
+        // The shared vertex between the two steps belongs to the leg once, not twice.
+        assertEquals(3, parsed.get(0).size());
+        assertEquals(-6.20d, parsed.get(0).get(0)[0], 1e-9d);
+        assertEquals(106.80d, parsed.get(0).get(0)[1], 1e-9d);
+        assertEquals(-6.21d, parsed.get(0).get(1)[0], 1e-9d);
+        assertEquals(106.81d, parsed.get(0).get(1)[1], 1e-9d);
+        assertEquals(-6.22d, parsed.get(0).get(2)[0], 1e-9d);
+        assertEquals(106.82d, parsed.get(0).get(2)[1], 1e-9d);
+
+        assertEquals(3, parsed.get(1).size());
+        assertEquals(-6.22d, parsed.get(1).get(0)[0], 1e-9d);
+        assertEquals(106.82d, parsed.get(1).get(0)[1], 1e-9d);
+        assertEquals(-6.24d, parsed.get(1).get(2)[0], 1e-9d);
+        assertEquals(106.84d, parsed.get(1).get(2)[1], 1e-9d);
+    }
+
+    @Test
+    public void parseMultiLegReturnsNullOnLegCountMismatchOrMalformedJson() {
+        String oneLeg = "{\"routes\":[{\"legs\":[{\"steps\":["
+                + "{\"geometry\":{\"coordinates\":[[106.80,-6.20],[106.81,-6.21]]}}"
+                + "]}]}]}";
+
+        assertNull(OsrmRouteResolver.parseMultiLeg(oneLeg, 2));
+        assertNull(OsrmRouteResolver.parseMultiLeg("not json", 1));
+        assertNull(OsrmRouteResolver.parseMultiLeg(null, 1));
+        assertNull(OsrmRouteResolver.parseMultiLeg(oneLeg, 0));
+    }
+
+    @Test
+    public void retryDelayMsUsesExponentialBackoffAndRespectsClampedRetryAfter() {
+        assertEquals(500L, OsrmRouteResolver.retryDelayMs(1, null));
+        assertEquals(1500L, OsrmRouteResolver.retryDelayMs(2, null));
+
+        assertEquals(300L, OsrmRouteResolver.retryDelayMs(1, "0.1"));
+        assertEquals(2000L, OsrmRouteResolver.retryDelayMs(1, "2"));
+        assertEquals(5000L, OsrmRouteResolver.retryDelayMs(1, "120"));
+        assertEquals(1500L, OsrmRouteResolver.retryDelayMs(2, "invalid-http-date"));
     }
 }

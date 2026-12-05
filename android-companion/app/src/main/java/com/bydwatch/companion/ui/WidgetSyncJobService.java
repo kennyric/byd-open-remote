@@ -14,6 +14,7 @@ import android.os.SystemClock;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.DebugLogStore;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.protocol.WatchProtocol;
 
@@ -30,6 +31,17 @@ public class WidgetSyncJobService extends JobService {
     public static final long PERIOD_MS = ConfigStore.DEFAULT_WIDGET_SYNC_MINUTES * 60L * 1000L;
     static final long RECENT_VEHICLE_ON_MAX_AGE_MS = 45L * 60L * 1000L;
 
+    /**
+     * An in-app unlock arms this many fast polls. The last one either finds the car moving (and the
+     * driving cadence takes over) or confirms it stayed parked, so the idle interval resumes.
+     */
+    static final int DRIVE_BURST_CYCLES = 2;
+    /**
+     * Ceiling on how far ahead a burst may point. Guards against a clock jump turning a six-minute
+     * burst into a permanently fast cadence.
+     */
+    static final long DRIVE_BURST_MAX_AGE_MS = 2L * 60L * 60L * 1000L;
+
     /** Last interval armed on the short-interval alarm, so a cadence change re-arms immediately. */
     private static volatile long lastShortIntervalMs = 0L;
 
@@ -44,10 +56,29 @@ public class WidgetSyncJobService extends JobService {
         }
         int minutes = Math.max(ConfigStore.MIN_WIDGET_SYNC_MINUTES,
                 Math.min(ConfigStore.MAX_WIDGET_SYNC_MINUTES, cfg.getWidgetSyncIntervalMinutes()));
-        if (cfg.isDriveTrackingEnabled() && isDriving(context)) {
+        if (driveCadenceActive(cfg.isDriveTrackingEnabled(), isDriving(context),
+                cfg.getDriveBurstUntilMs(), System.currentTimeMillis())) {
             return Math.min(minutes, cfg.getDriveIntervalMinutes());
         }
         return minutes;
+    }
+
+    /**
+     * Whether the fast cadence applies right now: the car is moving, or an in-app unlock armed a
+     * burst that has not run out yet.
+     */
+    static boolean driveCadenceActive(boolean trackingEnabled, boolean driving,
+                                      long burstUntilMs, long nowMs) {
+        if (!trackingEnabled) return false;
+        if (driving) return true;
+        long remaining = burstUntilMs - nowMs;
+        return burstUntilMs > 0L && remaining > 0L && remaining <= DRIVE_BURST_MAX_AGE_MS;
+    }
+
+    /** When an unlock burst armed now would end, at two drive cycles from now. */
+    public static long driveBurstUntilMs(long nowMs, int driveIntervalMinutes) {
+        int minutes = Math.max(1, driveIntervalMinutes);
+        return nowMs + DRIVE_BURST_CYCLES * minutes * 60_000L;
     }
 
     /** The periodic job is needed for widgets, and for history when drive tracking is on. */
@@ -119,6 +150,7 @@ public class WidgetSyncJobService extends JobService {
     private static void scheduleInternal(Context context, boolean forceReschedule) {
         if (context == null) return;
         if (!isSchedulerNeeded(context)) {
+            DebugLogStore.append("[job] cancelled");
             cancelPeriodicSync(context);
             return;
         }
@@ -141,11 +173,15 @@ public class WidgetSyncJobService extends JobService {
                     .setPersisted(true)
                     .build();
             scheduler.schedule(info);
+            DebugLogStore.append("[job] scheduled intervalMin=" + intervalMin
+                    + " force=" + forceReschedule);
         } else {
             if (scheduler != null) {
                 scheduler.cancel(JOB_ID_PERIODIC_SYNC);
             }
             scheduleShortIntervalAlarm(context, intervalMs, forceReschedule);
+            DebugLogStore.append("[job] scheduled intervalMin=" + intervalMin
+                    + " force=" + forceReschedule);
         }
     }
 
@@ -212,18 +248,20 @@ public class WidgetSyncJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         Context appCtx = getApplicationContext();
+        DebugLogStore.append("[job] onStartJob intervalMin="
+                + getConfiguredIntervalMinutes(appCtx));
         if (!isSchedulerNeeded(appCtx)) {
             cancelPeriodicSync(appCtx);
             return false;
         }
-        return VehicleWidgetProvider.executeWidgetAction(
+        return VehicleWidgetProvider.executeSyncAllWidgets(
                 appCtx,
-                WatchProtocol.ACTION_STATUS,
-                false,
                 () -> {
                     // The cadence may have changed between driving and parked. Register the next
-                    // schedule before releasing the JobService wakelock.
-                    reschedulePeriodicSync(appCtx);
+                    // schedule before releasing the JobService wakelock. Only touch the periodic
+                    // job when the interval actually changed: cancelling and re-scheduling the
+                    // running job makes JobScheduler fire it again right away.
+                    rescheduleIfIntervalChanged(appCtx);
                     jobFinished(params, false);
                 }
         );

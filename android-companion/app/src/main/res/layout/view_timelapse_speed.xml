@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rowTimelapseSpeed"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:baselineAligned="false"
+    android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/chipPreview5"
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_speed_chip"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:tag="5"
+        android:textColor="@color/speed_chip_text"
+        android:textSize="10.5sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/chipPreview10"
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="3dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_speed_chip"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:tag="10"
+        android:textColor="@color/speed_chip_text"
+        android:textSize="10.5sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/chipPreview15"
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="3dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_speed_chip"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:tag="15"
+        android:textColor="@color/speed_chip_text"
+        android:textSize="10.5sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/chipPreview30"
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="3dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_speed_chip"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:tag="30"
+        android:textColor="@color/speed_chip_text"
+        android:textSize="10.5sp"
+        android:textStyle="bold" />
+</LinearLayout>

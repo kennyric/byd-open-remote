@@ -181,6 +181,9 @@
     <string name="card_preferences_title">Preferensi</string>
     <string name="btn_copy_log">Salin</string>
     <string name="log_copied_toast">Log disalin ke papan klip</string>
+    <string name="btn_share_logs">Bagikan</string>
+    <string name="share_logs_chooser_title">Bagikan Log Debug</string>
+    <string name="share_logs_empty_toast">Belum ada log debug tersimpan</string>
     <string name="crash_log_copied">Log crash disalin ke clipboard</string>
 
     <string name="card_bridge_title">Bridge Jam &amp; Log Aktivitas</string>
@@ -627,8 +630,8 @@
     <string name="timelapse_title">Timelapse</string>
     <string name="timelapse_play">▶</string>
     <string name="timelapse_pause">❙❙</string>
-    <string name="timelapse_preview_default">15 dtk</string>
     <string name="timelapse_preview_duration_fmt">%1$d dtk</string>
+    <string name="timelapse_preview_speed_desc">Putar pratinjau dalam %1$d detik</string>
     <string name="timelapse_export">Ekspor video</string>
     <string name="timelapse_export_duration_title">Durasi video</string>
     <string name="timelapse_duration_10s">10 detik</string>

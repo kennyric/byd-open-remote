@@ -3,6 +3,7 @@ package com.bydwatch.companion.ui;
 import android.Manifest;
 import android.content.ContentValues;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -15,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -57,6 +59,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 /**
  * Plays the recorded breadcrumbs back and renders them to an MP4.
@@ -76,19 +80,46 @@ public class TimelapseActivity extends AppCompatActivity {
     public static final String EXTRA_UNTIL_TS = "extra_until_ts";
     /** Optional car to play; absent means "the active vehicle". */
     public static final String EXTRA_VIN = "extra_vin";
-    /** Preview playback durations in seconds, defaulting to 15s to match the default export. */
+    /** Preview playback durations in seconds; the sheet shows one chip per entry. */
     static final int[] PREVIEW_DURATIONS_SEC = {5, 10, 15, 30};
-    static final int DEFAULT_PREVIEW_DURATION_INDEX = 2;
+    /** What the sheet opens on until the driver picks a different chip. */
+    static final int DEFAULT_PREVIEW_DURATION_SEC = 15;
 
-    static int resolvePreviewDurationSeconds(int index) {
-        if (index < 0 || index >= PREVIEW_DURATIONS_SEC.length) {
-            return PREVIEW_DURATIONS_SEC[DEFAULT_PREVIEW_DURATION_INDEX];
+    /** Keeps a remembered speed inside the offered list, so a stale preference cannot strand the sheet. */
+    static int normalizePreviewDurationSeconds(int seconds) {
+        for (int offered : PREVIEW_DURATIONS_SEC) {
+            if (offered == seconds) return offered;
         }
-        return PREVIEW_DURATIONS_SEC[index];
+        return DEFAULT_PREVIEW_DURATION_SEC;
     }
 
-    /** Beyond this many gaps the trail keeps straight lines instead of hammering a public router. */
-    private static final int MAX_ROUTED_LEGS = 40;
+    /** Reads the seconds a speed chip stands for, straight off its tag. */
+    static int previewSecondsForChip(View chip) {
+        Object tag = chip.getTag();
+        try {
+            return Integer.parseInt(String.valueOf(tag));
+        } catch (NumberFormatException e) {
+            return DEFAULT_PREVIEW_DURATION_SEC;
+        }
+    }
+
+    /** Paints labels, selection and TalkBack text for the whole row in one pass. */
+    static void applyPreviewSpeedSelection(ViewGroup row, int selectedSeconds) {
+        if (row == null) return;
+        Context context = row.getContext();
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View chip = row.getChildAt(i);
+            if (chip == null) continue;
+            int seconds = previewSecondsForChip(chip);
+            if (chip instanceof TextView) {
+                ((TextView) chip).setText(
+                        context.getString(R.string.timelapse_preview_duration_fmt, seconds));
+            }
+            chip.setSelected(seconds == selectedSeconds);
+            chip.setContentDescription(
+                    context.getString(R.string.timelapse_preview_speed_desc, seconds));
+        }
+    }
 
     /** Lengths offered for the exported video, in seconds. */
     static final int[] EXPORT_DURATIONS_SEC = {10, 15, 30, 60};
@@ -135,9 +166,11 @@ public class TimelapseActivity extends AppCompatActivity {
 
     private float progress;
     private boolean playing;
-    private int previewDurationIndex = DEFAULT_PREVIEW_DURATION_INDEX;
+    private int previewDurationSeconds = DEFAULT_PREVIEW_DURATION_SEC;
     private long lastTickMs;
     private boolean exporting;
+    /** True while OSRM is still filling in roads, so export cannot capture a half-drawn route. */
+    private boolean resolvingRoads;
     private File exportFile;
     private Bitmap exportThumb;
     private int exportSeconds = 15;
@@ -167,8 +200,8 @@ public class TimelapseActivity extends AppCompatActivity {
 
         findViewById(R.id.btnTimelapseBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnTimelapsePlay).setOnClickListener(v -> togglePlay());
-        findViewById(R.id.btnTimelapseSpeed).setOnClickListener(v -> cycleSpeed());
         findViewById(R.id.btnTimelapseExport).setOnClickListener(v -> export());
+        bindPreviewSpeedRow();
 
         long now = System.currentTimeMillis() / 1000L;
         sinceTs = getIntent().getLongExtra(EXTRA_SINCE_TS, now - LOOKBACK_SECONDS);
@@ -198,7 +231,6 @@ public class TimelapseActivity extends AppCompatActivity {
         });
 
         setControlsEnabled(false);
-        updatePreviewDurationButton();
         routeResolver = new OsrmRouteResolver(this);
         loadPings();
         applyViewportPadding();
@@ -261,6 +293,7 @@ public class TimelapseActivity extends AppCompatActivity {
         routePoints = null;
         surface.setRoute(Collections.emptyList(), -1);
         surface.setFadingTrail(Collections.emptyList(), Collections.emptyList());
+        resolvingRoads = false;
         setControlsEnabled(false);
         ((TextView) findViewById(R.id.btnTimelapsePlay)).setText(R.string.timelapse_play);
         loadPings();
@@ -269,6 +302,7 @@ public class TimelapseActivity extends AppCompatActivity {
     private void bindTimeline(@Nullable JourneyTimeline built, int generation) {
         timeline = built;
         if (built == null || built.size() < 2 || built.activeDurationSeconds() <= 0L) {
+            resolvingRoads = false;
             ((TextView) findViewById(R.id.tvTimelapseRange)).setText(R.string.timelapse_empty_title);
             ((TextView) findViewById(R.id.tvTimelapseStats)).setText(R.string.timelapse_empty_hint);
             setControlsEnabled(false);
@@ -312,53 +346,101 @@ public class TimelapseActivity extends AppCompatActivity {
         if (joinable == 0) {
             // Every pair is more than 30 minutes apart: there is no continuous drive to draw a road
             // through, and leaving the "resolving" label up would be a lie.
+            resolvingRoads = false;
+            setEnabled(R.id.btnTimelapseExport, !exporting);
             showStats(built);
             return;
         }
-        int capped = Math.min(joinable, MAX_ROUTED_LEGS);
+
+        resolvingRoads = true;
+        setEnabled(R.id.btnTimelapseExport, false);
+        final int joinableCount = joinable;
         ((TextView) findViewById(R.id.tvTimelapseStats))
-                .setText(getString(R.string.timelapse_resolving_count, 0, capped));
+                .setText(getString(R.string.timelapse_resolving_count, 0, joinableCount));
 
         new Thread(() -> {
-            List<List<double[]>> routes = new ArrayList<>();
-            int done = 0;
-            for (int i = 1; i < built.size(); i++) {
-                JourneyTimeline.Point from = built.get(i - 1);
-                JourneyTimeline.Point to = built.get(i);
-                if (!built.connected(i)) {
-                    routes.add(null);
-                    continue;
-                }
-                // A stationary row is a stop, not a drive: do not ask the router for a road
-                // between two fixes at the same place.
-                if (LocationMath.distanceMeters(from.lat, from.lng, to.lat, to.lng) < 5d) {
-                    routes.add(null);
-                    continue;
-                }
-                if (done >= MAX_ROUTED_LEGS) {
-                    routes.add(null);
-                    continue;
-                }
-                // A parking fix reports whatever direction the car was left facing, so an endpoint
-                // bearing on a trip boundary would route out of a dead-end alley and back in.
-                Double headingA = (i == 1 || !built.connected(i - 1)) ? null : from.heading;
-                Double headingB = (i == built.size() - 1 || !built.connected(i + 1)) ? null : to.heading;
-                routes.add(routeResolver.route(from.lat, from.lng, headingA,
-                        to.lat, to.lng, headingB));
-                done++;
-                final int shown = done;
-                runOnUiThread(() -> {
-                    if (generation != loadGeneration.get() || isFinishing() || isDestroyed()) return;
-                    ((TextView) findViewById(R.id.tvTimelapseStats))
-                            .setText(getString(R.string.timelapse_resolving_count, shown, capped));
-                });
-            }
+            List<List<double[]>> routes = resolveRouteLegs(built, routeResolver,
+                    () -> generation != loadGeneration.get() || isFinishing() || isDestroyed(),
+                    shown -> runOnUiThread(() -> {
+                        if (generation != loadGeneration.get() || isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        ((TextView) findViewById(R.id.tvTimelapseStats))
+                                .setText(getString(R.string.timelapse_resolving_count,
+                                        shown, joinableCount));
+                    }));
             RoutedJourney routed = RoutedJourney.of(built, routes);
             runOnUiThread(() -> {
                 if (generation != loadGeneration.get() || isFinishing() || isDestroyed()) return;
+                resolvingRoads = false;
+                setEnabled(R.id.btnTimelapseExport, !exporting && built.size() >= 2);
                 bindJourney(built, routed);
             });
         }, "byd-timelapse-route").start();
+    }
+
+    /**
+     * Resolves every joinable leg, chunking each contiguous drive into multi-waypoint chains so a
+     * seven-day timeline does not stop at an arbitrary leg count. Disconnected and stationary legs
+     * keep a {@code null} slot, which callers draw as a straight line or a parked stop.
+     */
+    static List<List<double[]>> resolveRouteLegs(JourneyTimeline built, RouteResolver resolver,
+                                                 @Nullable BooleanSupplier isCancelled,
+                                                 @Nullable IntConsumer onLegResolved) {
+        if (built == null || built.size() < 2 || resolver == null) {
+            return Collections.emptyList();
+        }
+        int legCount = built.size() - 1;
+        List<List<double[]>> routes = new ArrayList<>(Collections.nCopies(legCount, null));
+        int resolvedCount = 0;
+        int i = 1;
+        while (i < built.size()) {
+            if (!built.connected(i)
+                    || LocationMath.distanceMeters(built.get(i - 1).lat, built.get(i - 1).lng,
+                    built.get(i).lat, built.get(i).lng) < 5d) {
+                i++;
+                continue;
+            }
+
+            int runStartIdx = i - 1;
+            int j = i;
+            while (j < built.size() && built.connected(j)
+                    && LocationMath.distanceMeters(built.get(j - 1).lat, built.get(j - 1).lng,
+                    built.get(j).lat, built.get(j).lng) >= 5d) {
+                j++;
+            }
+            int runEndIdx = j - 1;
+
+            int chunkStart = runStartIdx;
+            while (chunkStart < runEndIdx) {
+                if (isCancelled != null && isCancelled.getAsBoolean()) return routes;
+                int chunkEnd = Math.min(runEndIdx,
+                        chunkStart + OsrmRouteResolver.MAX_BATCH_WAYPOINTS - 1);
+                List<RouteResolver.Waypoint> waypoints =
+                        new ArrayList<>(chunkEnd - chunkStart + 1);
+                for (int idx = chunkStart; idx <= chunkEnd; idx++) {
+                    JourneyTimeline.Point p = built.get(idx);
+                    // A parking fix reports whatever direction the car was left facing, so an
+                    // endpoint bearing on a trip boundary would route out of a dead-end alley.
+                    @Nullable Double hdg = (idx == 0 || !built.connected(idx)
+                            || idx == built.size() - 1 || !built.connected(idx + 1))
+                            ? null : p.heading;
+                    waypoints.add(new RouteResolver.Waypoint(p.lat, p.lng, hdg));
+                }
+                List<List<double[]>> chunkRoutes = resolver.routeChain(waypoints);
+                int chunkLegs = chunkEnd - chunkStart;
+                for (int k = 0; k < chunkLegs; k++) {
+                    List<double[]> poly = chunkRoutes != null && k < chunkRoutes.size()
+                            ? chunkRoutes.get(k) : null;
+                    routes.set(chunkStart + k, poly);
+                }
+                resolvedCount += chunkLegs;
+                if (onLegResolved != null) onLegResolved.accept(resolvedCount);
+                chunkStart = chunkEnd;
+            }
+            i = j;
+        }
+        return routes;
     }
 
     private void showStats(JourneyTimeline built) {
@@ -396,11 +478,20 @@ public class TimelapseActivity extends AppCompatActivity {
         render();
     }
 
+    /** A disabled container does not disable its children, so each chip is turned off explicitly. */
+    static void setSpeedRowEnabled(ViewGroup row, boolean enabled) {
+        if (row == null) return;
+        row.setAlpha(enabled ? 1f : 0.4f);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            row.getChildAt(i).setEnabled(enabled);
+        }
+    }
+
     private void setControlsEnabled(boolean enabled) {
         setEnabled(R.id.btnTimelapsePlay, enabled);
-        setEnabled(R.id.btnTimelapseExport, enabled);
+        setEnabled(R.id.btnTimelapseExport, enabled && !resolvingRoads);
         setEnabled(R.id.seekTimelapse, enabled);
-        setEnabled(R.id.btnTimelapseSpeed, enabled);
+        setSpeedRowEnabled(findViewById(R.id.rowTimelapseSpeed), enabled);
     }
 
     private void setEnabled(int id, boolean enabled) {
@@ -431,7 +522,7 @@ public class TimelapseActivity extends AppCompatActivity {
         long now = System.currentTimeMillis();
         float deltaSeconds = (now - lastTickMs) / 1000f;
         lastTickMs = now;
-        int durationSec = resolvePreviewDurationSeconds(previewDurationIndex);
+        int durationSec = previewDurationSeconds;
         progress += deltaSeconds / (float) durationSec;
         if (progress >= 1f) {
             progress = 1f;
@@ -442,16 +533,42 @@ public class TimelapseActivity extends AppCompatActivity {
         if (playing) ui.postDelayed(ticker, 50L);
     }
 
-    private void cycleSpeed() {
-        previewDurationIndex = (previewDurationIndex + 1) % PREVIEW_DURATIONS_SEC.length;
-        updatePreviewDurationButton();
+    /** Wires the four always-visible speed chips and restores the speed last used. */
+    private void bindPreviewSpeedRow() {
+        ConfigStore store = configStoreOrNull();
+        int saved = store != null
+                ? store.getTimelapsePreviewSeconds()
+                : ConfigStore.DEFAULT_TIMELAPSE_PREVIEW_SECONDS;
+        previewDurationSeconds = normalizePreviewDurationSeconds(saved);
+
+        ViewGroup row = findViewById(R.id.rowTimelapseSpeed);
+        if (row == null) return;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View chip = row.getChildAt(i);
+            chip.setOnClickListener(v -> selectPreviewDuration(previewSecondsForChip(v)));
+        }
+        applyPreviewSpeedSelection(row, previewDurationSeconds);
     }
 
-    private void updatePreviewDurationButton() {
-        TextView button = findViewById(R.id.btnTimelapseSpeed);
-        if (button == null) return;
-        button.setText(getString(R.string.timelapse_preview_duration_fmt,
-                resolvePreviewDurationSeconds(previewDurationIndex)));
+    /** One tap picks the speed; there is no next/previous to overshoot. */
+    private void selectPreviewDuration(int seconds) {
+        int chosen = normalizePreviewDurationSeconds(seconds);
+        if (chosen == previewDurationSeconds) return;
+        previewDurationSeconds = chosen;
+        applyPreviewSpeedSelection(findViewById(R.id.rowTimelapseSpeed), chosen);
+        ConfigStore store = configStoreOrNull();
+        if (store != null) store.setTimelapsePreviewSeconds(chosen);
+    }
+
+    @Nullable
+    private ConfigStore configStoreOrNull() {
+        try {
+            BydWatchApp app = BydWatchApp.getInstance();
+            return app != null ? app.getConfigStore() : null;
+        } catch (Throwable ignored) {
+            // No keystore yet: fall back to built-in defaults.
+            return null;
+        }
     }
 
     private void render() {
@@ -514,14 +631,7 @@ public class TimelapseActivity extends AppCompatActivity {
             return;
         }
 
-        ConfigStore configStore = null;
-        try {
-            BydWatchApp app = BydWatchApp.getInstance();
-            configStore = app != null ? app.getConfigStore() : null;
-        } catch (Throwable ignored) {
-            // No keystore yet: use the built-in defaults.
-        }
-        final ConfigStore store = configStore;
+        final ConfigStore store = configStoreOrNull();
 
         View content = getLayoutInflater().inflate(R.layout.dialog_timelapse_export, null);
         EditText durationInput = content.findViewById(R.id.etExportDurationSeconds);

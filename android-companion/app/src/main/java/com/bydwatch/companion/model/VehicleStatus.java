@@ -454,7 +454,7 @@ public final class VehicleStatus {
     public static final class Builder {
         private int soc;
         private int rangeKm;
-        private final boolean locked;
+        private boolean locked;
         private boolean acOn;
         private Integer cabinTempC;
         private int targetTempC;
@@ -514,6 +514,7 @@ public final class VehicleStatus {
         }
 
         public Builder vin(String vin) { this.vin = vin != null ? vin : ""; return this; }
+        public Builder locked(boolean locked) { this.locked = locked; return this; }
         public Builder acOn(boolean acOn) { this.acOn = acOn; return this; }
         public Builder cabinTempC(Integer cabinTempC) { this.cabinTempC = cabinTempC; return this; }
         public Builder targetTempC(int targetTempC) {

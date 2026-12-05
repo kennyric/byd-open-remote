@@ -62,6 +62,7 @@ import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.DebugLogStore;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.lab.AdvancedActivity;
@@ -361,6 +362,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnToggleService;
     private Button btnBatteryOpt;
     private Button btnCopyLog;
+    private Button btnShareLogs;
     private Button btnClearLog;
     private Button btnAboutGithubCompanion;
     private Button btnAboutGithubWatch;
@@ -884,6 +886,11 @@ public class MainActivity extends AppCompatActivity {
         btnToggleService = findViewById(R.id.btnToggleService);
         btnBatteryOpt = findViewById(R.id.btnBatteryOpt);
         btnCopyLog = findViewById(R.id.btnCopyLog);
+        btnShareLogs = findViewById(R.id.btnShareLogs);
+        if (btnShareLogs != null) {
+            btnShareLogs.setVisibility(BuildConfig.DEBUG ? View.VISIBLE : View.GONE);
+            btnShareLogs.setOnClickListener(v -> shareDebugLogs());
+        }
         btnClearLog = findViewById(R.id.btnClearLog);
         btnAboutGithubCompanion = findViewById(R.id.btnAboutGithubCompanion);
         btnAboutGithubWatch = findViewById(R.id.btnAboutGithubWatch);
@@ -899,10 +906,16 @@ public class MainActivity extends AppCompatActivity {
         btnUpdateBannerAction = findViewById(R.id.btnUpdateBannerAction);
         scrollStatusLog = findViewById(R.id.scrollStatusLog);
         tvStatusLog = findViewById(R.id.tvStatusLog);
+        if (BuildConfig.DEBUG) {
+            String recent = DebugLogStore.readRecentTail(4000);
+            if (!recent.isEmpty()) {
+                tvStatusLog.setText(recent);
+            }
+        }
         replayLastCrash();
         LocationStore.setSink(message -> {
             if (isFinishing() || isDestroyed()) return;
-            logMessage(message);
+            logMessage(message, false);
         });
 
         if (scrollStatusLog != null) {
@@ -4536,6 +4549,39 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** Shares the persistent daily debug logs through the system Share Sheet. Debug builds only. */
+    private void shareDebugLogs() {
+        if (!BuildConfig.DEBUG) return;
+        Thread worker = new Thread(() -> {
+            final java.io.File bundle = DebugLogStore.buildShareBundle(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (bundle == null) {
+                    showToast(getString(R.string.share_logs_empty_toast), false);
+                    return;
+                }
+                try {
+                    Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                            this, getPackageName() + ".fileprovider", bundle);
+                    String mime = bundle.getName().endsWith(".zip")
+                            ? "application/zip"
+                            : "text/plain";
+                    Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType(mime);
+                    intent.putExtra(Intent.EXTRA_STREAM, uri);
+                    intent.putExtra(Intent.EXTRA_SUBJECT, bundle.getName());
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(
+                            intent, getString(R.string.share_logs_chooser_title)));
+                } catch (Exception e) {
+                    showToast("Unable to share logs", false);
+                }
+            });
+        }, "byd-share-logs");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
     /**
      * Surfaces the previous run's crash in the log panel and, in debug builds, copies it to the
      * clipboard so reporting one is a paste. A debug build is the only place this runs: a release
@@ -4569,9 +4615,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void logMessage(String text) {
+        logMessage(text, true);
+    }
+
+    private void logMessage(String text, boolean persist) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            runOnUiThread(() -> logMessage(text));
+            runOnUiThread(() -> logMessage(text, persist));
             return;
+        }
+        if (persist) {
+            DebugLogStore.append(text);
         }
         String time = timeFormat.format(new Date());
         String entry = "[" + time + "] " + text + "\n";

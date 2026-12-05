@@ -412,7 +412,7 @@ public class CloudBydGatewayTest {
         assertTrue(parked.manualAc);
         assertNull(parked.cabinTempC);
         assertEquals(Integer.valueOf(33), parked.outsideTempC);
-        assertTrue(configStore.isManualAcMode());
+        assertTrue(configStore.isManualAcModeForVin("LGX_ATTO_1"));
 
         configStore.setVerboseLogsEnabled(true);
         fakeClient.realtimeResult.put("powerGear", 3);
@@ -459,7 +459,7 @@ public class CloudBydGatewayTest {
                         .put("status", 2));
         VehicleStatus autoCar = gateway.fetchVehicleRealtime("LGX_ATTO_3");
         assertFalse(autoCar.manualAc);
-        assertFalse(configStore.isManualAcMode());
+        assertFalse(configStore.isManualAcModeForVin("LGX_ATTO_3"));
         assertTrue(gateway.startClimate("LGX_ATTO_3", 21.0));
         assertEquals(21.0, fakeClient.lastAutoClimateTemp, 0.01);
     }
@@ -513,6 +513,7 @@ public class CloudBydGatewayTest {
         JSONObject hvacResult;
         JSONArray vehicleListResult;
         String firstVinResult = "VIN_DEFAULT";
+        final AtomicInteger hvacCalls = new AtomicInteger();
 
         FakeClient() {
             super(new BydCloudConfig());
@@ -520,6 +521,7 @@ public class CloudBydGatewayTest {
 
         @Override
         public JSONObject fetchHvacStatusFast(String vin) {
+            hvacCalls.incrementAndGet();
             return hvacResult;
         }
 
@@ -611,6 +613,96 @@ public class CloudBydGatewayTest {
         public boolean findCar(String vin) {
             return true;
         }
+    }
+
+    @Test
+    public void fetchVehicleRealtimeFastUsesHvacStatusForAcState() throws Exception {
+        FakeClient fakeClient = new FakeClient();
+        fakeClient.realtimeResult = new JSONObject()
+                .put("elecPercent", 55)
+                .put("enduranceMileageV2", 210);
+        fakeClient.hvacResult = new JSONObject()
+                .put("statusNow", new JSONObject().put("status", 1));
+
+        CloudBydGateway gateway = new CloudBydGateway(configStore, cfg -> fakeClient);
+        configStore.setVin("VIN_FAST_HVAC");
+
+        VehicleStatus fast = gateway.fetchVehicleRealtimeFast("VIN_FAST_HVAC");
+
+        assertEquals("the fast path must ask HVAC for AC state", 1, fakeClient.hvacCalls.get());
+        assertTrue(fast.acOn);
+    }
+
+    @Test
+    public void perVinManualAcDetectionKeepsAnotherCarsClimateDispatch() throws Exception {
+        final String vinManual = "VIN_ATTO";
+        final String vinAuto = "VIN_SEAL";
+        FakeClient fakeClient = new FakeClient();
+        CloudBydGateway gateway = new CloudBydGateway(configStore, cfg -> fakeClient);
+
+        // Car 1: manual (EleAir) climate control.
+        fakeClient.realtimeResult = new JSONObject()
+                .put("elecPercent", 61)
+                .put("enduranceMileageV2", 200)
+                .put("airConditionStatus", 1)
+                .put("airType", 1);
+        fakeClient.hvacResult = new JSONObject()
+                .put("statusNow", new JSONObject()
+                        .put("status", 1)
+                        .put("airConditioningMode", 2)
+                        .put("mainSettingTemp", 1)
+                        .put("windLevel", 4)
+                        .put("windMode", 1));
+        configStore.setVin(vinManual);
+        VehicleStatus manualCar = gateway.fetchVehicleRealtime(vinManual);
+        assertTrue(manualCar.manualAc);
+
+        // Car 2: automatic climate control.
+        fakeClient.realtimeResult = new JSONObject()
+                .put("elecPercent", 84)
+                .put("enduranceMileage", 410)
+                .put("tempInCar", 26.0)
+                .put("autoAirConditioning", 1);
+        fakeClient.hvacResult = new JSONObject()
+                .put("statusNow", new JSONObject()
+                        .put("airType", 0)
+                        .put("status", 2));
+        configStore.setVin(vinAuto);
+        VehicleStatus autoCar = gateway.fetchVehicleRealtime(vinAuto);
+        assertFalse(autoCar.manualAc);
+
+        assertTrue("the manual car keeps its detection",
+                configStore.isManualAcModeForVin(vinManual));
+        assertFalse("the auto car must not inherit the manual flag",
+                configStore.isManualAcModeForVin(vinAuto));
+
+        assertTrue(gateway.startClimate(vinAuto, 21.0));
+        assertEquals(21.0, fakeClient.lastAutoClimateTemp, 0.01);
+
+        assertTrue(gateway.startClimate(vinManual, 17.0));
+        assertEquals(configStore.getDefaultTempGear(), fakeClient.lastElectricGear);
+        assertEquals(configStore.getDefaultFanLevel(), fakeClient.lastElectricWind);
+    }
+
+    @Test
+    public void enrichStatusAsyncHonorsAuthoritativeHvacStatus() throws Exception {
+        FakeClient fakeClient = new FakeClient();
+        CloudBydGateway gateway = new CloudBydGateway(configStore, cfg -> fakeClient);
+        VehicleStatus base = new VehicleStatus.Builder(50, 200, true, true, null, 22, 1700000000L)
+                .vin("VIN_ENRICH_1")
+                .build();
+
+        fakeClient.hvacResult = new JSONObject()
+                .put("statusNow", new JSONObject().put("status", 2));
+        VehicleStatus off = gateway.enrichStatusAsync("VIN_ENRICH_1", base);
+        assertNotNull(off);
+        assertFalse("statusNow.status=2 is authoritative OFF", off.acOn);
+
+        fakeClient.hvacResult = new JSONObject()
+                .put("statusNow", new JSONObject().put("status", 1));
+        VehicleStatus on = gateway.enrichStatusAsync("VIN_ENRICH_1", base);
+        assertNotNull(on);
+        assertTrue("statusNow.status=1 is authoritative ON", on.acOn);
     }
 
     @Test

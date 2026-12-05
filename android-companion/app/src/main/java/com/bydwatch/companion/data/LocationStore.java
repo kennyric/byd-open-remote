@@ -49,6 +49,7 @@ public final class LocationStore {
 
     /** Logs to logcat and, when the app has attached one, to the in-app log. */
     public static void diag(String message) {
+        DebugLogStore.append(message);
         try {
             Log.i(TAG, message);
         } catch (RuntimeException ignored) {

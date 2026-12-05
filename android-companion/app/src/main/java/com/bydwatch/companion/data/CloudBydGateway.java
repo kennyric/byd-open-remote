@@ -167,6 +167,15 @@ public class CloudBydGateway implements BydGateway {
             throw new IOException("BYD client not initialized");
         }
 
+        java.util.concurrent.CompletableFuture<JSONObject> hvacFuture =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return client.fetchHvacStatusFast(vin);
+                    } catch (Exception ignored) {
+                        return null;
+                    }
+                });
+
         JSONObject vi = client.fetchVehicleRealtime(vin);
         if (vi == null) {
             throw new IOException("CAR_OFFLINE: Failed to fetch vehicle realtime data");
@@ -189,9 +198,14 @@ public class CloudBydGateway implements BydGateway {
         } catch (Exception ignored) {
         }
 
+        JSONObject hvac = null;
+        try {
+            hvac = hvacFuture.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception ignored) {}
+
         ensureVehicleMetadataIfNeeded(vin);
 
-        return parseVehicleStatus(vi, vin, caps, null, null);
+        return parseVehicleStatus(vi, vin, caps, null, hvac);
     }
 
     @Override
@@ -298,8 +312,13 @@ public class CloudBydGateway implements BydGateway {
             builder.gpsHeading(location.headingDeg);
         }
         if (hvac != null) {
-            boolean acOn = extractAcOn(new JSONObject(), hvac);
-            builder.acOn(baseStatus.acOn || acOn);
+            // getStatusNow status (1=ON, 2/0=OFF) is authoritative; only fall back to the
+            // permissive key scan when the payload omits it.
+            Boolean authoritativeAc = authoritativeAcStatus(hvac);
+            boolean acOn = authoritativeAc != null
+                    ? authoritativeAc.booleanValue()
+                    : (baseStatus.acOn || extractAcOn(new JSONObject(), hvac));
+            builder.acOn(acOn);
             Integer cabinTempC = extractTempFromSources(
                     new JSONObject[]{hvac, hvac.optJSONObject("statusNow")},
                     "tempInCar", -40.0, 80.0);
@@ -312,8 +331,60 @@ public class CloudBydGateway implements BydGateway {
             if (outsideTempC != null) {
                 builder.outsideTempC(outsideTempC);
             }
+
+            JSONObject[] hvacFirstSources = new JSONObject[]{
+                    hvac.optJSONObject("statusNow"),
+                    hvac
+            };
+            boolean manualAc = extractManualAc(null, hvac);
+            if (manualAc) {
+                if (vin != null && !vin.isEmpty()) {
+                    electricAcByVin.put(vin, Boolean.TRUE);
+                }
+                if (configStore != null) {
+                    configStore.setDetectedManualAcForVin(vin, true);
+                }
+                Integer liveTempGear = acOn
+                        ? extractBoundedIntFromSources(hvacFirstSources, 1, 9,
+                        "tempGear", "mainSettingTemp", "mainSettingTempNew")
+                        : null;
+                Integer liveFanLevel = acOn
+                        ? extractBoundedIntFromSources(hvacFirstSources, 1, 7,
+                        "windLevel", "windGear", "fanLevel", "wind", "airWindLevel")
+                        : null;
+                Integer liveWindMode = acOn
+                        ? extractBoundedIntFromSources(hvacFirstSources, 1, 3,
+                        "windMode", "airWindMode")
+                        : null;
+                builder.acPreset(liveTempGear, liveFanLevel, liveWindMode);
+            } else if (extractAutoAc(null, hvac)) {
+                if (vin != null && !vin.isEmpty()) {
+                    electricAcByVin.put(vin, Boolean.FALSE);
+                }
+                if (configStore != null) {
+                    configStore.setDetectedManualAcForVin(vin, false);
+                }
+                Integer liveAutoTempC = extractAutoTargetTempC(hvacFirstSources);
+                if (liveAutoTempC != null) {
+                    builder.targetTempC(liveAutoTempC);
+                }
+            }
         }
         return builder.build();
+    }
+
+    /** Authoritative AC flag from HVAC {@code status} (1=ON, 2/0=OFF); null when absent. */
+    private static Boolean authoritativeAcStatus(JSONObject hvac) {
+        if (hvac == null) return null;
+        JSONObject[] sources = new JSONObject[]{hvac.optJSONObject("statusNow"), hvac};
+        for (JSONObject src : sources) {
+            if (src != null && src.has("status") && !src.isNull("status")) {
+                int st = src.optInt("status", -1);
+                if (st == 1) return Boolean.TRUE;
+                if (st == 2 || st == 0) return Boolean.FALSE;
+            }
+        }
+        return null;
     }
 
     private void ensureVehicleMetadataIfNeeded(String activeVin) {
@@ -497,7 +568,7 @@ public class CloudBydGateway implements BydGateway {
         if (caps != null && caps.isElectricAc()) {
             return true;
         }
-        return configStore != null && configStore.isManualAcMode();
+        return configStore != null && configStore.isManualAcModeForVin(vin);
     }
 
     @Override
@@ -923,9 +994,9 @@ public class CloudBydGateway implements BydGateway {
         }
         if (configStore != null) {
             if (manualAc) {
-                configStore.setDetectedManualAc(true);
+                configStore.setDetectedManualAcForVin(activeVin, true);
             } else if ((caps != null && !caps.isElectricAc()) || extractAutoAc(vi, hvac)) {
-                configStore.setDetectedManualAc(false);
+                configStore.setDetectedManualAcForVin(activeVin, false);
             }
         }
 

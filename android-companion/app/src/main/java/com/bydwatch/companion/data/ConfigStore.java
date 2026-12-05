@@ -72,6 +72,23 @@ public interface ConfigStore {
     default boolean isDetectedManualAc() { return false; }
     default void setDetectedManualAc(boolean detected) {}
 
+    default Boolean getDetectedManualAcForVin(String vin) { return null; }
+    default void setDetectedManualAcForVin(String vin, boolean detected) {}
+    default boolean isManualAcModeForVin(String vin) {
+        Boolean override = getManualAcOverride();
+        if (override != null) return override.booleanValue();
+        String clean = vin != null ? vin.trim() : "";
+        if (!clean.isEmpty()) {
+            Boolean perVin = getDetectedManualAcForVin(clean);
+            if (perVin != null) return perVin.booleanValue();
+            String active = getVin();
+            if (active != null && !active.trim().isEmpty() && !clean.equals(active.trim())) {
+                return false;
+            }
+        }
+        return isDetectedManualAc();
+    }
+
     default String getCountryCode() { return ""; }
     default void setCountryCode(String countryCode) {}
 
@@ -212,6 +229,13 @@ public interface ConfigStore {
     default void setLastVehicleOn(boolean on, long timestampMs) {}
     default boolean isRecentlyVehicleOn(long maxAgeMs) { return false; }
 
+    /**
+     * End of the short fast-polling burst armed by an in-app unlock, in epoch millis. Zero when no
+     * burst is running; the cadence falls back to the idle interval once this moment passes.
+     */
+    default long getDriveBurstUntilMs() { return 0L; }
+    default void setDriveBurstUntilMs(long untilMs) {}
+
     static int normalizeDriveIntervalMinutes(int minutes) {
         return Math.max(MIN_DRIVE_INTERVAL_MINUTES, Math.min(MAX_DRIVE_INTERVAL_MINUTES, minutes));
     }
@@ -294,11 +318,15 @@ public interface ConfigStore {
     int MIN_TIMELAPSE_EXPORT_SECONDS = 5;
     int MAX_TIMELAPSE_EXPORT_SECONDS = 120;
     int DEFAULT_TIMELAPSE_EXPORT_SECONDS = 15;
+    /** The preview speed last picked from the chip row; falls back to the 15s default. */
+    int DEFAULT_TIMELAPSE_PREVIEW_SECONDS = 15;
 
     default boolean isTimelapseBrandingEnabled() { return false; }
     default void setTimelapseBrandingEnabled(boolean enabled) {}
     default int getTimelapseExportSeconds() { return DEFAULT_TIMELAPSE_EXPORT_SECONDS; }
     default void setTimelapseExportSeconds(int seconds) {}
+    default int getTimelapsePreviewSeconds() { return DEFAULT_TIMELAPSE_PREVIEW_SECONDS; }
+    default void setTimelapsePreviewSeconds(int seconds) {}
 
     static int normalizeTimelapseExportSeconds(int seconds) {
         return Math.max(MIN_TIMELAPSE_EXPORT_SECONDS,

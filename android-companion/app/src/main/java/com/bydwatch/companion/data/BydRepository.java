@@ -72,6 +72,12 @@ public class BydRepository {
     /** Telemetry per VIN, so a widget bound to another car renders without changing the active one. */
     private final java.util.concurrent.ConcurrentHashMap<String, VehicleStatus> statusByVin =
             new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * Per-VIN write counter. Background enrichment captures the value it started from and only
+     * commits when no command or sync has stored a newer status for that car in the meantime.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>
+            vinGeneration = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile String lastStatusDiag = "";
     private volatile String lastErrorDetail = "";
     private final java.util.List<StatusListener> statusListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -93,9 +99,56 @@ public class BydRepository {
         return cachedStatus.get();
     }
 
+    /**
+     * An unlock usually means a drive is about to start. The car still reports {@code vehicleOn=false}
+     * while merely unlocked, so arm two fast polls before falling back to the idle cadence.
+     */
+    private void armDriveBurstAfterUnlock() {
+        if (configStore == null || !configStore.isDriveTrackingEnabled()) return;
+        int minutes = ConfigStore.normalizeDriveIntervalMinutes(configStore.getDriveIntervalMinutes());
+        configStore.setDriveBurstUntilMs(
+                WidgetSyncJobService.driveBurstUntilMs(System.currentTimeMillis(), minutes));
+        BydWatchApp app = BydWatchApp.getInstance();
+        if (app != null) WidgetSyncJobService.rescheduleIfIntervalChanged(app);
+    }
+
+    /** Locking again without moving cancels the burst: nobody is about to drive. */
+    private void clearDriveBurstAfterLock() {
+        if (configStore == null || configStore.getDriveBurstUntilMs() <= 0L) return;
+        configStore.setDriveBurstUntilMs(0L);
+        BydWatchApp app = BydWatchApp.getInstance();
+        if (app != null) WidgetSyncJobService.rescheduleIfIntervalChanged(app);
+    }
+
     /** Last known telemetry for a specific car (widget binding), or null when never fetched. */
     public VehicleStatus getStatusForVin(String vin) {
         return vin == null || vin.isEmpty() ? null : statusByVin.get(vin);
+    }
+
+    private long bumpGeneration(String vin) {
+        if (vin == null || vin.isEmpty()) return 0L;
+        return vinGeneration.computeIfAbsent(vin, k -> new java.util.concurrent.atomic.AtomicLong())
+                .incrementAndGet();
+    }
+
+    private long currentGeneration(String vin) {
+        if (vin == null || vin.isEmpty()) return 0L;
+        java.util.concurrent.atomic.AtomicLong gen = vinGeneration.get(vin);
+        return gen != null ? gen.get() : 0L;
+    }
+
+    /**
+     * Seed a cold-started bound widget's last-known telemetry back into memory so the first AC tap
+     * takes the optimistic path instead of waiting for a cloud round trip. Never overwrites a live
+     * entry and never touches the active car's cache or the listeners.
+     */
+    public void seedStatusForVinIfAbsent(String vin, VehicleStatus status) {
+        if (vin == null || vin.trim().isEmpty() || status == null) return;
+        String clean = vin.trim();
+        VehicleStatus withVin = (status.vin != null && !status.vin.isEmpty())
+                ? status
+                : status.toBuilder().vin(clean).build();
+        statusByVin.putIfAbsent(clean, withVin);
     }
 
     /** The status to reason about for a VIN: the live one when active, the cached one otherwise. */
@@ -113,6 +166,7 @@ public class BydRepository {
             setCachedStatus(updated);
         } else if (updated.vin != null && !updated.vin.isEmpty()) {
             statusByVin.put(updated.vin, updated);
+            bumpGeneration(updated.vin);
             LocationStore.recordStatus(BydWatchApp.getInstance(), updated, "status-other");
         }
     }
@@ -132,6 +186,7 @@ public class BydRepository {
     public void setCachedStatus(VehicleStatus status, String historySource) {
         VehicleStatus previous = cachedStatus.getAndSet(status);
         if (status != null) {
+            if (status.vin != null && !status.vin.isEmpty()) bumpGeneration(status.vin);
             if (configStore != null) {
                 configStore.setLastVehicleOn(status.vehicleOn, System.currentTimeMillis());
             }
@@ -542,6 +597,9 @@ public class BydRepository {
                         VehicleStatus sample = currentStatusOrDemo();
                         return WatchProtocol.ok(cmd.id, cmd.action, "Demo sample data", sample);
                     }
+                    if (!backgroundTarget) {
+                        lastRequestedRefreshAt = System.currentTimeMillis();
+                    }
                     VehicleStatus fresh = configStore.isDriveTrackingEnabled()
                             ? gateway.fetchVehicleRealtime(vin)
                             : gateway.fetchVehicleRealtimeFast(vin);
@@ -553,15 +611,21 @@ public class BydRepository {
                         fresh = enrichedStatus(fresh);
                         if (backgroundTarget) {
                             // A widget bound to another car: cache it only, never hijack the app's view.
-                            if (fresh.vin != null && !fresh.vin.isEmpty()) {
-                                statusByVin.put(fresh.vin, fresh);
+                            if (vin != null && !vin.isEmpty()) {
+                                statusByVin.put(vin, fresh);
+                                long gen = bumpGeneration(vin);
                                 LocationStore.recordStatus(BydWatchApp.getInstance(), fresh, "status-other");
+                                if (!configStore.isDriveTrackingEnabled()) {
+                                    triggerBackgroundEnrichment(vin, fresh, gen);
+                                }
                             }
                         } else {
                             syncConfigStoreFromLiveAc(fresh);
                             setCachedStatus(fresh);
+                            lastRequestedRefreshAt = System.currentTimeMillis();
+                            long gen = currentGeneration(vin);
                             if (!configStore.isDriveTrackingEnabled()) {
-                                triggerBackgroundEnrichment(vin, fresh);
+                                triggerBackgroundEnrichment(vin, fresh, gen);
                             }
                         }
                     }
@@ -575,6 +639,12 @@ public class BydRepository {
                     if (!ok) {
                         return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to lock vehicle"));
                     }
+                    clearDriveBurstAfterLock();
+                    VehicleStatus prev = prevFor(vin);
+                    if (prev != null) {
+                        VehicleStatus optimistic = optimisticLockStatus(vin, prev, true);
+                        return WatchProtocol.ok(cmd.id, cmd.action, "Locked", optimistic);
+                    }
                     VehicleStatus fresh = autoRefresh(vin);
                     return WatchProtocol.ok(cmd.id, cmd.action, "Locked", enrichedStatus(fresh));
                 }
@@ -583,6 +653,12 @@ public class BydRepository {
                     boolean ok = gateway.unlock(vin);
                     if (!ok) {
                         return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to unlock vehicle"));
+                    }
+                    armDriveBurstAfterUnlock();
+                    VehicleStatus prev = prevFor(vin);
+                    if (prev != null) {
+                        VehicleStatus optimistic = optimisticLockStatus(vin, prev, false);
+                        return WatchProtocol.ok(cmd.id, cmd.action, "Unlocked", optimistic);
                     }
                     VehicleStatus fresh = autoRefresh(vin);
                     return WatchProtocol.ok(cmd.id, cmd.action, "Unlocked", enrichedStatus(fresh));
@@ -593,14 +669,17 @@ public class BydRepository {
                     boolean explicitAuto = "auto".equalsIgnoreCase(cmd.acMode);
                     boolean explicitManual = "manual".equalsIgnoreCase(cmd.acMode);
                     Boolean manualOverride = configStore.getManualAcOverride();
+                    Boolean vinDetectedManual = configStore.getDetectedManualAcForVin(vin);
+                    boolean explicitManualParams = cmd.tempGear > 0 || cmd.fanLevel > 0 || cmd.windMode > 0;
                     boolean useManualAc = explicitManual
                             || (!explicitAuto && (manualOverride != null
                                     ? manualOverride.booleanValue()
-                                    : ((prev != null && prev.manualAc)
-                                            || configStore.isDetectedManualAc()
-                                            || cmd.tempGear > 0
-                                            || cmd.fanLevel > 0
-                                            || cmd.windMode > 0)));
+                                    : (explicitManualParams
+                                            || (prev != null
+                                                    ? prev.manualAc
+                                                    : (vinDetectedManual != null
+                                                            ? vinDetectedManual.booleanValue()
+                                                            : (!backgroundTarget && configStore.isDetectedManualAc()))))));
                     int durationMin = cmd.acDurationMinutes > 0
                             ? ConfigStore.normalizeAcDurationMinutes(cmd.acDurationMinutes)
                             : configStore.getDefaultAcDurationMinutes();
@@ -797,8 +876,9 @@ public class BydRepository {
                     if (!isAllowedVehicleVin(targetVin, list, vin)) {
                         return WatchProtocol.error(cmd.id, cmd.action, "BAD_REQUEST", "Unknown VIN not linked to account");
                     }
-                    if (!targetVin.equals(vin)) {
-                        configStore.setDetectedManualAc(false);
+                    if (!targetVin.equals(activeVin)) {
+                        configStore.setDetectedManualAc(
+                                Boolean.TRUE.equals(configStore.getDetectedManualAcForVin(targetVin)));
                     }
                     String resolvedName = configStore.getVehicleName();
                     if (list != null) {
@@ -831,6 +911,7 @@ public class BydRepository {
                     VehicleStatus fresh = gateway.fetchVehicleRealtime(targetVin);
                     if (fresh != null) {
                         fresh = enrichedStatus(fresh.toBuilder().vin(targetVin).modelName(resolvedName).build());
+                        syncConfigStoreFromLiveAc(fresh);
                         setCachedStatus(fresh);
                     }
                     return WatchProtocol.ok(cmd.id, cmd.action, "Switched to " + resolvedName, fresh);
@@ -932,9 +1013,14 @@ public class BydRepository {
             gpsTs = prev.gpsTs;
         }
         Boolean manualOverride = configStore.getManualAcOverride();
+        Boolean vinDetectedManual = configStore.getDetectedManualAcForVin(activeVin);
+        boolean isActiveCar = activeVin == null || activeVin.isEmpty()
+                || activeVin.equals(configStore.getVin());
         boolean manualAc = manualOverride != null
                 ? manualOverride.booleanValue()
-                : (base.manualAc || configStore.isDetectedManualAc());
+                : (base.manualAc
+                        || Boolean.TRUE.equals(vinDetectedManual)
+                        || (vinDetectedManual == null && isActiveCar && configStore.isDetectedManualAc()));
         return base.toBuilder()
                 .vin(activeVin)
                 .modelName(modelName)
@@ -958,6 +1044,23 @@ public class BydRepository {
     }
 
     /**
+     * Push a status to every widget that shows this car: the active unbound slot when it is the
+     * active car, plus any widget explicitly pinned to this VIN.
+     */
+    private void recordWidgetSyncForVin(String vin, VehicleStatus status) {
+        if (status == null || vin == null || vin.isEmpty() || configStore == null) return;
+        BydWatchApp app = BydWatchApp.getInstance();
+        if (app == null) return;
+        try {
+            if (vin.equals(configStore.getVin())) {
+                com.bydwatch.companion.ui.VehicleWidgetProvider.recordSuccessfulSync(app, status);
+            }
+            com.bydwatch.companion.ui.VehicleWidgetProvider.recordSuccessfulSyncForVin(app, vin, status);
+            com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
+        } catch (Exception ignored) {}
+    }
+
+    /**
      * Builds the AC state the car will reach once the command lands, so the caller does not have
      * to wait for a full telemetry round trip. Only the AC fields change; everything else is kept.
      */
@@ -968,6 +1071,7 @@ public class BydRepository {
             return null;
         }
         VehicleStatus.Builder builder = prev.toBuilder()
+                .vin(vin)
                 .acOn(acOn)
                 .ts(System.currentTimeMillis() / 1000L);
         if (acOn) {
@@ -980,7 +1084,25 @@ public class BydRepository {
         }
         VehicleStatus updated = enrichedStatus(builder.build());
         storeStatusFor(vin, updated);
-        recordActiveWidgetSync(vin, updated);
+        recordWidgetSyncForVin(vin, updated);
+        return updated;
+    }
+
+    /**
+     * Builds the lock state the car will reach once the command lands, so Lock/Unlock does not
+     * have to wait for a full telemetry round trip.
+     */
+    private VehicleStatus optimisticLockStatus(String vin, VehicleStatus prev, boolean locked) {
+        if (prev == null) {
+            return null;
+        }
+        VehicleStatus updated = enrichedStatus(prev.toBuilder()
+                .vin(vin)
+                .locked(locked)
+                .ts(System.currentTimeMillis() / 1000L)
+                .build());
+        storeStatusFor(vin, updated);
+        recordWidgetSyncForVin(vin, updated);
         return updated;
     }
 
@@ -1060,6 +1182,9 @@ public class BydRepository {
                     syncConfigStoreFromLiveAc(fresh);
                     setCachedStatus(fresh);
                     recordActiveWidgetSync(vin, fresh);
+                    if (includeGps) {
+                        lastRequestedRefreshAt = System.currentTimeMillis();
+                    }
                 } else if (fresh.vin != null && !fresh.vin.isEmpty()) {
                     // Another car: keep the app on its active car.
                     statusByVin.put(fresh.vin, fresh);
@@ -1073,23 +1198,61 @@ public class BydRepository {
         return active ? cachedStatus.get() : getStatusForVin(vin);
     }
 
-    private void triggerBackgroundEnrichment(String vin, VehicleStatus baseStatus) {
+    private void triggerBackgroundEnrichment(String vin, VehicleStatus baseStatus, long expectedGen) {
         if (baseStatus == null) return;
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
                 VehicleStatus enriched = gateway.enrichStatusAsync(vin, baseStatus);
                 if (enriched != null) {
-                    syncConfigStoreFromLiveAc(enriched);
-                    setCachedStatus(enrichedStatus(enriched));
-                    BydWatchApp app = BydWatchApp.getInstance();
-                    if (app != null) {
-                        com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
-                    }
+                    commitEnrichedStatus(vin, enriched, expectedGen);
                 }
             } catch (Exception ignored) {
                 // Silent best-effort background enrichment
             }
         });
+    }
+
+    /**
+     * Commit a background enrichment on the serialized executor so it cannot interleave with a
+     * command. Discarded entirely when a newer status for the VIN landed in the meantime — a late
+     * enrichment must never revert a fresh AC On or overwrite another car.
+     */
+    private void commitEnrichedStatus(String vin, VehicleStatus enriched, long expectedGen) {
+        Runnable commit = () -> {
+            try {
+                if (currentGeneration(vin) != expectedGen) {
+                    return;
+                }
+                VehicleStatus finalStatus = enrichedStatus(enriched.toBuilder().vin(vin).build());
+                boolean stillActive = configStore != null && vin != null && vin.equals(configStore.getVin());
+                if (stillActive) {
+                    syncConfigStoreFromLiveAc(finalStatus);
+                    setCachedStatus(finalStatus);
+                    BydWatchApp app = BydWatchApp.getInstance();
+                    if (app != null) {
+                        com.bydwatch.companion.ui.VehicleWidgetProvider
+                                .recordSuccessfulSync(app, finalStatus);
+                        com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
+                    }
+                } else {
+                    statusByVin.put(vin, finalStatus);
+                    bumpGeneration(vin);
+                    BydWatchApp app = BydWatchApp.getInstance();
+                    if (app != null) {
+                        com.bydwatch.companion.ui.VehicleWidgetProvider
+                                .recordSuccessfulSyncForVin(app, vin, finalStatus);
+                        com.bydwatch.companion.ui.VehicleWidgetProvider.refreshWidgets(app);
+                    }
+                }
+            } catch (Exception ignored) {
+                // A late enrichment must never break the serialized command pipeline.
+            }
+        };
+        try {
+            executor.execute(commit);
+        } catch (RuntimeException rejected) {
+            // Executor already shut down (app/teardown): drop the stale write.
+        }
     }
 
     private String detailedActionError(String baseMessage) {

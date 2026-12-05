@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 public class BydRepositoryTest {
@@ -226,6 +227,43 @@ public class BydRepositoryTest {
     }
 
     @Test
+    public void unlockingArmsTwoDriveCyclesOfFastPolling() throws Exception {
+        configStore.setDriveTrackingEnabled(true);
+        long before = System.currentTimeMillis();
+
+        JSONObject resp = executeCommand("{\"id\":\"42\",\"action\":\"unlock\"}");
+
+        assertTrue(resp.getBoolean("ok"));
+        long burstUntil = configStore.getDriveBurstUntilMs();
+        long sixMinutes = 2L * 3L * 60_000L;
+        assertTrue("unlock should arm the drive burst, was " + burstUntil,
+                burstUntil >= before + sixMinutes);
+        assertTrue("the burst must not outlast two drive cycles, was " + burstUntil,
+                burstUntil <= System.currentTimeMillis() + sixMinutes);
+    }
+
+    @Test
+    public void lockingClearsAnArmedUnlockBurst() throws Exception {
+        configStore.setDriveTrackingEnabled(true);
+        executeCommand("{\"id\":\"43\",\"action\":\"unlock\"}");
+        assertTrue(configStore.getDriveBurstUntilMs() > 0L);
+
+        JSONObject resp = executeCommand("{\"id\":\"44\",\"action\":\"lock\"}");
+
+        assertTrue(resp.getBoolean("ok"));
+        assertEquals(0L, configStore.getDriveBurstUntilMs());
+    }
+
+    @Test
+    public void unlockingWithoutDriveTrackingArmsNothing() throws Exception {
+        configStore.setDriveTrackingEnabled(false);
+
+        executeCommand("{\"id\":\"45\",\"action\":\"unlock\"}");
+
+        assertEquals(0L, configStore.getDriveBurstUntilMs());
+    }
+
+    @Test
     public void acCommandsReturnOptimisticStateWithoutBlockingOnRefreshAndLockUsesFastRefresh() throws Exception {
         class CountingGateway extends FakeBydGateway {
             final AtomicInteger fastCalls = new AtomicInteger();
@@ -291,6 +329,43 @@ public class BydRepositoryTest {
         } finally {
             countingRepo.shutdown();
         }
+    }
+
+    @Test
+    public void lockAndUnlockReturnOptimisticStateWithoutBlockingOnRefreshWhenCached() throws Exception {
+        VehicleStatus cached = new VehicleStatus.Builder(77, 280, true, false, null, 22, 1699999999L)
+                .vin(configStore.getVin())
+                .build();
+        repository.setCachedStatus(cached);
+
+        JSONObject unlockResp = executeCommand("{\"id\":\"80\",\"action\":\"unlock\"}");
+        assertTrue(unlockResp.getBoolean("ok"));
+        JSONObject unlockState = unlockResp.getJSONObject("state");
+        assertFalse(unlockState.getBoolean("locked"));
+        assertEquals(77, unlockState.getInt("soc"));
+        assertEquals(280, unlockState.getInt("rangeKm"));
+        assertEquals(1, fakeGateway.unlockCalls.get());
+        assertEquals(0, fakeGateway.fetchRealtimeCalls.get());
+        assertFalse(repository.getCachedStatus().locked);
+
+        JSONObject lockResp = executeCommand("{\"id\":\"81\",\"action\":\"lock\"}");
+        assertTrue(lockResp.getBoolean("ok"));
+        assertTrue(lockResp.getJSONObject("state").getBoolean("locked"));
+        assertEquals(1, fakeGateway.lockCalls.get());
+        assertEquals(0, fakeGateway.fetchRealtimeCalls.get());
+        assertTrue(repository.getCachedStatus().locked);
+    }
+
+    @Test
+    public void statusSyncDebouncesImmediateConsumerRefreshEcho() throws Exception {
+        JSONObject resp = executeCommand("{\"id\":\"82\",\"action\":\"status\"}");
+        assertTrue(resp.getBoolean("ok"));
+        assertEquals(1, fakeGateway.fetchRealtimeCalls.get());
+
+        repository.refreshNow(VehicleStatusContract.CONSUMER_REFRESH_MIN_GAP_MS);
+        repository.shutdown();
+
+        assertEquals(1, fakeGateway.fetchRealtimeCalls.get());
     }
 
     @Test
@@ -434,6 +509,7 @@ public class BydRepositoryTest {
         private boolean hideSeatVentilation = false;
         private boolean verboseLogsEnabled = false;
         private boolean driveTrackingEnabled = false;
+        private long driveBurstUntilMs = 0L;
         private String widgetStatusJson = null;
         private long widgetLastSyncMs = 0L;
         private int defaultTempC = 17;
@@ -443,6 +519,7 @@ public class BydRepositoryTest {
         private int defaultAcDurationMinutes = DEFAULT_AC_DURATION_MINUTES;
         private Boolean manualAcOverride = null;
         private boolean detectedManualAc = false;
+        private final java.util.Map<String, Boolean> detectedManualAcByVin = new java.util.HashMap<>();
         private boolean singleFlightActionEnabled = true;
         private String biometricScope = DEFAULT_BIOMETRIC_SCOPE;
         private int biometricGraceMinutes = DEFAULT_BIOMETRIC_GRACE_MINUTES;
@@ -612,6 +689,9 @@ public class BydRepositoryTest {
         @Override public boolean isDriveTrackingEnabled() { return driveTrackingEnabled; }
         @Override public void setDriveTrackingEnabled(boolean enabled) { this.driveTrackingEnabled = enabled; }
 
+        @Override public long getDriveBurstUntilMs() { return driveBurstUntilMs; }
+        @Override public void setDriveBurstUntilMs(long untilMs) { this.driveBurstUntilMs = untilMs; }
+
         @Override public String getWidgetStatusJson() { return widgetStatusJson; }
         @Override public void setWidgetStatusJson(String json) { this.widgetStatusJson = json; }
 
@@ -648,7 +728,27 @@ public class BydRepositoryTest {
         @Override public void setManualAcMode(boolean manual) { this.manualAcOverride = Boolean.valueOf(manual); }
         @Override public Boolean getManualAcOverride() { return manualAcOverride; }
         @Override public boolean isDetectedManualAc() { return detectedManualAc; }
-        @Override public void setDetectedManualAc(boolean detected) { this.detectedManualAc = detected; }
+        @Override public void setDetectedManualAc(boolean detected) {
+            this.detectedManualAc = detected;
+            if (vin != null && !vin.trim().isEmpty()) {
+                detectedManualAcByVin.put(vin.trim(), Boolean.valueOf(detected));
+            }
+        }
+        @Override public Boolean getDetectedManualAcForVin(String vin) {
+            if (vin == null || vin.trim().isEmpty()) return null;
+            return detectedManualAcByVin.get(vin.trim());
+        }
+        @Override public void setDetectedManualAcForVin(String vin, boolean detected) {
+            if (vin == null || vin.trim().isEmpty()) {
+                setDetectedManualAc(detected);
+                return;
+            }
+            String clean = vin.trim();
+            detectedManualAcByVin.put(clean, Boolean.valueOf(detected));
+            if (this.vin != null && clean.equals(this.vin.trim())) {
+                this.detectedManualAc = detected;
+            }
+        }
 
         private String actionCombosJson = null;
         private String widgetSlotsJson = null;
@@ -718,6 +818,7 @@ public class BydRepositoryTest {
             defaultWindMode = DEFAULT_WIND_MODE;
             manualAcOverride = null;
             detectedManualAc = false;
+            detectedManualAcByVin.clear();
             actionCombosJson = null;
             widgetSlotsJson = null;
             homeCustomButtonsJson = null;
@@ -758,6 +859,25 @@ public class BydRepositoryTest {
         public volatile long operationDelayMs = 0;
         public volatile IOException transportError = null;
         public volatile String genericError = null;
+
+        public final AtomicInteger enrichCalls = new AtomicInteger();
+        public volatile VehicleStatus enrichResult = null;
+        public volatile java.util.concurrent.CountDownLatch enrichGate = null;
+
+        @Override
+        public VehicleStatus enrichStatusAsync(String vin, VehicleStatus baseStatus) {
+            enrichCalls.incrementAndGet();
+            java.util.concurrent.CountDownLatch gate = enrichGate;
+            if (gate != null) {
+                try {
+                    gate.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            return enrichResult;
+        }
 
         public volatile VehicleStatus currentStatus =
                 new VehicleStatus(80, 300, false, false, 25, 17, 1700000000L);
@@ -1108,6 +1228,101 @@ public class BydRepositoryTest {
         assertEquals(0, fakeGateway.lastSeatPassengerVent);
         assertEquals(1, fakeGateway.lastSteeringWheelHeatWireState);
         assertEquals(0, repository.getCachedStatus().passengerSeatVentLevel);
+    }
+
+    @Test
+    public void backgroundStatusEnrichesItsOwnCarWithoutHijackingTheActiveCar() throws Exception {
+        configStore.setVehicles(Arrays.asList(
+                new VehicleSummary("LC0TESTVIN1234567", "Atto 1", "B1", "EV"),
+                new VehicleSummary("LC0SECONDVIN99999", "Seal U", "B2", "EV")
+        ));
+        VehicleStatus activeStatus = new VehicleStatus.Builder(78, 268, true, false, 24, 22, 1700000000L)
+                .vin("LC0TESTVIN1234567")
+                .build();
+        repository.setCachedStatus(activeStatus);
+
+        fakeGateway.currentStatus = new VehicleStatus.Builder(64, 352, true, false, 24, 22, 1700000001L)
+                .vin("LC0SECONDVIN99999")
+                .build();
+
+        JSONObject resp = executeCommand(
+                "{\"id\":\"bg1\",\"action\":\"status\",\"vin\":\"LC0SECONDVIN99999\"}");
+
+        assertTrue(resp.getBoolean("ok"));
+        assertEquals("the active car's cache must not be hijacked",
+                "LC0TESTVIN1234567", repository.getCachedStatus().vin);
+        assertEquals(78, repository.getCachedStatus().soc);
+        assertNotNull(repository.getStatusForVin("LC0SECONDVIN99999"));
+        assertEquals(64, repository.getStatusForVin("LC0SECONDVIN99999").soc);
+
+        long deadline = System.currentTimeMillis() + 2000L;
+        while (fakeGateway.enrichCalls.get() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20L);
+        }
+        assertEquals("a background car must still trigger enrichment",
+                1, fakeGateway.enrichCalls.get());
+    }
+
+    @Test
+    public void delayedBackgroundEnrichmentCannotRevertAFreshAcOn() throws Exception {
+        VehicleStatus seeded = new VehicleStatus.Builder(80, 300, true, false, 25, 17, 1700000000L)
+                .vin("LC0TESTVIN1234567")
+                .build();
+        repository.setCachedStatus(seeded);
+        fakeGateway.currentStatus = seeded;
+
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        fakeGateway.enrichGate = gate;
+        fakeGateway.enrichResult = new VehicleStatus.Builder(80, 300, true, false, 25, 17, 1700000005L)
+                .vin("LC0TESTVIN1234567")
+                .build();
+
+        JSONObject statusResp = executeCommand("{\"id\":\"gen1\",\"action\":\"status\"}");
+        assertTrue(statusResp.getBoolean("ok"));
+
+        long deadline = System.currentTimeMillis() + 2000L;
+        while (fakeGateway.enrichCalls.get() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20L);
+        }
+        assertEquals(1, fakeGateway.enrichCalls.get());
+
+        // The user turns AC on while the enrichment is still in flight.
+        JSONObject acOn = executeCommand("{\"id\":\"gen2\",\"action\":\"ac_on\",\"tempC\":19}");
+        assertTrue(acOn.getBoolean("ok"));
+        assertTrue(repository.getCachedStatus().acOn);
+
+        gate.countDown();
+        long verifyUntil = System.currentTimeMillis() + 1200L;
+        while (System.currentTimeMillis() < verifyUntil) {
+            assertTrue("a late enrichment must never revert AC On",
+                    repository.getCachedStatus().acOn);
+            assertTrue(repository.getStatusForVin("LC0TESTVIN1234567").acOn);
+            Thread.sleep(20L);
+        }
+        assertTrue(repository.getCachedStatus().acOn);
+        assertEquals("LC0TESTVIN1234567", repository.getCachedStatus().vin);
+    }
+
+    @Test
+    public void acOnForAutoAcCarInTwoCarGarageUsesAutoClimateAfterManualCarSynced() throws Exception {
+        configStore.setVehicles(Arrays.asList(
+                new VehicleSummary("LC0TESTVIN1234567", "Atto 1", "B1", "EV"),
+                new VehicleSummary("LC0SECONDVIN99999", "Seal U", "B2", "EV")
+        ));
+        // Car A (the active car) was synced as a manual-AC car.
+        configStore.setDetectedManualAcForVin("LC0TESTVIN1234567", true);
+        assertTrue(configStore.isDetectedManualAc());
+
+        JSONObject resp = executeCommand(
+                "{\"id\":\"acB1\",\"action\":\"ac_on\",\"vin\":\"LC0SECONDVIN99999\",\"tempC\":22}");
+
+        assertTrue(resp.getBoolean("ok"));
+        assertEquals(1, fakeGateway.startClimateCalls.get());
+        assertEquals(0, fakeGateway.startElectricClimateCalls.get());
+        assertEquals(22.0, fakeGateway.lastTempCelsius, 0.01);
+        assertTrue("Car A must keep its manual AC detection",
+                configStore.isManualAcModeForVin("LC0TESTVIN1234567"));
+        assertFalse(configStore.isManualAcModeForVin("LC0SECONDVIN99999"));
     }
 
     @Test

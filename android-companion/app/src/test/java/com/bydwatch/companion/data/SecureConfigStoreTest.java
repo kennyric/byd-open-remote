@@ -87,6 +87,25 @@ public class SecureConfigStoreTest {
                 store.getVehicleStatusTargetPackage());
     }
 
+    @Test
+    public void previewSpeedDefaultsToFifteenSecondsAndPersistsTheChosenOne() {
+        assertEquals(15, store.getTimelapsePreviewSeconds());
+
+        store.setTimelapsePreviewSeconds(30);
+        assertEquals(30, store.getTimelapsePreviewSeconds());
+    }
+
+    @Test
+    public void theUnlockBurstStartsEmptyAndIsClearedByZero() {
+        assertEquals(0L, store.getDriveBurstUntilMs());
+
+        store.setDriveBurstUntilMs(1_800_000_000_000L);
+        assertEquals(1_800_000_000_000L, store.getDriveBurstUntilMs());
+
+        store.setDriveBurstUntilMs(0L);
+        assertEquals(0L, store.getDriveBurstUntilMs());
+    }
+
     @Test(expected = IllegalStateException.class)
     public void contextConstructorFailsWithoutAndroidKeyStoreInJvm() {
         // Must reject without silent plaintext fallback when hardware KeyStore is absent
