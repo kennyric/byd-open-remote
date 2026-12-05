@@ -21,3 +21,10 @@ tools/localsend-cli.exe
 
 # Rendered mockup previews
 mockups/preview/
+
+# JVM crash dumps + HS replay files from Gradle/Robolectric runs
+hs_err_pid*.log
+replay_pid*.log
+
+# Ad-hoc APK extraction / vendor scratch dumps
+APK/vendor/
