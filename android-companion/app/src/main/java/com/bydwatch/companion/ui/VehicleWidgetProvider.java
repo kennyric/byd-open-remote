@@ -38,8 +38,12 @@ import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -336,6 +340,53 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         int[] ids = mgr.getAppWidgetIds(new ComponentName(context, VehicleWidgetProvider.class));
         return ids != null && ids.length > 0;
+    }
+
+    /** Snapshot of the widget's plain SharedPreferences, for the backup export. */
+    public static Map<String, ?> dumpPrefs(Context context) {
+        if (context == null) return new HashMap<>();
+        return new HashMap<>(context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+                .getAll());
+    }
+
+    /**
+     * Merge restored widget preferences. Unknown value types are skipped so a malformed archive
+     * cannot break the widget. Returns the number of keys written.
+     */
+    public static int restorePrefs(Context context, Map<String, ?> values) {
+        if (context == null || values == null || values.isEmpty()) return 0;
+        SharedPreferences.Editor editor = context
+                .getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+                .edit();
+        int restored = 0;
+        for (Map.Entry<String, ?> entry : values.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key == null || value == null) continue;
+            if (value instanceof String) {
+                editor.putString(key, (String) value);
+            } else if (value instanceof Boolean) {
+                editor.putBoolean(key, (Boolean) value);
+            } else if (value instanceof Integer) {
+                editor.putInt(key, (Integer) value);
+            } else if (value instanceof Long) {
+                editor.putLong(key, (Long) value);
+            } else if (value instanceof Float) {
+                editor.putFloat(key, (Float) value);
+            } else if (value instanceof Set) {
+                Set<String> strings = new HashSet<>();
+                for (Object item : (Set<?>) value) {
+                    if (item != null) strings.add(String.valueOf(item));
+                }
+                editor.putStringSet(key, strings);
+            } else {
+                continue;
+            }
+            restored++;
+        }
+        // commit(): the caller restores off the main thread and then refreshes widgets.
+        editor.commit();
+        return restored;
     }
 
     public static void refreshWidgets(Context context) {

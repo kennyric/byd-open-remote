@@ -14,7 +14,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Keystore-backed encrypted storage for BYD user credentials and app settings.
@@ -1055,5 +1058,49 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void clear() {
         prefs.edit().clear().apply();
+    }
+
+    /** Plaintext snapshot of every stored key/value, used by the backup export. */
+    public Map<String, ?> dumpAllPrefs() {
+        return new HashMap<>(prefs.getAll());
+    }
+
+    /**
+     * Merge a decoded backup into the store. Only String/Boolean/Integer/Long/Float/Set values
+     * are accepted; unknown types are skipped so a malformed archive cannot crash the restore.
+     * Returns the number of keys written.
+     */
+    public int restoreAllPrefs(Map<String, ?> values) {
+        if (values == null || values.isEmpty()) return 0;
+        SharedPreferences.Editor editor = prefs.edit();
+        int restored = 0;
+        for (Map.Entry<String, ?> entry : values.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key == null || value == null) continue;
+            if (value instanceof String) {
+                editor.putString(key, (String) value);
+            } else if (value instanceof Boolean) {
+                editor.putBoolean(key, (Boolean) value);
+            } else if (value instanceof Integer) {
+                editor.putInt(key, (Integer) value);
+            } else if (value instanceof Long) {
+                editor.putLong(key, (Long) value);
+            } else if (value instanceof Float) {
+                editor.putFloat(key, (Float) value);
+            } else if (value instanceof Set) {
+                Set<String> strings = new java.util.HashSet<>();
+                for (Object item : (Set<?>) value) {
+                    if (item != null) strings.add(String.valueOf(item));
+                }
+                editor.putStringSet(key, strings);
+            } else {
+                continue;
+            }
+            restored++;
+        }
+        // commit(): the caller restores off the main thread and then asks for a restart.
+        editor.commit();
+        return restored;
     }
 }

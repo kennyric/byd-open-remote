@@ -343,6 +343,10 @@ public class MainActivity extends AppCompatActivity {
     private View prefCatDiagnosticsBody;
     private TextView tvPrefCatDiagnosticsSummary;
     private TextView tvPrefCatDiagnosticsChev;
+    private View cardPrefBackup;
+    private View prefCatBackupHeader;
+    private View prefCatBackupBody;
+    private TextView tvPrefCatBackupChev;
     private MaterialButtonToggleGroup toggleBiometricScope;
     private boolean updatingBiometricScopeUi = false;
     private View layoutBiometricOptions;
@@ -869,6 +873,10 @@ public class MainActivity extends AppCompatActivity {
         prefCatDiagnosticsBody = findViewById(R.id.prefCatDiagnosticsBody);
         tvPrefCatDiagnosticsSummary = findViewById(R.id.tvPrefCatDiagnosticsSummary);
         tvPrefCatDiagnosticsChev = findViewById(R.id.tvPrefCatDiagnosticsChev);
+        cardPrefBackup = findViewById(R.id.cardPrefBackup);
+        prefCatBackupHeader = findViewById(R.id.prefCatBackupHeader);
+        prefCatBackupBody = findViewById(R.id.prefCatBackupBody);
+        tvPrefCatBackupChev = findViewById(R.id.tvPrefCatBackupChev);
         switchSmartAlerts = findViewById(R.id.switchSmartAlerts);
         switchSingleFlightAction = findViewById(R.id.switchSingleFlightAction);
         switchVerboseLogs = findViewById(R.id.switchVerboseLogs);
@@ -1665,6 +1673,24 @@ public class MainActivity extends AppCompatActivity {
         if (prefCatDiagnosticsHeader != null) {
             prefCatDiagnosticsHeader.setOnClickListener(
                     v -> togglePreferenceCategory(prefCatDiagnosticsBody, tvPrefCatDiagnosticsChev));
+        }
+        if (prefCatBackupHeader != null) {
+            prefCatBackupHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatBackupBody, tvPrefCatBackupChev));
+        }
+        Button btnBackupExport = findViewById(R.id.btnBackupExport);
+        if (btnBackupExport != null) {
+            btnBackupExport.setOnClickListener(
+                    v -> openBackup(BackupActivity.ACTION_EXPORT));
+        }
+        Button btnBackupRestore = findViewById(R.id.btnBackupRestore);
+        if (btnBackupRestore != null) {
+            btnBackupRestore.setOnClickListener(
+                    v -> openBackup(BackupActivity.ACTION_RESTORE));
+        }
+        if (cardPrefBackup != null) {
+            // The demo build is a screenshot harness and has no real account to back up.
+            cardPrefBackup.setVisibility(BuildConfig.DEMO_BUILD ? View.GONE : View.VISIBLE);
         }
         if (switchSmartAlerts != null) {
             switchSmartAlerts.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -3416,6 +3442,12 @@ public class MainActivity extends AppCompatActivity {
         if (chevron != null) {
             chevron.setText(collapse ? "▾" : "▴");
         }
+    }
+
+    private void openBackup(String action) {
+        Intent intent = new Intent(this, BackupActivity.class);
+        intent.putExtra(BackupActivity.EXTRA_ACTION, action);
+        startActivity(intent);
     }
 
     private static String prefStateMark(boolean on) {

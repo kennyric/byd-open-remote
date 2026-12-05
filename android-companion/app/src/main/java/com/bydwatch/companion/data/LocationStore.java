@@ -13,6 +13,10 @@ import androidx.annotation.VisibleForTesting;
 import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.VehicleStatus;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -314,6 +318,96 @@ public final class LocationStore {
                 diag("[dump] failed: " + t);
             }
         });
+    }
+
+    /**
+     * Every breadcrumb as JSON, oldest first, for the backup archive. Synchronous: the backup
+     * export calls it from its own executor.
+     */
+    public JSONArray exportPingsJson() {
+        JSONArray out = new JSONArray();
+        try {
+            SQLiteDatabase d = db();
+            try (Cursor c = d.rawQuery(
+                    "SELECT vin, first_ts, last_ts, lat, lng, heading, soc, charging, odo_km, "
+                            + "samples, ts_source, source, recorded FROM loc_ping ORDER BY id ASC",
+                    null)) {
+                while (c.moveToNext()) {
+                    JSONObject ping = new JSONObject();
+                    try {
+                        ping.put("vin", c.getString(0));
+                        ping.put("first_ts", c.getLong(1));
+                        ping.put("last_ts", c.getLong(2));
+                        ping.put("lat", c.getDouble(3));
+                        ping.put("lng", c.getDouble(4));
+                        ping.put("heading", c.isNull(5) ? JSONObject.NULL : c.getDouble(5));
+                        ping.put("soc", c.isNull(6) ? JSONObject.NULL : c.getInt(6));
+                        ping.put("charging", c.isNull(7) ? JSONObject.NULL : c.getInt(7));
+                        ping.put("odo_km", c.isNull(8) ? JSONObject.NULL : c.getInt(8));
+                        ping.put("samples", c.getInt(9));
+                        ping.put("ts_source", c.getString(10));
+                        ping.put("source", c.getString(11));
+                        ping.put("recorded", c.getLong(12));
+                    } catch (JSONException malformed) {
+                        continue;
+                    }
+                    out.put(ping);
+                }
+            }
+        } catch (Throwable t) {
+            diag("[backup] ping export failed: " + t);
+        }
+        return out;
+    }
+
+    /**
+     * INSERT OR IGNORE every row in {@code pings}, so re-importing the same backup is idempotent
+     * (the unique index on vin+first_ts is the dedupe key). Returns the number actually inserted.
+     */
+    public int importPingsJson(JSONArray pings) {
+        if (pings == null || pings.length() == 0) return 0;
+        int inserted = 0;
+        try {
+            SQLiteDatabase d = db();
+            for (int i = 0; i < pings.length(); i++) {
+                JSONObject ping = pings.optJSONObject(i);
+                if (ping == null) continue;
+                String vin = ping.optString("vin", "").trim();
+                if (vin.isEmpty()) continue;
+                Long firstTs = optLongOrNull(ping, "first_ts");
+                Long lastTs = optLongOrNull(ping, "last_ts");
+                if (firstTs == null || lastTs == null) continue;
+
+                ContentValues values = new ContentValues();
+                values.put("vin", vin);
+                values.put("first_ts", firstTs);
+                values.put("last_ts", lastTs);
+                values.put("lat", ping.optDouble("lat", 0d));
+                values.put("lng", ping.optDouble("lng", 0d));
+                if (!ping.isNull("heading")) values.put("heading", ping.optDouble("heading"));
+                if (!ping.isNull("soc")) values.put("soc", ping.optInt("soc"));
+                if (!ping.isNull("charging")) values.put("charging", ping.optInt("charging"));
+                if (!ping.isNull("odo_km")) values.put("odo_km", ping.optInt("odo_km"));
+                values.put("samples", Math.max(1, ping.optInt("samples", 1)));
+                values.put("ts_source", ping.optString("ts_source", "device"));
+                values.put("source", ping.optString("source", "restore"));
+                Long recorded = optLongOrNull(ping, "recorded");
+                values.put("recorded", recorded != null ? recorded : System.currentTimeMillis() / 1000L);
+
+                long rowId = d.insertWithOnConflict(
+                        "loc_ping", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+                if (rowId != -1L) inserted++;
+            }
+        } catch (Throwable t) {
+            diag("[backup] ping import failed: " + t);
+        }
+        return inserted;
+    }
+
+    private static Long optLongOrNull(JSONObject object, String key) {
+        if (object == null || object.isNull(key)) return null;
+        long value = object.optLong(key, Long.MIN_VALUE);
+        return value == Long.MIN_VALUE ? null : value;
     }
 
     /**
