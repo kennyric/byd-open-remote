@@ -1,9 +1,11 @@
 package com.bydwatch.companion.ui;
 
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -424,12 +426,27 @@ public class BackupActivity extends AppCompatActivity {
         TextInputLayout layout = new TextInputLayout(this);
         layout.setHint(getString(hintRes));
         layout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
-        layout.setEndIconMode(TextInputLayout.END_ICON_NONE);
-        TextInputEditText edit = new TextInputEditText(layout.getContext());
+        newPassphraseEditText(this, layout);
+        return layout;
+    }
+
+    /**
+     * The single passphrase field used by every backup dialog.
+     *
+     * <p>The edit text must be attached to its {@link TextInputLayout} before the input type is
+     * set: TextInputLayout re-applies its own transformation when a child is attached, which
+     * silently drops {@code TYPE_TEXT_VARIATION_PASSWORD} if the type was set first and leaves
+     * the field rendering plaintext. The explicit {@link PasswordTransformationMethod} keeps the
+     * value masked until the user deliberately reveals it with the end-icon toggle.
+     */
+    static TextInputEditText newPassphraseEditText(Context context, TextInputLayout parent) {
+        TextInputEditText edit = new TextInputEditText(context);
+        parent.addView(edit);
         edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         edit.setSingleLine(true);
-        layout.addView(edit);
-        return layout;
+        edit.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        parent.setEndIconMode(TextInputLayout.END_ICON_PASSWORD_TOGGLE);
+        return edit;
     }
 
     private LinearLayout dialogColumn() {
