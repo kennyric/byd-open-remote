@@ -221,14 +221,15 @@ public final class LocationStore {
         try {
             SQLiteDatabase d = db();
             try (Cursor c = d.rawQuery(
-                    "SELECT first_ts, last_ts, lat, lng, heading, samples FROM loc_ping "
+                    "SELECT first_ts, last_ts, lat, lng, heading, samples, soc FROM loc_ping "
                             + "WHERE vin = ? AND last_ts >= ? AND first_ts <= ? "
                             + "ORDER BY first_ts ASC",
                     new String[]{vin, String.valueOf(sinceTs), String.valueOf(untilTs)})) {
                 while (c.moveToNext()) {
                     Double heading = c.isNull(4) ? null : c.getDouble(4);
+                    Integer soc = c.isNull(6) ? null : c.getInt(6);
                     pings.add(new Ping(c.getLong(0), c.getLong(1), c.getDouble(2), c.getDouble(3),
-                            heading, c.getInt(5)));
+                            heading, c.getInt(5), soc));
                 }
             }
         } catch (Throwable unavailable) {

@@ -221,6 +221,18 @@ public interface ConfigStore {
 
     default boolean isVerboseLogsEnabled() { return false; }
 
+    /** Mini map preview on the Controls page; on by default. */
+    default boolean isMiniMapEnabled() { return true; }
+    default void setMiniMapEnabled(boolean enabled) {}
+
+    /** Debug-only preview zoom override; 0 means use the shipped constant. Inert in release. */
+    default float getDebugPreviewZoom() { return 0f; }
+    default void setDebugPreviewZoom(float zoom) {}
+
+    /** Debug-only full-map context zoom override; 0 means use the shipped constant. Inert in release. */
+    default float getDebugContextZoom() { return 0f; }
+    default void setDebugContextZoom(float zoom) {}
+
     /** Poll more often while the car is moving, instead of the configured idle cadence. */
     default boolean isDriveTrackingEnabled() { return false; }
     default void setDriveTrackingEnabled(boolean enabled) {}

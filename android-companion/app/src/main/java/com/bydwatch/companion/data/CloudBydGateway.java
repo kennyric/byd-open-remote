@@ -779,6 +779,21 @@ public class CloudBydGateway implements BydGateway {
 
     public VehicleStatus parseVehicleStatus(JSONObject vi, String activeVin, CloudCapabilities caps,
                                             VehicleLocation location, JSONObject hvac) {
+        return mapVehicleStatus(vi, activeVin, caps, location, hvac, configStore, electricAcByVin);
+    }
+
+    /**
+     * Raw-payload mapping shared by the live poll path and the debug-only status injection.
+     * Package-visible so the debug path cannot fork into a second mapping implementation.
+     */
+    static VehicleStatus mapRawStatus(JSONObject vi, String activeVin, ConfigStore configStore) {
+        return mapVehicleStatus(vi, activeVin, null, null, null, configStore, null);
+    }
+
+    static VehicleStatus mapVehicleStatus(JSONObject vi, String activeVin, CloudCapabilities caps,
+                                          VehicleLocation location, JSONObject hvac,
+                                          ConfigStore configStore,
+                                          java.util.Map<String, Boolean> electricAcByVin) {
         int soc = vi.optInt("soc", (int) Math.round(vi.optDouble("elecPercent", 0.0)));
         int rangeV2 = vi.optInt("enduranceMileageV2", -1);
         int rangeKm = vi.optInt("rangeKm", rangeV2 != -1 ? rangeV2 : vi.optInt("enduranceMileage", 0));
@@ -989,7 +1004,7 @@ public class CloudBydGateway implements BydGateway {
         }
 
         boolean verboseLogs = configStore != null && configStore.isVerboseLogsEnabled();
-        if (activeVin != null && !activeVin.isEmpty()) {
+        if (electricAcByVin != null && activeVin != null && !activeVin.isEmpty()) {
             electricAcByVin.put(activeVin, manualAc);
         }
         if (configStore != null) {

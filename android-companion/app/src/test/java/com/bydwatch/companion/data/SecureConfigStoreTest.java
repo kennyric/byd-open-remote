@@ -34,6 +34,15 @@ public class SecureConfigStoreTest {
     }
 
     @Test
+    public void miniMapPreviewDefaultsOnAndPersists() {
+        assertTrue(store.isMiniMapEnabled());
+        store.setMiniMapEnabled(false);
+        assertFalse(store.isMiniMapEnabled());
+        store.setMiniMapEnabled(true);
+        assertTrue(store.isMiniMapEnabled());
+    }
+
+    @Test
     public void storesAndRetrievesAllFields() {
         store.setUsername("driver@example.com");
         store.setPassword("MyPassword");

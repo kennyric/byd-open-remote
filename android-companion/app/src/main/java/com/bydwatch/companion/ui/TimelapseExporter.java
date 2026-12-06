@@ -53,6 +53,10 @@ public final class TimelapseExporter {
     static final float HUD_BOTTOM_SAFE_PX = 128f;
     /** Clear space between the route and each vertical edge. */
     static final float SIDE_SAFE_PX = 56f;
+    /** Gap between the four HUD stat columns in export pixels. */
+    static final float HUD_COLUMN_GAP = 6f;
+    /** Distance gets extra room: its unit and 4-digit values are the widest. */
+    static final float HUD_DISTANCE_COLUMN = 174f;
 
     /** Called from the render thread: percentage, remaining seconds, and the first frame. */
     public interface Progress {
@@ -719,6 +723,21 @@ public final class TimelapseExporter {
         return Math.round(journey.speedKmhAt(momentSec));
     }
 
+    /** Battery percentage the HUD should print, or null when the recording had no SOC. */
+    static Integer hudSocPercent(RoutedJourney journey, double momentSec) {
+        return journey != null ? journey.socAt(momentSec) : null;
+    }
+
+    /** The HUD value alone: digits, or an em dash for unknown/legacy recordings. */
+    static String hudSocValue(Integer soc) {
+        return soc == null ? "—" : String.valueOf(soc);
+    }
+
+    /** The HUD text with its unit, used by tests and any one-line consumer. */
+    static String hudSocText(Integer soc) {
+        return soc == null ? "—" : soc + "%";
+    }
+
     /**
      * Option A top banner, Strava/Fitness style: date and clock, optional brand pill, then a
      * three-column hero grid for distance, speed and elapsed duration.
@@ -775,14 +794,25 @@ public final class TimelapseExporter {
             canvas.drawText(brandName, brandX, top + 34f, paint);
         }
 
-        // Three-column hero stats.
-        float colW = (right - left - 44f) / 3f;
+        // Four-column hero stats. The exporter canvas is 720x1280; at the 1080x1920 output
+        // scale these are 1.5x. Distance gets a little more room so its unit and 4-digit
+        // values stay clear of the speed column without shrinking any type.
+        float statsLeft = left + 22f;
+        float statsRight = right - 22f;
+        float available = Math.max(0f,
+                statsRight - statsLeft - 3f * HUD_COLUMN_GAP);
+        float distanceColW = Math.min(HUD_DISTANCE_COLUMN, available);
+        float otherColW = Math.max(0f, (available - distanceColW) / 3f);
+        float col0 = statsLeft;
+        float col1 = col0 + distanceColW + HUD_COLUMN_GAP;
+        float col2 = col1 + otherColW + HUD_COLUMN_GAP;
+        float col3 = col2 + otherColW + HUD_COLUMN_GAP;
         float valueY = top + 88f;
         float labelY = top + 116f;
         paint.setStyle(Paint.Style.FILL);
 
         // Distance.
-        float colLeft = left + 22f;
+        float colLeft = col0;
         String distanceText = String.format(java.util.Locale.US, "%.1f",
                 journey.distanceMetersAt(momentSec) / 1000d);
         paint.setFakeBoldText(true);
@@ -799,7 +829,7 @@ public final class TimelapseExporter {
         canvas.drawText("DISTANCE", colLeft, labelY, paint);
 
         // Speed.
-        colLeft = left + 22f + colW;
+        colLeft = col1;
         String speedText = String.valueOf(hudSpeedKmh(journey, momentSec, progress));
         paint.setFakeBoldText(true);
         paint.setTextSize(44f);
@@ -816,7 +846,7 @@ public final class TimelapseExporter {
         canvas.drawText("SPEED", colLeft, labelY, paint);
 
         // Duration.
-        colLeft = left + 22f + 2f * colW;
+        colLeft = col2;
         long elapsedSec = journey != null
                 ? Math.max(0L, Math.round(momentSec - journey.startTs()))
                 : 0L;
@@ -841,6 +871,26 @@ public final class TimelapseExporter {
         paint.setTextSize(17f);
         paint.setColor(0x88E1E8E3);
         canvas.drawText("DURATION", colLeft, labelY, paint);
+
+        // Battery. Unknown/legacy journeys show an em dash, never a false 0%.
+        colLeft = col3;
+        Integer soc = hudSocPercent(journey, momentSec);
+        String socValue = hudSocValue(soc);
+        paint.setFakeBoldText(true);
+        paint.setTextSize(44f);
+        paint.setColor(0xFFE1E8E3);
+        canvas.drawText(socValue, colLeft, valueY, paint);
+        if (soc != null) {
+            float socWidth = paint.measureText(socValue);
+            paint.setFakeBoldText(false);
+            paint.setTextSize(20f);
+            paint.setColor(0x99E1E8E3);
+            canvas.drawText(" %", colLeft + socWidth, valueY, paint);
+        }
+        paint.setFakeBoldText(true);
+        paint.setTextSize(17f);
+        paint.setColor(0x88E1E8E3);
+        canvas.drawText("BATTERY", colLeft, labelY, paint);
 
         paint.setFakeBoldText(false);
         paint.setStyle(Paint.Style.FILL);

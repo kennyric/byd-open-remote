@@ -189,6 +189,10 @@
     <string name="backup_read_failed">Could not read the backup file</string>
     <string name="pref_hide_seat_vent_title">Hide Seat Ventilation</string>
     <string name="pref_hide_seat_vent_desc">Hide Seat Vent on Home &amp; in Climate Popup</string>
+    <string name="label_mini_map_toggle">Mini map preview</string>
+    <string name="helper_mini_map_toggle">Shows a map preview under the location row on the Controls page.</string>
+    <string name="mini_map_attribution">© OpenStreetMap</string>
+    <string name="debug_zoom_format">z %1$.1f</string>
     <string name="label_watch_edition">Watch App Edition:</string>
     <string name="label_widget_sync_freq">Widget Auto-Sync</string>
     <string name="label_widget_battery_style">4×2 / 4×3 Widget Style</string>

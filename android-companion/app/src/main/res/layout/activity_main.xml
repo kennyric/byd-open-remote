@@ -203,7 +203,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/controls_card_padding">
 
                 <LinearLayout
                     android:id="@+id/controlsPaneRoot"
@@ -248,7 +248,7 @@
                         android:text="@string/btn_edit_home_layout"
                         android:textAllCaps="false"
                         android:textColor="?attr/colorOnSurfaceVariant"
-                        android:textSize="11sp"
+                        android:textSize="@dimen/controls_label_text"
                         app:cornerRadius="999dp"
                         app:icon="@drawable/ic_nav_tune"
                         app:iconGravity="textStart"
@@ -267,7 +267,7 @@
                         android:paddingVertical="4dp"
                         android:text="@string/default_last_updated"
                         android:textColor="?attr/colorOnSurfaceVariant"
-                        android:textSize="11sp" />
+                        android:textSize="@dimen/controls_label_text" />
                 </LinearLayout>
 
                 <!-- SoC Expressive Material You Container -->
@@ -304,7 +304,7 @@
                                     android:layout_height="wrap_content"
                                     android:text="@string/default_soc"
                                     android:textColor="?attr/colorPrimary"
-                                    android:textSize="36sp"
+                                    android:textSize="@dimen/controls_soc_text"
                                     android:textStyle="bold" />
                             </LinearLayout>
 
@@ -319,7 +319,7 @@
                                     android:layout_height="wrap_content"
                                     android:text="@string/label_range"
                                     android:textColor="?attr/colorOnSurfaceVariant"
-                                    android:textSize="11sp" />
+                                    android:textSize="@dimen/controls_label_text" />
 
                                 <TextView
                                     android:id="@+id/tvRange"
@@ -327,7 +327,7 @@
                                     android:layout_height="wrap_content"
                                     android:text="@string/default_range"
                                     android:textColor="?attr/colorOnSurface"
-                                    android:textSize="22sp"
+                                    android:textSize="@dimen/controls_big_value_text"
                                     android:textStyle="bold" />
                             </LinearLayout>
                         </LinearLayout>
@@ -361,7 +361,7 @@
                                 android:paddingVertical="3dp"
                                 android:text="Charging"
                                 android:textColor="@color/accent_emerald"
-                                android:textSize="11sp"
+                                android:textSize="@dimen/controls_label_text"
                                 android:textStyle="bold"
                                 android:visibility="gone" />
 
@@ -375,7 +375,7 @@
                                 android:paddingVertical="3dp"
                                 android:text="Opening Detected"
                                 android:textColor="@color/accent_emerald"
-                                android:textSize="11sp"
+                                android:textSize="@dimen/controls_label_text"
                                 android:textStyle="bold"
                                 android:visibility="gone" />
                         </LinearLayout>
@@ -409,7 +409,7 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/label_doors"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <TextView
                                 android:id="@+id/tvLockState"
@@ -435,7 +435,7 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/label_cabin_temp"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <TextView
                                 android:id="@+id/tvCabinTemp"
@@ -459,7 +459,7 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/label_ac_state"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <TextView
                                 android:id="@+id/tvAcState"
@@ -500,14 +500,14 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap_action"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnRefresh"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="@dimen/controls_row_height"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:insetTop="0dp"
@@ -526,7 +526,7 @@
                         android:id="@+id/btnLock"
                         style="@style/Widget.Material3.Button"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="@dimen/controls_row_height"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:insetTop="0dp"
@@ -546,7 +546,7 @@
                         android:id="@+id/btnUnlock"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="0dp"
-                        android:layout_height="48dp"
+                        android:layout_height="@dimen/controls_row_height"
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -571,7 +571,7 @@
                     style="@style/Widget.Material3.CardView.Filled"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap_action"
                     app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
                     app:cardCornerRadius="18dp"
                     app:strokeWidth="0dp">
@@ -601,7 +601,7 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:gravity="center_vertical"
-                                android:minHeight="52dp"
+                                android:minHeight="@dimen/controls_ac_height"
                                 android:orientation="horizontal"
                                 android:paddingHorizontal="12dp"
                                 android:paddingVertical="8dp">
@@ -636,7 +636,7 @@
                                         android:layout_height="wrap_content"
                                         android:text="@string/default_target_temp"
                                         android:textColor="?attr/colorOnSurfaceVariant"
-                                        android:textSize="11sp" />
+                                        android:textSize="@dimen/controls_label_text" />
                                 </LinearLayout>
                             </LinearLayout>
                         </com.google.android.material.card.MaterialCardView>
@@ -645,7 +645,7 @@
                             android:id="@+id/btnAcAdjust"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="wrap_content"
-                            android:layout_height="52dp"
+                            android:layout_height="@dimen/controls_ac_height"
                             android:layout_marginStart="8dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
@@ -671,7 +671,7 @@
                     android:id="@+id/layoutAlertControls"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
@@ -721,14 +721,14 @@
                     android:id="@+id/layoutComfortRow1"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnVentWindows"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="@dimen/controls_tile_min_height"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:insetTop="0dp"
@@ -742,7 +742,7 @@
                         android:id="@+id/btnCloseWindows"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="@dimen/controls_tile_min_height"
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -757,14 +757,14 @@
                     android:id="@+id/layoutComfortRow2"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap_action"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnBatHeat"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="@dimen/controls_tile_min_height"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:insetTop="0dp"
@@ -780,7 +780,7 @@
                         android:id="@+id/btnSeatHeat"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="@dimen/controls_tile_min_height"
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -797,14 +797,14 @@
                     android:id="@+id/layoutComfortRow3"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap_action"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnSeatVent"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="@dimen/controls_tile_min_height"
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -814,6 +814,13 @@
                         android:textSize="12sp"
                         app:cornerRadius="14dp"
                         app:strokeColor="?attr/colorOutlineVariant" />
+
+                    <!-- Half-width slot: keeps Seat Vent the same size as the paired buttons above. -->
+                    <Space
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1" />
                 </LinearLayout>
 
                 <!-- User Custom Homepage Buttons (Added via Edit Homepage Layout) -->
@@ -821,7 +828,7 @@
                     android:id="@+id/layoutHomeCustomSection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap_action"
                     android:orientation="vertical"
                     android:visibility="gone">
 
@@ -831,7 +838,7 @@
                         android:layout_marginBottom="6dp"
                         android:text="@string/label_home_custom_buttons"
                         android:textColor="?attr/colorOnSurfaceVariant"
-                        android:textSize="11sp"
+                        android:textSize="@dimen/controls_label_text"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -847,12 +854,17 @@
                     style="@style/Widget.Material3.CardView.Filled"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="@dimen/controls_row_gap_action"
                     android:clickable="true"
                     android:focusable="true"
                     app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
                     app:cardCornerRadius="18dp"
                     app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -894,7 +906,7 @@
                                 android:maxLines="1"
                                 android:text="@string/label_location_tap_sync"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
                         </LinearLayout>
 
                         <com.google.android.material.button.MaterialButton
@@ -909,9 +921,91 @@
                             android:paddingHorizontal="10dp"
                             android:text="GPS"
                             android:textAllCaps="false"
-                            android:textSize="11sp"
+                            android:textSize="@dimen/controls_label_text"
                             android:textStyle="bold"
                             app:cornerRadius="999dp" />
+                    </LinearLayout>
+
+                        <!-- Preference-gated, non-interactive car preview. -->
+                        <FrameLayout
+                            android:id="@+id/locationMiniMap"
+                            android:layout_width="match_parent"
+                            android:layout_height="@dimen/controls_mini_map_height"
+                            android:layout_marginStart="12dp"
+                            android:layout_marginEnd="12dp"
+                            android:layout_marginBottom="2dp"
+                            android:background="?attr/colorSurfaceContainer"
+                            android:clickable="true"
+                            android:contentDescription="@string/label_car_location"
+                            android:focusable="true"
+                            android:visibility="gone" />
+
+                        <!-- Mandatory tile credit; the preview hides MapLibre's own badge. -->
+                        <TextView
+                            android:id="@+id/locationMiniMapCredit"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="end"
+                            android:paddingEnd="14dp"
+                            android:paddingTop="2dp"
+                            android:paddingBottom="6dp"
+                            android:text="@string/mini_map_attribution"
+                            android:textColor="@color/text_muted"
+                            android:textSize="9sp"
+                            android:visibility="gone" />
+
+                        <!-- DEBUG ONLY: temporary zoom tuner; GONE and unwired in release. -->
+                        <LinearLayout
+                            android:id="@+id/debugZoomStrip"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/tvDebugZoomLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:textColor="@color/accent_amber"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnDebugZoomMinus"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="40dp"
+                                android:layout_height="32dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:padding="0dp"
+                                android:text="-"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                app:cornerRadius="10dp"
+                                app:strokeColor="@color/accent_amber" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnDebugZoomPlus"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="40dp"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="6dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:padding="0dp"
+                                android:text="+"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                app:cornerRadius="10dp"
+                                app:strokeColor="@color/accent_amber" />
+                        </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -944,7 +1038,7 @@
                                 android:layout_weight="1"
                                 android:text="@string/label_vehicle_health"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp"
+                                android:textSize="@dimen/controls_label_text"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -953,13 +1047,13 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/state_all_closed"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
                         </LinearLayout>
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="8dp"
+                            android:layout_marginBottom="@dimen/controls_row_gap"
                             android:orientation="horizontal">
 
                             <TextView
@@ -969,7 +1063,7 @@
                                 android:layout_weight="1"
                                 android:text="FL --"
                                 android:textColor="?attr/colorOnSurface"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <TextView
                                 android:id="@+id/tvTpmsRf"
@@ -978,7 +1072,7 @@
                                 android:layout_weight="1"
                                 android:text="FR --"
                                 android:textColor="?attr/colorOnSurface"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <TextView
                                 android:id="@+id/tvTpmsLr"
@@ -987,7 +1081,7 @@
                                 android:layout_weight="1"
                                 android:text="RL --"
                                 android:textColor="?attr/colorOnSurface"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <TextView
                                 android:id="@+id/tvTpmsRr"
@@ -996,7 +1090,7 @@
                                 android:layout_weight="1"
                                 android:text="RR --"
                                 android:textColor="?attr/colorOnSurface"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
                         </LinearLayout>
 
                         <!-- Unit Toggles: Distance | Temp | Tire Pressure -->
@@ -1012,7 +1106,7 @@
                                 android:layout_marginEnd="6dp"
                                 android:text="@string/label_units"
                                 android:textColor="?attr/colorOnSurfaceVariant"
-                                android:textSize="11sp" />
+                                android:textSize="@dimen/controls_label_text" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnUnitDist"
@@ -1027,7 +1121,7 @@
                                 android:text="km"
                                 android:textAllCaps="false"
                                 android:textColor="?attr/colorPrimary"
-                                android:textSize="11sp"
+                                android:textSize="@dimen/controls_label_text"
                                 app:cornerRadius="999dp"
                                 app:strokeColor="?attr/colorOutlineVariant" />
 
@@ -1044,7 +1138,7 @@
                                 android:text="°C"
                                 android:textAllCaps="false"
                                 android:textColor="?attr/colorPrimary"
-                                android:textSize="11sp"
+                                android:textSize="@dimen/controls_label_text"
                                 app:cornerRadius="999dp"
                                 app:strokeColor="?attr/colorOutlineVariant" />
 
@@ -1061,7 +1155,7 @@
                                 android:text="kPa"
                                 android:textAllCaps="false"
                                 android:textColor="?attr/colorPrimary"
-                                android:textSize="11sp"
+                                android:textSize="@dimen/controls_label_text"
                                 app:cornerRadius="999dp"
                                 app:strokeColor="?attr/colorOutlineVariant" />
                         </LinearLayout>
@@ -2020,6 +2114,24 @@
                                 android:layout_marginBottom="8dp"
                                 android:paddingStart="16dp"
                                 android:text="@string/pref_hide_seat_vent_desc"
+                                android:textColor="?attr/colorOnSurfaceVariant"
+                                android:textSize="11sp" />
+
+                            <!-- Mini map preview on the Controls page -->
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/switchMiniMap"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/label_mini_map_toggle"
+                                android:textColor="?attr/colorOnSurfaceVariant"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="8dp"
+                                android:paddingStart="16dp"
+                                android:text="@string/helper_mini_map_toggle"
                                 android:textColor="?attr/colorOnSurfaceVariant"
                                 android:textSize="11sp" />
                         </LinearLayout>

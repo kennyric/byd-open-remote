@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tablet / unfolded-foldable density: visibly larger touch tiles and values. -->
+    <dimen name="controls_card_padding">22dp</dimen>
+    <dimen name="controls_row_gap">12dp</dimen>
+    <dimen name="controls_row_gap_action">14dp</dimen>
+    <dimen name="controls_row_height">64dp</dimen>
+    <dimen name="controls_tile_min_height">76dp</dimen>
+    <dimen name="controls_ac_height">64dp</dimen>
+    <dimen name="controls_big_value_text">34sp</dimen>
+    <dimen name="controls_soc_text">40sp</dimen>
+    <dimen name="controls_label_text">13sp</dimen>
+    <dimen name="controls_mini_map_height">180dp</dimen>
+</resources>

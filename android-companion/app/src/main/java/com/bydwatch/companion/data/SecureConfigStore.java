@@ -74,6 +74,9 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_HIDE_EXTRA_CONTROLS = "byd_hide_extra_controls";
     private static final String PREF_HIDE_SEAT_VENTILATION = "hide_seat_ventilation";
     private static final String PREF_VERBOSE_LOGS = "byd_verbose_logs";
+    private static final String PREF_MINI_MAP_ENABLED = "byd_mini_map_enabled";
+    private static final String PREF_DEBUG_PREVIEW_ZOOM = "byd_debug_preview_zoom";
+    private static final String PREF_DEBUG_CONTEXT_ZOOM = "byd_debug_context_zoom";
     private static final String PREF_APP_LANGUAGE = "byd_app_language";
     private static final String PREF_WIDGET_STATUS_JSON = "byd_widget_status_json";
     private static final String PREF_WIDGET_LAST_SYNC_MS = "byd_widget_last_sync_ms";
@@ -795,6 +798,36 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void setVerboseLogsEnabled(boolean enabled) {
         prefs.edit().putBoolean(PREF_VERBOSE_LOGS, enabled).apply();
+    }
+
+    @Override
+    public boolean isMiniMapEnabled() {
+        return prefs.getBoolean(PREF_MINI_MAP_ENABLED, true);
+    }
+
+    @Override
+    public void setMiniMapEnabled(boolean enabled) {
+        prefs.edit().putBoolean(PREF_MINI_MAP_ENABLED, enabled).apply();
+    }
+
+    @Override
+    public float getDebugPreviewZoom() {
+        return prefs.getFloat(PREF_DEBUG_PREVIEW_ZOOM, 0f);
+    }
+
+    @Override
+    public void setDebugPreviewZoom(float zoom) {
+        prefs.edit().putFloat(PREF_DEBUG_PREVIEW_ZOOM, zoom).apply();
+    }
+
+    @Override
+    public float getDebugContextZoom() {
+        return prefs.getFloat(PREF_DEBUG_CONTEXT_ZOOM, 0f);
+    }
+
+    @Override
+    public void setDebugContextZoom(float zoom) {
+        prefs.edit().putFloat(PREF_DEBUG_CONTEXT_ZOOM, zoom).apply();
     }
 
     @Override

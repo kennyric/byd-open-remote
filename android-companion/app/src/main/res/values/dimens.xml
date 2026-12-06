@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Current phone values for the Controls card. The w600dp variant raises these. -->
+    <dimen name="controls_card_padding">16dp</dimen>
+    <dimen name="controls_row_gap">8dp</dimen>
+    <dimen name="controls_row_gap_action">10dp</dimen>
+    <dimen name="controls_row_height">48dp</dimen>
+    <dimen name="controls_tile_min_height">40dp</dimen>
+    <dimen name="controls_ac_height">52dp</dimen>
+    <dimen name="controls_big_value_text">22sp</dimen>
+    <dimen name="controls_soc_text">36sp</dimen>
+    <dimen name="controls_label_text">11sp</dimen>
+    <dimen name="controls_mini_map_height">160dp</dimen>
+</resources>

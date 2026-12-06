@@ -45,6 +45,8 @@ public final class RoutedJourney {
         final List<Vertex> vertices;
         final double[] cumulative;
         final double meters;
+        /** SOC per vertex, interpolated from the leg's endpoints; nulls mean unknown. */
+        final Integer[] vertexSoc;
         /** Where this leg starts within the whole active playback, normalized to [0, 1]. */
         double activeStart;
         /** Where this leg ends within the whole active playback, normalized to [0, 1]. */
@@ -52,7 +54,7 @@ public final class RoutedJourney {
         /** Bumped for every parked break before this leg, so prior drives can be told apart. */
         int tripIndex;
 
-        Leg(long t0, long t1, List<Vertex> vertices) {
+        Leg(long t0, long t1, List<Vertex> vertices, Integer startSoc, Integer endSoc) {
             this.t0 = t0;
             this.t1 = t1;
             this.vertices = vertices;
@@ -65,6 +67,29 @@ public final class RoutedJourney {
                 cumulative[i] = total;
             }
             this.meters = total;
+            this.vertexSoc = new Integer[vertices.size()];
+            for (int i = 0; i < vertices.size(); i++) {
+                double f = total <= 0d
+                        ? 1d
+                        : Math.max(0d, Math.min(1d, cumulative[i] / total));
+                vertexSoc[i] = interpolateSoc(startSoc, endSoc, f);
+            }
+        }
+
+        Integer socAtFraction(double fraction) {
+            if (vertexSoc.length == 0) return null;
+            if (vertexSoc.length == 1 || meters <= 0d) {
+                return vertexSoc[vertexSoc.length - 1];
+            }
+            double f = Math.max(0d, Math.min(1d, fraction));
+            double target = f * meters;
+            for (int i = 1; i < vertices.size(); i++) {
+                if (cumulative[i] < target) continue;
+                double segment = cumulative[i] - cumulative[i - 1];
+                double local = segment <= 0d ? 0d : (target - cumulative[i - 1]) / segment;
+                return interpolateSoc(vertexSoc[i - 1], vertexSoc[i], local);
+            }
+            return vertexSoc[vertexSoc.length - 1];
         }
     }
 
@@ -123,9 +148,27 @@ public final class RoutedJourney {
                 vertices.add(new Vertex(a.lat, a.lng));
                 vertices.add(new Vertex(b.lat, b.lng));
             }
-            legs.add(new Leg(a.ts, b.ts, vertices));
+            legs.add(new Leg(a.ts, b.ts, vertices, a.soc, b.soc));
         }
         return new RoutedJourney(legs);
+    }
+
+    /**
+     * Interpolates the battery percentage between two breadcrumb values. A fraction outside
+     * [0, 1] is clamped exactly like position and speed are; 0 and null are both "unknown".
+     */
+    public static Integer interpolateSoc(Integer start, Integer end, double fraction) {
+        Integer a = normalizeSoc(start);
+        Integer b = normalizeSoc(end);
+        if (a == null && b == null) return null;
+        if (a == null) return b;
+        if (b == null) return a;
+        double f = Math.max(0d, Math.min(1d, fraction));
+        return (int) Math.round(a + (b - a) * f);
+    }
+
+    private static Integer normalizeSoc(Integer soc) {
+        return soc != null && soc > 0 ? soc : null;
     }
 
     public boolean isEmpty() {
@@ -223,6 +266,19 @@ public final class RoutedJourney {
             return leg.meters / span * 3.6d;
         }
         return 0d;
+    }
+
+    /** Battery percentage at a moment, or null for journeys recorded before SOC was stored. */
+    public Integer socAt(long ts) {
+        return socAt((double) ts);
+    }
+
+    public Integer socAt(double ts) {
+        if (legs.isEmpty()) return null;
+        Leg leg = legs.get(legIndexAt(ts));
+        double span = leg.t1 - leg.t0;
+        double f = span <= 0d ? 1d : (ts - leg.t0) / span;
+        return leg.socAtFraction(f);
     }
 
     /** The trail as it looked at this moment, one polyline per leg, for drawing or encoding. */

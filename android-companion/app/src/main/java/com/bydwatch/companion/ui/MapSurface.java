@@ -3,6 +3,11 @@ package com.bydwatch.companion.ui;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 
+import androidx.annotation.Nullable;
+
+import com.bydwatch.companion.BuildConfig;
+import com.bydwatch.companion.data.ConfigStore;
+
 import java.util.List;
 
 /**
@@ -13,6 +18,57 @@ import java.util.List;
  * Nothing else in the feature may import the engine.
  */
 public interface MapSurface {
+
+    /** Neighbourhood zoom for the Controls mini map: streets and labels visible at 160dp. */
+    double PREVIEW_ZOOM = 15.0d;
+
+    /** Area-identifying zoom for the full map when it opens on a single point. */
+    double CONTEXT_ZOOM = 14.5d;
+
+    /** Debug zoom strip bounds and step. */
+    float DEBUG_ZOOM_MIN = 10.0f;
+    float DEBUG_ZOOM_MAX = 19.0f;
+    float DEBUG_ZOOM_STEP = 0.5f;
+
+    /** Debug strips exist only when the caller passes true (production passes BuildConfig.DEBUG). */
+    static boolean debugZoomControlsEnabled(boolean debugEnabled) {
+        return debugEnabled;
+    }
+
+    /** Snaps to the 0.5 step and clamps to the debug strip bounds. */
+    static float clampDebugZoom(float zoom) {
+        float snapped = Math.round(zoom * 2f) / 2f;
+        return clampDebugZoomRange(snapped);
+    }
+
+    /** Bounds-only clamp, used when reading a possibly hand-edited debug preference. */
+    static float clampDebugZoomRange(float zoom) {
+        return Math.max(DEBUG_ZOOM_MIN, Math.min(DEBUG_ZOOM_MAX, zoom));
+    }
+
+    static float effectivePreviewZoom(@Nullable ConfigStore configStore) {
+        return effectivePreviewZoom(configStore, BuildConfig.DEBUG);
+    }
+
+    static float effectivePreviewZoom(@Nullable ConfigStore configStore, boolean debugEnabled) {
+        if (debugZoomControlsEnabled(debugEnabled) && configStore != null) {
+            float value = configStore.getDebugPreviewZoom();
+            if (value > 0f) return clampDebugZoomRange(value);
+        }
+        return (float) PREVIEW_ZOOM;
+    }
+
+    static float effectiveContextZoom(@Nullable ConfigStore configStore) {
+        return effectiveContextZoom(configStore, BuildConfig.DEBUG);
+    }
+
+    static float effectiveContextZoom(@Nullable ConfigStore configStore, boolean debugEnabled) {
+        if (debugZoomControlsEnabled(debugEnabled) && configStore != null) {
+            float value = configStore.getDebugContextZoom();
+            if (value > 0f) return clampDebugZoomRange(value);
+        }
+        return (float) CONTEXT_ZOOM;
+    }
 
     /** Prepares the map. Called once, after the view is inflated and after {@link #onCreate}. */
     void init();
@@ -36,8 +92,14 @@ public interface MapSurface {
     default void setFadingTrail(List<TrailSegment> segments, List<Point> stops) {
     }
 
-    /** Frames the given points, or the single point at street zoom. */
+    /** Frames the given points: a single point at {@link #CONTEXT_ZOOM}, or a bounds fit. */
     void fit(List<Point> points);
+
+    /**
+     * Frames a single point at an explicit zoom. Multi-point lists still use the route/bounds fit
+     * (with its street-zoom cap); only the single-point branches use {@code zoom}.
+     */
+    void fitFocus(List<Point> points, double zoom);
 
     /** Glides the camera to a point at street zoom, however far the user has panned away. */
     void animateTo(double lat, double lng);

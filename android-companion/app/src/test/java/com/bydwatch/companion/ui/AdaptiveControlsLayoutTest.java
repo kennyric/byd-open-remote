@@ -2,6 +2,7 @@ package com.bydwatch.companion.ui;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.util.DisplayMetrics;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -62,6 +63,24 @@ public class AdaptiveControlsLayoutTest {
     }
 
     @Test
+    public void innerScrollIsNeededOnlyWhenTheActionContentIsTaller() {
+        assertFalse(AdaptiveControlsLayout.needsInnerScroll(199, 200));
+        assertTrue(AdaptiveControlsLayout.needsInnerScroll(201, 200));
+        assertFalse("equal height fits exactly",
+                AdaptiveControlsLayout.needsInnerScroll(200, 200));
+    }
+
+    @Test
+    public void controlsTileMinHeightIsLargerAtW600Dp() {
+        int phone = themeContext.getResources()
+                .getDimensionPixelSize(R.dimen.controls_tile_min_height);
+        int tablet = width(themeContext, 700).getResources()
+                .getDimensionPixelSize(R.dimen.controls_tile_min_height);
+        assertTrue("w600dp tile height must be larger (" + tablet + "px vs " + phone + "px)",
+                tablet > phone);
+    }
+
+    @Test
     public void twoPaneUsesHorizontalWeightedColumnsAndOneActionScroll() {
         AdaptiveControlsLayout.apply(width(700), paneRoot, stateColumn, actionColumn, rootScroll);
 
@@ -81,7 +100,10 @@ public class AdaptiveControlsLayoutTest {
         assertEquals(1, countScrollViews(actionColumn));
         assertEquals("state page must never become a scroll container",
                 0, countScrollViews(stateColumn));
-        assertFalse("root scroll must be locked in two-pane", rootScroll.isEnabled());
+        assertTrue("two-pane starts in fit mode until the layout measurement decides",
+                rootScroll.isEnabled());
+        assertFalse("inner scroll is disabled while the content fits",
+                ((NestedScrollView) actionScroll).isNestedScrollingEnabled());
 
         assertSame(stateColumn, root.findViewById(R.id.cardLocation).getParent());
         assertSame(stateColumn, root.findViewById(R.id.layoutHealthPanel).getParent());
@@ -149,13 +171,60 @@ public class AdaptiveControlsLayoutTest {
         }
     }
 
+    @Test
+    public void seatVentMatchesPairedButtonWidthAtFoldInnerWidth() {
+        // Galaxy Z Fold6 inner display: 794dp at 374dpi = 1856px.
+        DisplayMetrics metrics = RuntimeEnvironment.getApplication()
+                .getResources().getDisplayMetrics();
+        float oldDensity = metrics.density;
+        float oldScaledDensity = metrics.scaledDensity;
+        int oldDensityDpi = metrics.densityDpi;
+        metrics.density = 374f / 160f;
+        metrics.scaledDensity = metrics.density;
+        metrics.densityDpi = 374;
+        try {
+            Context foldContext = new ContextThemeWrapper(
+                    width(RuntimeEnvironment.getApplication(), 794), R.style.Theme_BydWatch);
+            View foldRoot = LayoutInflater.from(foldContext)
+                    .inflate(R.layout.activity_main, null);
+            AdaptiveControlsLayout.apply(foldContext,
+                    foldRoot.findViewById(R.id.controlsPaneRoot),
+                    foldRoot.findViewById(R.id.controlsStateColumn),
+                    foldRoot.findViewById(R.id.controlsActionColumn),
+                    foldRoot.findViewById(R.id.rootScroll));
+
+            int widthPx = 1856;
+            int heightPx = 2400;
+            foldRoot.measure(
+                    View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY));
+            foldRoot.layout(0, 0, widthPx, heightPx);
+
+            int seatVent = foldRoot.findViewById(R.id.btnSeatVent).getMeasuredWidth();
+            int ventWindows = foldRoot.findViewById(R.id.btnVentWindows).getMeasuredWidth();
+            assertTrue("Seat Vent should have a real measured width", seatVent > 0);
+            assertTrue("Vent Windows should have a real measured width", ventWindows > 0);
+            assertTrue("Seat Vent (" + seatVent + "px) must match Vent Windows ("
+                            + ventWindows + "px) within a pixel or two",
+                    Math.abs(seatVent - ventWindows) <= 2);
+        } finally {
+            metrics.density = oldDensity;
+            metrics.scaledDensity = oldScaledDensity;
+            metrics.densityDpi = oldDensityDpi;
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private Context width(int widthDp) {
+        return width(themeContext, widthDp);
+    }
+
+    private static Context width(Context base, int widthDp) {
         Configuration configuration = new Configuration(
-                themeContext.getResources().getConfiguration());
+                base.getResources().getConfiguration());
         configuration.screenWidthDp = widthDp;
-        return themeContext.createConfigurationContext(configuration);
+        return base.createConfigurationContext(configuration);
     }
 
     private static int countScrollViews(View view) {

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.widget.LinearLayout;
 
 import androidx.core.widget.NestedScrollView;
@@ -12,28 +13,40 @@ import com.bydwatch.companion.R;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Turns the single-column Controls card into a two-page "book spread" on windows that are at
  * least {@link #TWO_PANE_MIN_WIDTH_DP} wide.
  *
- * <p>The left page holds state and does not scroll; the right page holds actions and scrolls
- * inside its own container. Below the threshold everything is put back exactly the way the XML
- * declares it: one vertical column whose only scroll container is the activity's root scroll.
+ * <p>The left page holds state and does not scroll; the right page holds actions. The card only
+ * grows to fill the window when the action content actually needs its own scroll container. With
+ * light content both pages stay {@code wrap_content} and the activity root scroll remains the
+ * scroll owner, so the card never shows a dead area below the controls.
+ *
+ * <p>Below the threshold everything is put back exactly the way the XML declares it: one vertical
+ * column whose only scroll container is the activity's root scroll.
  *
  * <p>All entry points are idempotent: applying twice neither duplicates views nor nests a second
- * scroll container.
+ * scroll container, and a fit/scroll decision is taken at most once per measured size.
  */
 public final class AdaptiveControlsLayout {
 
     static final int TWO_PANE_MIN_WIDTH_DP = 600;
     private static final int COLUMN_GUTTER_DP = 8;
+    private static final Map<View, PaneState> STATES = new WeakHashMap<>();
 
     private AdaptiveControlsLayout() {
     }
 
     static boolean shouldUseTwoPane(int widthDp) {
         return widthDp >= TWO_PANE_MIN_WIDTH_DP;
+    }
+
+    /** Whether the action content is taller than the space the card can occupy. */
+    static boolean needsInnerScroll(int contentPx, int availablePx) {
+        return contentPx > availablePx;
     }
 
     static void apply(Context context, View controlsPaneRoot, View stateColumn,
@@ -56,7 +69,12 @@ public final class AdaptiveControlsLayout {
         }
 
         boolean controlsVisible = isControlsCardVisible(controlsPaneRoot);
-        applyRootScrollMode(controlsPaneRoot, rootScroll, twoPane && controlsVisible);
+        if (!twoPane || !controlsVisible) {
+            STATES.remove(controlsPaneRoot);
+            applyDecision(controlsPaneRoot, rootScroll, false);
+            return;
+        }
+        applyTwoPaneHeight(controlsPaneRoot, rootScroll, actionContent);
     }
 
     private static void arrangeTwoPane(Context context, View paneRoot, View state,
@@ -84,10 +102,11 @@ public final class AdaptiveControlsLayout {
             }
             actionScroll.setVisibility(View.VISIBLE);
             actionScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             NestedScrollView scroll = (NestedScrollView) actionScroll;
-            scroll.setFillViewport(true);
-            scroll.setNestedScrollingEnabled(true);
+            // FillViewport would stretch the measured content to the viewport height in scroll
+            // mode, which would make the fit/scroll decision oscillate on the next apply.
+            scroll.setFillViewport(false);
         }
 
         // The left page owns the state cards; keep location and health there.
@@ -130,14 +149,74 @@ public final class AdaptiveControlsLayout {
         moveToEnd(paneRoot, action, R.id.layoutHealthPanel);
     }
 
-    private static void applyRootScrollMode(View paneRoot, View rootScroll, boolean fillViewport) {
+    /**
+     * In two-pane mode, start from wrap-content (never clipped, no dead card area) and let the
+     * first layout pass decide whether the action content overflows the space available for the
+     * card. The decision is cached per measured size so repeated applies cannot oscillate.
+     */
+    private static void applyTwoPaneHeight(View paneRoot, View rootScroll, View actionContent) {
+        View card = findAncestor(paneRoot, R.id.cardControls);
+        int width = rootScroll.getWidth();
+        int height = rootScroll.getHeight();
+        int available = availableHeight(rootScroll, card);
+        int content = actionContent != null ? actionContent.getMeasuredHeight() : 0;
+
+        PaneState state = STATES.get(paneRoot);
+        if (state == null) {
+            state = new PaneState();
+            STATES.put(paneRoot, state);
+        }
+        if (state.matches(width, height, available, content)) {
+            applyDecision(paneRoot, rootScroll, state.scroll);
+            return;
+        }
+
+        applyDecision(paneRoot, rootScroll, false);
+        if (state.measuring) return;
+        state.measuring = true;
+
+        ViewTreeObserver observer = rootScroll.getViewTreeObserver();
+        if (!observer.isAlive()) {
+            state.measuring = false;
+            return;
+        }
+        observer.addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                ViewTreeObserver current = rootScroll.getViewTreeObserver();
+                if (current.isAlive()) {
+                    current.removeOnGlobalLayoutListener(this);
+                }
+                measureTwoPane(paneRoot, rootScroll);
+            }
+        });
+    }
+
+    private static void measureTwoPane(View paneRoot, View rootScroll) {
+        PaneState state = STATES.get(paneRoot);
+        if (state == null) return;
+        state.measuring = false;
+        if (!paneRoot.isAttachedToWindow() || rootScroll.getHeight() <= 0) return;
+
+        View actionContent = paneRoot.findViewById(R.id.controlsActionScrollContent);
+        View card = findAncestor(paneRoot, R.id.cardControls);
+        int width = rootScroll.getWidth();
+        int height = rootScroll.getHeight();
+        int available = availableHeight(rootScroll, card);
+        int content = actionContent != null ? actionContent.getMeasuredHeight() : 0;
+        boolean scroll = needsInnerScroll(content, available);
+        state.record(width, height, available, content, scroll);
+        applyDecision(paneRoot, rootScroll, scroll);
+    }
+
+    private static void applyDecision(View paneRoot, View rootScroll, boolean scroll) {
         View paneParent = paneRoot.getParent() instanceof View
                 ? (View) paneRoot.getParent() : null;
         View card = findAncestor(paneRoot, R.id.cardControls);
         View rootContent = card != null && card.getParent() instanceof View
                 ? (View) card.getParent() : null;
 
-        int height = fillViewport
+        int height = scroll
                 ? ViewGroup.LayoutParams.MATCH_PARENT
                 : ViewGroup.LayoutParams.WRAP_CONTENT;
         setHeight(paneRoot, height);
@@ -145,12 +224,38 @@ public final class AdaptiveControlsLayout {
         setHeight(card, height);
         setHeight(rootContent, height);
 
-        // In two-pane the card fills the viewport, so the root must not scroll. In one-pane the
-        // root is the one and only scroll container, exactly as before.
-        rootScroll.setEnabled(!fillViewport);
-        if (fillViewport) {
+        View actionScroll = paneRoot.findViewById(R.id.controlsActionScroll);
+        if (actionScroll != null) {
+            setHeight(actionScroll, height);
+            actionScroll.setNestedScrollingEnabled(scroll);
+        }
+
+        // Fit mode leaves the root scroll in charge so nothing clips. Only the overflow case
+        // locks the root and lets the action column scroll inside the card.
+        rootScroll.setEnabled(!scroll);
+        if (scroll) {
             rootScroll.scrollTo(0, 0);
         }
+    }
+
+    /** Space from the card's top to the bottom of the window, minus padding and bottom margin. */
+    private static int availableHeight(View rootScroll, View card) {
+        if (rootScroll == null || card == null || rootScroll.getHeight() <= 0) return 0;
+
+        int top = 0;
+        View current = card;
+        while (current != null && current != rootScroll) {
+            top += current.getTop();
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        View rootContent = card.getParent() instanceof View ? (View) card.getParent() : null;
+        int reserve = rootContent != null ? rootContent.getPaddingBottom() : 0;
+        ViewGroup.LayoutParams params = card.getLayoutParams();
+        if (params instanceof ViewGroup.MarginLayoutParams) {
+            reserve += ((ViewGroup.MarginLayoutParams) params).bottomMargin;
+        }
+        return Math.max(0, rootScroll.getHeight() - top - reserve);
     }
 
     private static LinearLayout.LayoutParams weightedParams(Context context, boolean withGutter) {
@@ -207,5 +312,28 @@ public final class AdaptiveControlsLayout {
 
     private static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    /** Last measured card window and fit/scroll decision, cached per Controls pane. */
+    private static final class PaneState {
+        private int width = -1;
+        private int height = -1;
+        private int available = -1;
+        private int content = -1;
+        private boolean scroll;
+        private boolean measuring;
+
+        boolean matches(int width, int height, int available, int content) {
+            return this.width == width && this.height == height
+                    && this.available == available && this.content == content;
+        }
+
+        void record(int width, int height, int available, int content, boolean scroll) {
+            this.width = width;
+            this.height = height;
+            this.available = available;
+            this.content = content;
+            this.scroll = scroll;
+        }
     }
 }

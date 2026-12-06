@@ -276,6 +276,49 @@ public class TimelapseExporterTest {
     }
 
     @Test
+    public void socInterpolationClampsLikePosition() {
+        assertEquals(Integer.valueOf(71), RoutedJourney.interpolateSoc(71, 65, 0d));
+        assertEquals(Integer.valueOf(68), RoutedJourney.interpolateSoc(71, 65, 0.5d));
+        assertEquals(Integer.valueOf(65), RoutedJourney.interpolateSoc(71, 65, 1d));
+        assertEquals(Integer.valueOf(71), RoutedJourney.interpolateSoc(71, 65, -0.5d));
+        assertEquals(Integer.valueOf(65), RoutedJourney.interpolateSoc(71, 65, 1.5d));
+        assertNull(RoutedJourney.interpolateSoc(null, null, 0.5d));
+        assertEquals(Integer.valueOf(71), RoutedJourney.interpolateSoc(71, null, 0.5d));
+        assertEquals(Integer.valueOf(65), RoutedJourney.interpolateSoc(null, 65, 0.5d));
+    }
+
+    @Test
+    public void journeyBuiltFromPingsCarriesSocAtTheRequestedMoment() {
+        List<Ping> pings = Arrays.asList(
+                new Ping(1000L, 1000L, -6.20d, 106.80d, null, 1, 71),
+                new Ping(2000L, 2000L, -6.19d, 106.80d, null, 1, 65));
+        JourneyTimeline built = JourneyTimeline.fromPings(
+                pings, 0L, Long.MAX_VALUE, JourneyTimeline.DEFAULT_GAP_SECONDS);
+        RoutedJourney journey = RoutedJourney.of(built, null);
+
+        assertEquals(Integer.valueOf(71), journey.socAt(1000L));
+        assertEquals(Integer.valueOf(68), journey.socAt(1500L));
+        assertEquals(Integer.valueOf(65), journey.socAt(2000L));
+        assertEquals(Integer.valueOf(71), journey.socAt(500L));
+        assertEquals(Integer.valueOf(65), journey.socAt(2500L));
+    }
+
+    @Test
+    public void journeyWithoutSocRendersAnEmDash() {
+        List<Ping> pings = Arrays.asList(
+                new Ping(1000L, 1000L, -6.20d, 106.80d, null, 1),
+                new Ping(2000L, 2000L, -6.19d, 106.80d, null, 1));
+        JourneyTimeline built = JourneyTimeline.fromPings(
+                pings, 0L, Long.MAX_VALUE, JourneyTimeline.DEFAULT_GAP_SECONDS);
+        RoutedJourney journey = RoutedJourney.of(built, null);
+
+        assertNull(journey.socAt(1500L));
+        assertEquals("—", TimelapseExporter.hudSocText(journey.socAt(1500L)));
+        assertEquals("—", TimelapseExporter.hudSocValue(null));
+        assertEquals("71%", TimelapseExporter.hudSocText(71));
+    }
+
+    @Test
     public void casingDropsCompletelyOnGhostHistory() {
         assertEquals(0, TimelapseExporter.trailCasingAlpha(0f));
         assertEquals(0, TimelapseExporter.trailCasingAlpha(0.20f));

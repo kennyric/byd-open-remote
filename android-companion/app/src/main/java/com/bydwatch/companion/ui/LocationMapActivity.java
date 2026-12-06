@@ -18,8 +18,10 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
+import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.model.Freshness;
 import com.bydwatch.companion.model.VehicleStatus;
@@ -52,6 +54,9 @@ public class LocationMapActivity extends AppCompatActivity {
 
     private MapSurface surface;
     private BydRepository repository;
+    private ConfigStore configStore;
+    private View debugMapZoomStrip;
+    private TextView tvDebugMapZoomLabel;
 
     private double lat;
     private double lng;
@@ -89,6 +94,9 @@ public class LocationMapActivity extends AppCompatActivity {
         mapView.setOnTouchListener(new MapGestures(mapView, surface));
 
         repository = safeRepository();
+        configStore = safeConfigStore();
+        debugMapZoomStrip = findViewById(R.id.debugMapZoomStrip);
+        tvDebugMapZoomLabel = findViewById(R.id.tvDebugMapZoomLabel);
         if (repository != null) {
             repository.addStatusListener(statusListener);
         }
@@ -101,12 +109,17 @@ public class LocationMapActivity extends AppCompatActivity {
 
         if (VehicleStatus.isValidCoordinates(lat, lng)) {
             surface.setCar(lat, lng, heading);
-            surface.fit(Collections.singletonList(new MapSurface.Point(lat, lng)));
+            fitSinglePoint(surface, lat, lng, MapSurface.effectiveContextZoom(configStore));
         } else {
             Toast.makeText(this, R.string.map_no_location, Toast.LENGTH_SHORT).show();
             finish();
         }
         applyViewportPadding();
+        if (MapSurface.debugZoomControlsEnabled(BuildConfig.DEBUG)) {
+            bindDebugMapZoom();
+        } else if (debugMapZoomStrip != null) {
+            debugMapZoomStrip.setVisibility(View.GONE);
+        }
     }
 
     /**
@@ -130,7 +143,7 @@ public class LocationMapActivity extends AppCompatActivity {
             if (myLat != null && myLng != null) {
                 fitCarAndMe();
             } else if (VehicleStatus.isValidCoordinates(lat, lng)) {
-                surface.fit(Collections.singletonList(new MapSurface.Point(lat, lng)));
+                fitSinglePoint(surface, lat, lng, MapSurface.effectiveContextZoom(configStore));
             }
         });
     }
@@ -154,6 +167,16 @@ public class LocationMapActivity extends AppCompatActivity {
             return app != null ? app.getRepository() : null;
         } catch (Throwable unavailable) {
             // No keystore, no session, or a cold process: the extras are enough to show the map.
+            return null;
+        }
+    }
+
+    @Nullable
+    private ConfigStore safeConfigStore() {
+        try {
+            BydWatchApp app = BydWatchApp.getInstance();
+            return app != null ? app.getConfigStore() : null;
+        } catch (Throwable unavailable) {
             return null;
         }
     }
@@ -392,6 +415,19 @@ public class LocationMapActivity extends AppCompatActivity {
         if (recenter) fitCarAndMe();
     }
 
+    /**
+     * The single-point "where am I" framing: wide enough to identify the area. Route/multi-point
+     * framing still goes through {@link MapSurface#fit(List)} and keeps its street-zoom cap.
+     */
+    static void fitSinglePoint(MapSurface surface, double lat, double lng) {
+        fitSinglePoint(surface, lat, lng, MapSurface.CONTEXT_ZOOM);
+    }
+
+    static void fitSinglePoint(MapSurface surface, double lat, double lng, double zoom) {
+        if (surface == null) return;
+        surface.fitFocus(Collections.singletonList(new MapSurface.Point(lat, lng)), zoom);
+    }
+
     private void fitCarAndMe() {
         List<MapSurface.Point> points = new ArrayList<>(2);
         if (VehicleStatus.isValidCoordinates(lat, lng)) {
@@ -401,6 +437,38 @@ public class LocationMapActivity extends AppCompatActivity {
             points.add(new MapSurface.Point(myLat, myLng));
         }
         if (!points.isEmpty()) surface.fit(points);
+    }
+
+    private void bindDebugMapZoom() {
+        if (debugMapZoomStrip == null || configStore == null) return;
+        debugMapZoomStrip.setVisibility(View.VISIBLE);
+        updateDebugMapZoomLabel();
+        View minus = findViewById(R.id.btnDebugMapZoomMinus);
+        View plus = findViewById(R.id.btnDebugMapZoomPlus);
+        if (minus != null) {
+            minus.setOnClickListener(v -> nudgeDebugContextZoom(-MapSurface.DEBUG_ZOOM_STEP));
+        }
+        if (plus != null) {
+            plus.setOnClickListener(v -> nudgeDebugContextZoom(MapSurface.DEBUG_ZOOM_STEP));
+        }
+    }
+
+    private void updateDebugMapZoomLabel() {
+        if (tvDebugMapZoomLabel == null) return;
+        tvDebugMapZoomLabel.setText(getString(R.string.debug_zoom_format,
+                MapSurface.effectiveContextZoom(configStore)));
+    }
+
+    private void nudgeDebugContextZoom(float delta) {
+        if (!MapSurface.debugZoomControlsEnabled(BuildConfig.DEBUG) || configStore == null) return;
+        float next = MapSurface.clampDebugZoom(
+                MapSurface.effectiveContextZoom(configStore) + delta);
+        configStore.setDebugContextZoom(next);
+        updateDebugMapZoomLabel();
+        if (surface != null && (myLat == null || myLng == null)
+                && VehicleStatus.isValidCoordinates(lat, lng)) {
+            fitSinglePoint(surface, lat, lng, next);
+        }
     }
 
     @Override

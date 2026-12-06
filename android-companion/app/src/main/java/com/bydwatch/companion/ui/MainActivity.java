@@ -63,6 +63,7 @@ import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.DebugLogStore;
+import com.bydwatch.companion.data.DebugStatusInjection;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.lab.AdvancedActivity;
@@ -96,6 +97,7 @@ import com.google.android.material.textfield.TextInputLayout;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.maplibre.android.maps.MapView;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -283,6 +285,10 @@ public class MainActivity extends AppCompatActivity {
     private Button btnRefreshGarage;
     private boolean garageHasContent;
     private View cardLocation;
+    private View locationMiniMap;
+    private LocationMiniMapController locationMiniMapController;
+    private View debugZoomStrip;
+    private TextView tvDebugZoomLabel;
     private TextView tvCarLocation;
     private TextView tvCarLocationHint;
     private Button btnRefreshLocation;
@@ -326,6 +332,7 @@ public class MainActivity extends AppCompatActivity {
     private SwitchCompat switchSmartAlerts;
     private SwitchCompat switchSingleFlightAction;
     private SwitchCompat switchVerboseLogs;
+    private SwitchCompat switchMiniMap;
     private View prefCatGeneralHeader;
     private View prefCatGeneralBody;
     private TextView tvPrefCatGeneralSummary;
@@ -469,6 +476,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (locationMiniMapController != null) {
+            locationMiniMapController.onStart();
+        }
         if (repository != null) {
             repository.addStatusListener(backgroundStatusListener);
             VehicleStatus cached = repository.getCachedStatus();
@@ -482,6 +492,14 @@ public class MainActivity extends AppCompatActivity {
             updateTelemetryUi(cached, true);
         }
         enforceAppLockIfNeeded(true);
+    }
+
+    @Override
+    protected void onPause() {
+        if (locationMiniMapController != null) {
+            locationMiniMapController.onPause();
+        }
+        super.onPause();
     }
 
     @Override
@@ -502,6 +520,9 @@ public class MainActivity extends AppCompatActivity {
         refreshOverdriveControlsCard();
         updateWatchStatus();
         applyAdaptiveControlsLayout();
+        if (locationMiniMapController != null) {
+            locationMiniMapController.onResume();
+        }
     }
 
     private void applyStandardMenuVisibility() {
@@ -646,6 +667,10 @@ public class MainActivity extends AppCompatActivity {
             updateUiHelper = null;
         }
         LocationStore.setSink(null);
+        if (locationMiniMapController != null) {
+            locationMiniMapController.onDestroy();
+            locationMiniMapController = null;
+        }
         super.onDestroy();
     }
 
@@ -767,6 +792,18 @@ public class MainActivity extends AppCompatActivity {
         tvCarLocation = findViewById(R.id.tvCarLocation);
         tvCarLocationHint = findViewById(R.id.tvCarLocationHint);
         btnRefreshLocation = findViewById(R.id.btnRefreshLocation);
+        locationMiniMap = findViewById(R.id.locationMiniMap);
+        debugZoomStrip = findViewById(R.id.debugZoomStrip);
+        tvDebugZoomLabel = findViewById(R.id.tvDebugZoomLabel);
+        locationMiniMapController = new LocationMiniMapController(locationMiniMap,
+                (context, container) -> {
+                    MapLibreMapSurface.initialize(context);
+                    MapView mapView = new MapView(context);
+                    LocationMiniMapController.forwardTapsTo(mapView, this::onLocationCardClicked);
+                    MapLibreMapSurface surface = new MapLibreMapSurface(mapView);
+                    surface.setNonInteractive(true);
+                    return new LocationMiniMapController.CreatedMap(mapView, surface);
+                });
         tvHealthMeta = findViewById(R.id.tvHealthMeta);
         tvTpmsLf = findViewById(R.id.tvTpmsLf);
         tvTpmsRf = findViewById(R.id.tvTpmsRf);
@@ -887,6 +924,7 @@ public class MainActivity extends AppCompatActivity {
         switchSmartAlerts = findViewById(R.id.switchSmartAlerts);
         switchSingleFlightAction = findViewById(R.id.switchSingleFlightAction);
         switchVerboseLogs = findViewById(R.id.switchVerboseLogs);
+        switchMiniMap = findViewById(R.id.switchMiniMap);
         toggleBiometricScope = findViewById(R.id.toggleBiometricScope);
         layoutBiometricOptions = findViewById(R.id.layoutBiometricOptions);
         etBiometricGraceMinutes = findViewById(R.id.etBiometricGraceMinutes);
@@ -952,6 +990,56 @@ public class MainActivity extends AppCompatActivity {
     private void applyAdaptiveControlsLayout() {
         AdaptiveControlsLayout.apply(this, controlsPaneRoot, controlsStateColumn,
                 controlsActionColumn, rootScroll);
+        updateLocationMiniMap(lastStatus);
+    }
+
+    private void updateLocationMiniMap(VehicleStatus status) {
+        if (locationMiniMapController == null) return;
+        locationMiniMapController.setPreviewZoom(MapSurface.effectivePreviewZoom(configStore));
+        boolean enabled = configStore == null || configStore.isMiniMapEnabled();
+        boolean onControls = cardControls != null && cardControls.getVisibility() == View.VISIBLE;
+        boolean show = LocationMiniMapController.shouldShowMiniMap(enabled, onControls, status);
+
+        // Turning the preference off tears the native view down; turning it on recreates lazily
+        // on the next Controls-page render.
+        locationMiniMapController.setPreferenceEnabled(enabled);
+        if (show) {
+            locationMiniMapController.update(true, status.latitude, status.longitude,
+                    status.gpsHeading);
+        } else {
+            locationMiniMapController.update(false, null, null, null);
+        }
+    }
+
+    private void bindPreviewDebugZoom() {
+        if (debugZoomStrip == null || configStore == null) return;
+        debugZoomStrip.setVisibility(View.VISIBLE);
+        updateDebugPreviewZoomLabel();
+        View minus = findViewById(R.id.btnDebugZoomMinus);
+        View plus = findViewById(R.id.btnDebugZoomPlus);
+        if (minus != null) {
+            minus.setOnClickListener(v -> nudgeDebugPreviewZoom(-MapSurface.DEBUG_ZOOM_STEP));
+        }
+        if (plus != null) {
+            plus.setOnClickListener(v -> nudgeDebugPreviewZoom(MapSurface.DEBUG_ZOOM_STEP));
+        }
+    }
+
+    private void updateDebugPreviewZoomLabel() {
+        if (tvDebugZoomLabel == null) return;
+        tvDebugZoomLabel.setText(getString(R.string.debug_zoom_format,
+                MapSurface.effectivePreviewZoom(configStore)));
+    }
+
+    private void nudgeDebugPreviewZoom(float delta) {
+        if (!MapSurface.debugZoomControlsEnabled(BuildConfig.DEBUG) || configStore == null) return;
+        float next = MapSurface.clampDebugZoom(
+                MapSurface.effectivePreviewZoom(configStore) + delta);
+        configStore.setDebugPreviewZoom(next);
+        updateDebugPreviewZoomLabel();
+        if (locationMiniMapController != null) {
+            locationMiniMapController.applyPreviewZoom(next);
+        }
     }
 
     private void initValues() {
@@ -1014,6 +1102,9 @@ public class MainActivity extends AppCompatActivity {
             if (switchVerboseLogs != null) {
                 switchVerboseLogs.setChecked(configStore.isVerboseLogsEnabled());
             }
+            if (switchMiniMap != null) {
+                switchMiniMap.setChecked(configStore.isMiniMapEnabled());
+            }
             updateBiometricSettingsUi();
             if (switchHideExtraControls != null) {
                 switchHideExtraControls.setChecked(configStore.isHideExtraControls());
@@ -1069,6 +1160,15 @@ public class MainActivity extends AppCompatActivity {
 
         if (isDemoFlavor()) {
             applyDebugDemoState(getIntent() != null ? getIntent() : new Intent());
+        }
+
+        // Debug builds only: render a captured BYD payload exactly like a live poll would.
+        // DebugStatusInjection.load is inert in release, and does nothing when the file is absent.
+        if (BuildConfig.DEBUG) {
+            VehicleStatus debugStatus = DebugStatusInjection.load(this, configStore);
+            if (debugStatus != null) {
+                updateTelemetryUi(debugStatus);
+            }
         }
     }
 
@@ -1571,6 +1671,14 @@ public class MainActivity extends AppCompatActivity {
                 return false;
             });
         }
+        if (locationMiniMap != null) {
+            locationMiniMap.setOnClickListener(v -> onLocationCardClicked());
+        }
+        if (MapSurface.debugZoomControlsEnabled(BuildConfig.DEBUG)) {
+            bindPreviewDebugZoom();
+        } else if (debugZoomStrip != null) {
+            debugZoomStrip.setVisibility(View.GONE);
+        }
         if (btnRefreshLocation != null) {
             btnRefreshLocation.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_LOCATION, -1));
         }
@@ -1733,6 +1841,14 @@ public class MainActivity extends AppCompatActivity {
                     logMessage("Extra telemetry logs " + (isChecked ? "enabled" : "disabled") + ".");
                 }
                 updatePreferenceCategorySummaries();
+            });
+        }
+        if (switchMiniMap != null) {
+            switchMiniMap.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (configStore != null) {
+                    configStore.setMiniMapEnabled(isChecked);
+                }
+                updateLocationMiniMap(lastStatus);
             });
         }
         if (toggleBiometricScope != null) {
@@ -3094,6 +3210,7 @@ public class MainActivity extends AppCompatActivity {
             tvCarLocationHint.setText(R.string.label_location_tap_sync);
             tvCarLocationHint.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
         }
+        updateLocationMiniMap(status);
     }
 
     private void onLocationCardClicked() {

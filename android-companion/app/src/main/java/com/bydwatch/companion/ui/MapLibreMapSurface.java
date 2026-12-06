@@ -48,7 +48,7 @@ import java.util.List;
  *
  * <p>No API key: the style is a public JSON document, and attribution stays on as the licence asks.
  */
-public final class MapLibreMapSurface implements MapSurface {
+public final class MapLibreMapSurface implements MapSurface, LocationMiniMapController.MiniMap {
 
     private static final String STYLE_URL = "https://tiles.openfreemap.org/styles/bright";
     private static final int TRAIL_RECORDED = 0xFF1E8E63;
@@ -98,6 +98,7 @@ public final class MapLibreMapSurface implements MapSurface {
     private List<Point> fadingStops = Collections.emptyList();
 
     private boolean overlaysVisible = true;
+    private boolean nonInteractive;
 
     private boolean hasCar;
     private double carLat;
@@ -114,6 +115,7 @@ public final class MapLibreMapSurface implements MapSurface {
 
     @Nullable
     private List<Point> pendingFit;
+    private double pendingFitZoom = CONTEXT_ZOOM;
 
     @Nullable
     private MapSnapshotter activeSnapshotter;
@@ -136,6 +138,25 @@ public final class MapLibreMapSurface implements MapSurface {
         MapLibre.getInstance(context.getApplicationContext());
     }
 
+    /**
+     * Preview mode: all gestures off and no logo/compass chrome, while keeping the same
+     * attribution the full map screen uses. Safe to call before the style is ready.
+     */
+    public void setNonInteractive(boolean nonInteractive) {
+        this.nonInteractive = nonInteractive;
+        applyNonInteractiveUi();
+    }
+
+    private void applyNonInteractiveUi() {
+        if (map == null || !nonInteractive) return;
+        map.getUiSettings().setAllGesturesEnabled(false);
+        map.getUiSettings().setLogoEnabled(false);
+        map.getUiSettings().setCompassEnabled(false);
+        // The preview supplies its own credit line inside the card; the full map keeps the
+        // standard attribution badge set in onMapReady().
+        map.getUiSettings().setAttributionEnabled(false);
+    }
+
     @Override
     public void init() {
         view.getMapAsync(this::onMapReady);
@@ -148,14 +169,16 @@ public final class MapLibreMapSurface implements MapSurface {
         ready.getUiSettings().setAttributionEnabled(true);
         // The app supplies its own double-tap-drag gesture (MapGestures); the built-in one would fight it.
         ready.getUiSettings().setDoubleTapGesturesEnabled(false);
+        applyNonInteractiveUi();
         ready.setStyle(new Style.Builder().fromUri(STYLE_URL), style -> {
             initTrailLayers(style);
             styleLoaded = true;
             redraw();
             if (pendingFit != null) {
                 List<Point> points = pendingFit;
+                double zoom = pendingFitZoom;
                 pendingFit = null;
-                fit(points);
+                fitInternal(points, zoom);
             }
         });
     }
@@ -447,16 +470,26 @@ public final class MapLibreMapSurface implements MapSurface {
 
     @Override
     public void fit(List<Point> points) {
+        fitInternal(points, CONTEXT_ZOOM);
+    }
+
+    @Override
+    public void fitFocus(List<Point> points, double zoom) {
+        fitInternal(points, zoom);
+    }
+
+    private void fitInternal(List<Point> points, double singlePointZoom) {
         if (points == null || points.isEmpty()) return;
         if (map == null || !styleLoaded) {
             pendingFit = new ArrayList<>(points);
+            pendingFitZoom = singlePointZoom;
             return;
         }
         if (points.size() == 1) {
             Point only = points.get(0);
             map.animateCamera(CameraUpdateFactory.newCameraPosition(new CameraPosition.Builder()
                     .target(new LatLng(only.lat, only.lng))
-                    .zoom(streetZoom())
+                    .zoom(Math.max(0d, singlePointZoom))
                     .padding(0d, 0d, 0d, 0d)
                     .bearing(0d)
                     .tilt(0d)
@@ -473,8 +506,8 @@ public final class MapLibreMapSurface implements MapSurface {
         if (view.getWidth() > 0 && view.getHeight() > 0) {
             CameraPosition fitted = map.getCameraForLatLngBounds(built, safePad);
             if (fitted != null) {
-                double maxZoom = streetZoom();
-                double targetZoom = Math.min(fitted.zoom, maxZoom);
+                double targetZoom = capRouteZoom(fitted.zoom,
+                        view.getResources().getDisplayMetrics().density);
                 map.animateCamera(CameraUpdateFactory.newCameraPosition(
                         new CameraPosition.Builder(fitted)
                                 .zoom(targetZoom)
@@ -552,11 +585,23 @@ public final class MapLibreMapSurface implements MapSurface {
         }
     }
 
-    /** Street-level zoom, adjusted for screen density so the view reads the same on every phone. */
+    /**
+     * MAX zoom cap when fitting a route or multi-point bounds, so journey framing is unchanged.
+     * Single-point "where am I" views pass {@link MapSurface#PREVIEW_ZOOM} or
+     * {@link MapSurface#CONTEXT_ZOOM} through {@link #fitFocus(List, double)} instead.
+     */
     private double streetZoom() {
-        float density = view.getResources().getDisplayMetrics().density;
+        return streetZoom(view.getResources().getDisplayMetrics().density);
+    }
+
+    static double streetZoom(float density) {
         double offset = density > 1f ? Math.log(density) / Math.log(2d) : 0d;
         return 16.5d + offset;
+    }
+
+    /** Route/bounds zoom after applying the density-aware street-zoom cap. */
+    static double capRouteZoom(double fittedZoom, float density) {
+        return Math.min(fittedZoom, streetZoom(density));
     }
 
     @Override

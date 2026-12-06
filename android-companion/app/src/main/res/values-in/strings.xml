@@ -188,6 +188,10 @@
     <string name="backup_read_failed">Tidak dapat membaca file cadangan</string>
     <string name="pref_hide_seat_vent_title">Sembunyikan Ventilasi Kursi</string>
     <string name="pref_hide_seat_vent_desc">Sembunyikan Ventilasi Kursi di Beranda &amp; Popup AC</string>
+    <string name="label_mini_map_toggle">Pratinjau peta mini</string>
+    <string name="helper_mini_map_toggle">Menampilkan pratinjau peta di bawah baris lokasi pada halaman Kontrol.</string>
+    <string name="mini_map_attribution">© OpenStreetMap</string>
+    <string name="debug_zoom_format">z %1$.1f</string>
     <string name="label_watch_edition">Edisi Aplikasi Jam:</string>
     <string name="label_widget_sync_freq">Sinkron Otomatis Widget</string>
     <string name="label_widget_battery_style">Gaya Widget 4×2 / 4×3</string>

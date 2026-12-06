@@ -28,16 +28,23 @@ public final class JourneyTimeline {
         public final double lng;
         /** Degrees clockwise from north as the car reported it, or null when unknown. */
         public final Double heading;
+        /** Battery percentage at this point, or null when the recording did not carry one. */
+        public final Integer soc;
 
         public Point(long ts, double lat, double lng) {
-            this(ts, lat, lng, null);
+            this(ts, lat, lng, null, null);
         }
 
         public Point(long ts, double lat, double lng, Double heading) {
+            this(ts, lat, lng, heading, null);
+        }
+
+        public Point(long ts, double lat, double lng, Double heading, Integer soc) {
             this.ts = ts;
             this.lat = lat;
             this.lng = lng;
             this.heading = heading;
+            this.soc = soc != null && soc > 0 ? soc : null;
         }
     }
 
@@ -77,13 +84,13 @@ public final class JourneyTimeline {
         for (int i = 0; i < sorted.size(); i++) {
             Ping p = sorted.get(i);
             if (p.firstTs >= sinceTs && p.firstTs <= untilTs) {
-                points.add(new Point(p.firstTs, p.lat, p.lng, p.heading));
+                points.add(new Point(p.firstTs, p.lat, p.lng, p.heading, p.soc));
             }
             if (p.lastTs > p.firstTs && p.lastTs >= sinceTs && p.lastTs <= untilTs) {
                 if (i + 1 < sorted.size()) {
                     Ping next = sorted.get(i + 1);
                     if (next.firstTs <= untilTs && (next.firstTs - p.lastTs) <= gapSeconds) {
-                        points.add(new Point(p.lastTs, p.lat, p.lng, p.heading));
+                        points.add(new Point(p.lastTs, p.lat, p.lng, p.heading, p.soc));
                     }
                 }
             }
