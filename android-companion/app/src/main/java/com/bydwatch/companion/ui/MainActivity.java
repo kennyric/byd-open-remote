@@ -161,6 +161,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvHeaderTitle;
     private TextView tvHeaderSubtitle;
     private View cardControls;
+    private View controlsPaneRoot;
+    private View controlsStateColumn;
+    private View controlsActionColumn;
     private View cardOverdriveControls;
     private TextView tvOverdriveControlsStatus;
     private TextView tvOverdriveCurrentSummary;
@@ -498,6 +501,7 @@ public class MainActivity extends AppCompatActivity {
         applyStandardMenuVisibility();
         refreshOverdriveControlsCard();
         updateWatchStatus();
+        applyAdaptiveControlsLayout();
     }
 
     private void applyStandardMenuVisibility() {
@@ -680,6 +684,9 @@ public class MainActivity extends AppCompatActivity {
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle);
         tvHeaderSubtitle = findViewById(R.id.tvHeaderSubtitle);
         cardControls = findViewById(R.id.cardControls);
+        controlsPaneRoot = findViewById(R.id.controlsPaneRoot);
+        controlsStateColumn = findViewById(R.id.controlsStateColumn);
+        controlsActionColumn = findViewById(R.id.controlsActionColumn);
         cardOverdriveControls = findViewById(R.id.cardOverdriveControls);
         tvOverdriveControlsStatus = findViewById(R.id.tvOverdriveControlsStatus);
         tvOverdriveCurrentSummary = findViewById(R.id.tvOverdriveCurrentSummary);
@@ -939,6 +946,12 @@ public class MainActivity extends AppCompatActivity {
                 return false;
             });
         }
+        applyAdaptiveControlsLayout();
+    }
+
+    private void applyAdaptiveControlsLayout() {
+        AdaptiveControlsLayout.apply(this, controlsPaneRoot, controlsStateColumn,
+                controlsActionColumn, rootScroll);
     }
 
     private void initValues() {
@@ -1422,6 +1435,7 @@ public class MainActivity extends AppCompatActivity {
             drawerLayout.closeDrawer(GravityCompat.START);
         }
         applyOverdriveControlsVisibility();
+        applyAdaptiveControlsLayout();
     }
 
     private void updateHeaderSubtitleForPage(int navItemId) {
