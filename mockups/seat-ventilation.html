@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BYD Open Remote — Seat Ventilation Mockup</title>
+<style>
+  :root {
+    --bg: #0c0f0e;
+    --surface: #141917;
+    --surface-2: #1c2420;
+    --surface-3: #232d28;
+    --border: rgba(255, 255, 255, 0.10);
+    --text: #e4ebe7;
+    --muted: #93a39b;
+    --primary: #6ddbac;
+    --primary-container: #143d2e;
+    --on-primary-container: #9bf5ce;
+    --cool: #67d4ff;
+    --cool-container: #123344;
+    --cool-text: #a5e6ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090b0a;
+    color: var(--text);
+    font-family: 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+    padding: 36px 40px 44px;
+    width: 1120px;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 28px;
+  }
+  .header h1 {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin-bottom: 6px;
+  }
+  .header p {
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 36px;
+    align-items: start;
+  }
+  .col-title {
+    text-align: center;
+    margin-bottom: 14px;
+  }
+  .col-title .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .col-title .badge.rec {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+  .col-title h2 {
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .col-title small {
+    display: block;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .phone {
+    background: var(--bg);
+    border: 1.5px solid #262f2b;
+    border-radius: 28px;
+    padding: 20px 18px 22px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 14px;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .row:last-child { margin-bottom: 0; }
+  .btn {
+    flex: 1;
+    height: 40px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn.active-cool {
+    background: var(--cool-container);
+    border-color: var(--cool);
+    color: var(--cool-text);
+    font-weight: 600;
+  }
+  .btn.new-ring {
+    box-shadow: 0 0 0 1.5px rgba(103, 212, 255, 0.35);
+  }
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 12px 2px 8px;
+  }
+  .ac-card {
+    background: var(--primary-container);
+    border: 1px solid rgba(109, 219, 172, 0.35);
+    border-radius: 16px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-card .title { font-size: 14px; font-weight: 600; color: var(--on-primary-container); }
+  .ac-card .sub { font-size: 12px; color: rgba(155, 245, 206, 0.8); margin-top: 2px; }
+  .pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--on-primary-container);
+  }
+  /* Dialog styling */
+  .dialog {
+    background: #181e1c;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 24px;
+    padding: 18px;
+  }
+  .dialog-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .dialog-head h3 { font-size: 17px; font-weight: 600; }
+  .dialog-head .mode-pill {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+  .subcard {
+    background: var(--surface-2);
+    border-radius: 14px;
+    padding: 11px 12px;
+    margin-bottom: 8px;
+  }
+  .subcard.highlight {
+    border: 1px solid rgba(103, 212, 255, 0.45);
+    background: linear-gradient(180deg, rgba(18, 51, 68, 0.55), var(--surface-2));
+  }
+  .subcard-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .subcard-top span { font-size: 13px; font-weight: 600; }
+  .subcard-top .val { font-size: 14px; font-weight: 700; color: var(--primary); }
+  .chips {
+    display: flex;
+    gap: 6px;
+  }
+  .chip {
+    flex: 1;
+    height: 32px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--surface-3);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .chip.sel {
+    background: var(--primary-container);
+    border-color: var(--primary);
+    color: var(--on-primary-container);
+  }
+  .chip.sel-cool {
+    background: var(--cool-container);
+    border-color: var(--cool);
+    color: var(--cool-text);
+  }
+  .seat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .seat-row:first-of-type { margin-top: 0; }
+  .seat-name {
+    width: 74px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .btn-text {
+    padding: 8px 14px;
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .btn-filled {
+    padding: 8px 18px;
+    border-radius: 12px;
+    background: var(--primary);
+    color: #062116;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .tag-new {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--cool-text);
+    background: var(--cool-container);
+    padding: 2px 7px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>Seat Ventilation UI Options (Cloud VENTILATIONHEATING)</h1>
+    <p>Preserves driver &amp; passenger heat/vent snapshot automatically &middot; Levels: Off (0) &middot; Low (1) &middot; High (2)</p>
+  </div>
+
+  <div class="grid">
+    <!-- Option 1 -->
+    <div>
+      <div class="col-title">
+        <div class="badge">Option 1</div>
+        <h2>Home Quick-Cycle Row</h2>
+        <small>Matches Seat Heat: tap cycles Off &rarr; Low &rarr; High &rarr; Off</small>
+      </div>
+      <div class="phone">
+        <div class="ac-card">
+          <div>
+            <div class="title">Climate Control</div>
+            <div class="sub">22&deg;C &middot; Body+Feet &middot; 20 min</div>
+          </div>
+          <div class="pill">Auto</div>
+        </div>
+        <div class="card">
+          <div class="section-label" style="margin-top:0">Comfort Controls</div>
+          <div class="row">
+            <div class="btn">Vent Windows</div>
+            <div class="btn">Close Windows</div>
+          </div>
+          <div class="row">
+            <div class="btn">Bat Heat</div>
+            <div class="btn">Seat Heat: Off</div>
+          </div>
+          <div class="row">
+            <div class="btn active-cool new-ring">Driver Vent: High</div>
+            <div class="btn new-ring">Pass. Vent: Off</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Option 2 -->
+    <div>
+      <div class="col-title">
+        <div class="badge rec">Option 2 &middot; Recommended</div>
+        <h2>Climate Popup + Home Seat Vent</h2>
+        <small>Direct Off / Low / High chips for Driver &amp; Passenger</small>
+      </div>
+      <div class="phone">
+        <div class="dialog">
+          <div class="dialog-head">
+            <h3>Climate Control</h3>
+            <span class="mode-pill">Auto</span>
+          </div>
+
+          <div class="subcard">
+            <div class="subcard-top" style="margin-bottom:0">
+              <span>Target Temperature</span>
+              <span class="val">22&deg;C</span>
+            </div>
+          </div>
+
+          <div class="subcard">
+            <div class="subcard-top"><span>Vent Direction</span></div>
+            <div class="chips">
+              <div class="chip">Body</div>
+              <div class="chip sel">Body+Feet</div>
+              <div class="chip">Feet</div>
+            </div>
+          </div>
+
+          <div class="subcard">
+            <div class="subcard-top"><span>Session Timer</span></div>
+            <div class="chips">
+              <div class="chip">10m</div>
+              <div class="chip">15m</div>
+              <div class="chip sel">20m</div>
+              <div class="chip">25m</div>
+              <div class="chip">30m</div>
+            </div>
+          </div>
+
+          <div class="subcard highlight">
+            <div class="subcard-top">
+              <span>Seat Ventilation</span>
+              <span class="tag-new">New</span>
+            </div>
+            <div class="seat-row">
+              <div class="seat-name">Driver</div>
+              <div class="chips" style="flex:1">
+                <div class="chip">Off</div>
+                <div class="chip">Low</div>
+                <div class="chip sel-cool">High</div>
+              </div>
+            </div>
+            <div class="seat-row">
+              <div class="seat-name">Passenger</div>
+              <div class="chips" style="flex:1">
+                <div class="chip sel-cool">Off</div>
+                <div class="chip">Low</div>
+                <div class="chip">High</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dialog-actions">
+            <div class="btn-text">Cancel</div>
+            <div class="btn-filled">Apply Now</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

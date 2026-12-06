@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timelapse share — sheet options</title>
+<style>
+  :root{
+    --bg:#0F1412;--card:#171D1A;--inner:#202724;--stroke:#2F3934;
+    --emerald:#6DDBAC;--cyan:#7ED0FF;--amber:#F5C77E;--rose:#F09A9A;
+    --text:#E1E8E3;--text2:#B8C3BC;--muted:#87938C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:26px 22px 60px;background:#080A09;color:var(--text);
+       font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{max-width:940px}
+  h1{font-size:21px;margin:0 0 6px}
+  h2{font-size:13px;margin:38px 0 6px;color:var(--emerald);letter-spacing:.08em;text-transform:uppercase}
+  p.lede{color:var(--text2);font-size:12.5px;line-height:1.6;margin:0 0 10px;max-width:860px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .meta{font-size:9.5px;border:1px solid var(--stroke);border-radius:999px;padding:3px 9px;color:var(--text2)}
+  .meta.g{color:var(--emerald);border-color:#2E5B4B;background:#152A24}
+  .grid{display:flex;gap:22px;flex-wrap:wrap;margin-top:16px;align-items:flex-start}
+  .col{width:320px}
+  .phone{width:320px;background:var(--bg);border:1px solid var(--stroke);border-radius:26px;
+         padding:9px;box-shadow:0 14px 30px rgba(0,0,0,.5)}
+  .screen{position:relative;border-radius:19px;overflow:hidden;background:var(--bg);height:610px}
+  .statusbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;
+             padding:5px 12px 0;font-size:8px;color:#4C5A55;z-index:6}
+  .map{position:absolute;inset:0;background:#F3EFE7}
+  .map svg{width:100%;height:100%;display:block}
+  .dim{position:absolute;inset:0;background:rgba(6,9,8,.55);z-index:4}
+  .topbar{position:absolute;top:24px;left:12px;right:12px;display:flex;align-items:center;gap:8px;z-index:5}
+  .circle{width:40px;height:40px;border-radius:999px;background:#1B211D;color:#E9F1EC;
+          display:flex;align-items:center;justify-content:center;font-size:15px;flex:0 0 auto}
+  .pill{height:40px;padding:0 16px;border-radius:999px;background:#1B211D;color:#E9F1EC;
+        display:flex;align-items:center;font-size:13px;font-weight:700}
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--card);
+         border-radius:22px 22px 0 0;padding:12px 16px 20px;z-index:5}
+  .handle{width:34px;height:3px;border-radius:99px;background:#3A4640;margin:0 auto 10px}
+  .row{display:flex;align-items:center;gap:10px}
+  .thumb{width:58px;height:100px;border-radius:10px;overflow:hidden;position:relative;flex:0 0 auto;
+         border:1px solid #2E3A34}
+  .thumb .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+               color:#fff;font-size:18px;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+  .thumb .len{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.7);color:#fff;
+              font-size:6.5px;border-radius:4px;padding:1px 3px}
+  .title{font-size:15px;font-weight:800}
+  .sub{font-size:9.5px;color:var(--muted);margin-top:3px;line-height:1.5}
+  .btnrow{display:flex;gap:8px;margin-top:12px}
+  .btn{flex:1;height:44px;border-radius:13px;display:flex;align-items:center;justify-content:center;
+       font-size:12px;font-weight:700;gap:6px}
+  .btn.primary{background:#1E6B52;color:#EAFBF4}
+  .btn.ghost{background:var(--inner);border:1px solid var(--stroke);color:var(--text2)}
+  .apps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+  .app{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:8.5px;color:var(--text2)}
+  .app i{width:44px;height:44px;border-radius:14px;background:var(--inner);border:1px solid #26302B;
+         display:flex;align-items:center;justify-content:center;font-size:18px;font-style:normal}
+  .note{font-size:7.5px;color:var(--muted);margin-top:12px;line-height:1.5}
+  .cap{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.55}
+  .cap b{color:var(--text2)}
+
+  /* system chooser, for comparison */
+  .sys{position:absolute;left:0;right:0;bottom:0;background:#1A1F1C;border-radius:18px 18px 0 0;
+       padding:14px 14px 18px;z-index:5}
+  .sysrow{display:flex;gap:14px;flex-wrap:wrap;padding:6px 2px}
+  .sysapp{width:58px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:8px;color:#B8C3BC}
+  .sysapp i{width:46px;height:46px;border-radius:999px;background:#2A322D;display:flex;
+            align-items:center;justify-content:center;font-size:17px;font-style:normal}
+
+  /* inline card variant */
+  .card{margin:12px 16px 0;background:var(--card);border:1px solid var(--stroke);border-radius:16px;padding:12px}
+  .bar{height:6px;border-radius:99px;background:#26302B;overflow:hidden;margin-top:8px}
+  .bar i{display:block;height:100%;background:var(--emerald);border-radius:99px}
+
+  .table{max-width:980px;margin-top:16px;border:1px solid var(--stroke);border-radius:14px;
+         background:var(--card);padding:4px 16px 14px}
+  table{border-collapse:collapse;width:100%;font-size:10.5px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #26302B;vertical-align:top}
+  th{font-size:8px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  td{color:var(--text2)} td b{color:var(--text)}
+  code{color:var(--cyan);background:#131A17;border-radius:4px;padding:1px 4px;font-size:9.5px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Timelapse — where the share goes</h1>
+  <p class="lede">Today, exporting ends by throwing the file at Android's system chooser: a grid of
+  unrelated app icons, no preview, no size, no way back to the app. Three ways to own that moment
+  instead. The system sheet never disappears — it becomes the last item, not the first screen.</p>
+  <div class="chips">
+    <span class="meta g">mockup · share v1</span>
+    <span class="meta">post-export</span>
+    <span class="meta">drops straight into TimelapseActivity</span>
+  </div>
+</header>
+
+<!-- ============================================================ -->
+<h2>1 · Today, and the recommended replacement</h2>
+<div class="grid">
+
+  <div class="col">
+    <div class="phone"><div class="screen">
+      <div class="statusbar"><span>9:12</span><span>4G ⚡ 47%</span></div>
+      <div class="map" id="m1"></div>
+      <div class="dim"></div>
+      <div class="sys">
+        <div class="handle" style="margin-bottom:8px"></div>
+        <div style="font-size:11px;font-weight:700;color:#E1E8E3;padding:0 2px 4px">Share with</div>
+        <div class="sysrow">
+          <div class="sysapp"><i>💬</i>Messages</div>
+          <div class="sysapp"><i>✉️</i>Gmail</div>
+          <div class="sysapp"><i>🔵</i>Bluetooth</div>
+          <div class="sysapp"><i>📁</i>Files</div>
+          <div class="sysapp"><i>📷</i>Photos</div>
+          <div class="sysapp"><i>⋯</i>More</div>
+        </div>
+        <div style="font-size:7.5px;color:#6E7872;padding:8px 2px 0">com.bydopenremote.app · video/mp4</div>
+      </div>
+    </div></div>
+    <div class="cap"><b>Today.</b> The chooser knows nothing about the video — no preview, no duration,
+    no size, and WhatsApp/Instagram only show up if the phone has them installed. It also can't offer
+    "save to gallery", because the file already exists in app storage.</div>
+  </div>
+
+  <div class="col">
+    <div class="phone"><div class="screen">
+      <div class="statusbar"><span>9:12</span><span>4G ⚡ 47%</span></div>
+      <div class="map" id="m2"></div>
+      <div class="dim"></div>
+      <div class="topbar">
+        <div class="circle">←</div>
+        <div class="pill">Timelapse</div>
+      </div>
+      <div class="sheet">
+        <div class="handle"></div>
+        <div class="row">
+          <div class="thumb" id="thumb1">
+            <div class="play">▶</div>
+            <div class="len">0:26</div>
+          </div>
+          <div style="flex:1;min-width:0">
+            <div class="title">Timelapse ready</div>
+            <div class="sub">26 s · 720 × 1568 · 8.2 MB<br>Saved in Movies · 25 Nov 09:04</div>
+          </div>
+        </div>
+        <div class="btnrow">
+          <div class="btn primary">Share…</div>
+          <div class="btn ghost">Save to gallery</div>
+        </div>
+        <div class="apps">
+          <div class="app"><i>💬</i>WhatsApp</div>
+          <div class="app"><i>📸</i>Instagram</div>
+          <div class="app"><i>✈️</i>Telegram</div>
+          <div class="app"><i>⋯</i>More</div>
+        </div>
+        <div class="note">Sharing hands the file to the app you pick. Nothing is uploaded from here.</div>
+      </div>
+    </div></div>
+    <div class="cap"><b>A · result sheet (recommended).</b> The video is the subject: a real first-frame
+    thumbnail with duration, then the two things anyone actually wants — send it, or make it permanent.
+    Direct app shortcuts sit above the system chooser, which stays one tap away.</div>
+  </div>
+
+  <div class="col">
+    <div class="phone"><div class="screen">
+      <div class="statusbar"><span>9:12</span><span>4G ⚡ 47%</span></div>
+      <div class="map" id="m3"></div>
+      <div class="topbar">
+        <div class="circle">←</div>
+        <div class="pill">Timelapse</div>
+      </div>
+      <div style="position:absolute;left:0;right:0;bottom:0;background:var(--card);
+                  border-radius:22px 22px 0 0;padding:12px 16px 18px;z-index:5">
+        <div class="handle"></div>
+        <div class="row" style="margin-bottom:8px">
+          <div style="font-size:12px;font-weight:800">Preparing video</div>
+          <div style="margin-left:auto;font-size:10px;color:var(--emerald);font-weight:700">68%</div>
+        </div>
+        <div style="font-size:8.5px;color:var(--muted);margin-bottom:6px">Rendering map frames · 12 s left</div>
+        <div class="bar"><i style="width:68%"></i></div>
+        <div class="btnrow" style="margin-top:14px">
+          <div class="btn ghost">Cancel</div>
+        </div>
+      </div>
+    </div></div>
+    <div class="cap"><b>B · in place, no jumping.</b> Rendering happens inside the player: a progress
+    row with a real percentage and an estimate, replaceable by variant A's sheet the moment it finishes.
+    Today the button just dims and a toast fires, which reads as "nothing happened".</div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2>2 · If the video deserves its own screen</h2>
+<div class="grid">
+  <div class="col">
+    <div class="phone"><div class="screen">
+      <div class="statusbar"><span>9:12</span><span>4G ⚡ 47%</span></div>
+      <div style="position:absolute;inset:0;background:#0A0D0C"></div>
+      <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">
+        <div id="bigthumb" style="width:300px;height:520px;border-radius:14px;overflow:hidden;
+             box-shadow:0 18px 40px rgba(0,0,0,.6);position:relative">
+          <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+                      font-size:34px;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.7)">▶</div>
+        </div>
+      </div>
+      <div class="topbar"><div class="circle">←</div></div>
+      <div style="position:absolute;left:16px;right:16px;bottom:22px;z-index:5">
+        <div style="font-size:11px;color:#B8C3BC;margin-bottom:10px">25 Nov · 108 km · 3 h 20 m</div>
+        <div class="btnrow" style="margin:0">
+          <div class="btn primary">Share</div>
+          <div class="btn ghost">Save</div>
+          <div class="btn ghost" style="flex:0 0 52px">🗑</div>
+        </div>
+      </div>
+    </div></div>
+    <div class="cap"><b>C · a review screen.</b> Treats the export like a photo you just took. Best when
+    the video is the point (sharing to social), overkill when you just want the file on disk. Costs a
+    whole activity and a way back to the map.</div>
+  </div>
+
+  <div class="table" style="flex:1;min-width:340px">
+    <table>
+      <tr><th>Action</th><th>How it is wired</th></tr>
+      <tr><td><b>Share…</b></td><td>System chooser exactly as today — but only after the user has seen the
+        result, so the sheet is a choice, not a surprise.</td></tr>
+      <tr><td><b>Direct app chips</b></td><td>Resolve <code>ACTION_SEND</code> with the package pinned
+        (<code>com.whatsapp</code>, <code>com.instagram.android</code>, <code>org.telegram.messenger</code>).
+        Hide a chip when the app is absent — never open a dead activity.</td></tr>
+      <tr><td><b>Save to gallery</b></td><td>Insert into <code>MediaStore.Video</code>; the file keeps
+        living in app storage, so <code>FileProvider</code> is not needed for this path.</td></tr>
+      <tr><td><b>Thumbnail</b></td><td>One decoded frame from the encoder's first output, cached next to
+        the MP4 — the sheet never re-renders to show a preview.</td></tr>
+      <tr><td><b>Delete / keep</b></td><td>The export currently leaves every file behind. The sheet is the
+        natural place to say "keep" or "discard" before the user finds ten videos in Movies.</td></tr>
+    </table>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2>3 · The small things that make it feel finished</h2>
+<div class="table">
+  <table>
+    <tr><th>Detail</th><th>Decision</th></tr>
+    <tr><td><b>Progress, not a disabled button</b></td><td>Cancelable percentage + remaining seconds, from the encoder's frame count. Rendering is ~1 s per video second, so the estimate is honest.</td></tr>
+    <tr><td><b>File name</b></td><td><code>byd-timelapse-20261125-0904.mp4</code> — date and start time, so a gallery list is readable without opening anything.</td></tr>
+    <tr><td><b>Failure</b></td><td>Same sheet, red line: "Render failed — the device encoder refused the size". Offers "Try 720p" instead of a toast that vanishes.</td></tr>
+    <tr><td><b>No file, no sheet</b></td><td>Nothing to share until the MP4 exists; the sheet appears on completion, never before.</td></tr>
+    <tr><td><b>After sharing</b></td><td>Sheet closes and the player stays where it was, so exporting twice does not lose your place.</td></tr>
+  </table>
+</div>
+
+<script>
+/* A portrait "video frame": map + trail + HUD, drawn small and reused as the preview. */
+function frame(id, w, h, label){
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.innerHTML = `
+  <svg viewBox="0 0 300 520" preserveAspectRatio="xMidYMid slice" style="width:100%;height:100%;display:block">
+    <rect width="300" height="520" fill="#F3EFE7"/>
+    <g fill="#E7E2D7">
+      <rect x="12" y="40" width="70" height="46" rx="2"/><rect x="120" y="26" width="58" height="54" rx="2"/>
+      <rect x="212" y="60" width="72" height="40" rx="2"/><rect x="24" y="150" width="60" height="70" rx="2"/>
+      <rect x="118" y="132" width="64" height="60" rx="2"/><rect x="214" y="150" width="70" height="64" rx="2"/>
+      <rect x="30" y="300" width="66" height="58" rx="2"/><rect x="126" y="290" width="62" height="66" rx="2"/>
+      <rect x="216" y="300" width="68" height="60" rx="2"/><rect x="40" y="420" width="70" height="60" rx="2"/>
+      <rect x="150" y="430" width="70" height="52" rx="2"/>
+    </g>
+    <path d="M-20,250 L320,214" stroke="#E9B98C" stroke-width="20" fill="none"/>
+    <path d="M-20,250 L320,214" stroke="#FCD6A4" stroke-width="14" fill="none"/>
+    <path d="M90,-10 L104,530" stroke="#DAD3C7" stroke-width="14" fill="none"/>
+    <path d="M90,-10 L104,530" stroke="#FFFFFF" stroke-width="9" fill="none"/>
+    <path d="M-20,380 L320,352" stroke="#DAD3C7" stroke-width="12" fill="none"/>
+    <path d="M-20,380 L320,352" stroke="#FFFFFF" stroke-width="8" fill="none"/>
+    <path d="M72,470 L98,380 L104,300 L150,238 L210,222 L216,150"
+          fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M72,470 L98,380 L104,300 L150,238 L210,222 L216,150"
+          fill="none" stroke="#1E8E63" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="216" cy="150" r="16" fill="#FFFFFF"/>
+    <circle cx="216" cy="150" r="10" fill="#1E8E63"/>
+    <rect x="18" y="18" width="150" height="46" rx="12" fill="#0D1210" opacity=".85"/>
+    <text x="32" y="49" font-family="system-ui" font-size="20" font-weight="700" fill="#E1E8E3">09:04</text>
+    <text x="96" y="49" font-family="system-ui" font-size="15" fill="#6DDBAC">34 km/h</text>
+  </svg>`;
+}
+
+frame('m1'); frame('m2'); frame('m3'); frame('bigthumb');
+document.getElementById('thumb1').insertAdjacentHTML('afterbegin',
+  document.getElementById('m2').innerHTML);
+document.getElementById('thumb1').querySelectorAll('svg')[0].style.width = '100%';
+</script>
+</body>
+</html>

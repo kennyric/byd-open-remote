@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BYD Open Remote — Multi-Car Journey History Mockup</title>
+<style>
+  :root {
+    --bg: #0c0f0e;
+    --surface: #141917;
+    --surface-2: #1c2420;
+    --border: rgba(255, 255, 255, 0.10);
+    --text: #e4ebe7;
+    --muted: #93a39b;
+    --primary: #6ddbac;
+    --primary-container: #143d2e;
+    --on-primary-container: #9bf5ce;
+    --amber: #f5c77e;
+    --amber-bg: #1f1b14;
+    --car1: #6ddbac;
+    --car1-bg: rgba(109, 219, 172, 0.14);
+    --car2: #7ec8ff;
+    --car2-bg: rgba(126, 200, 255, 0.14);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090b0a;
+    color: var(--text);
+    font-family: 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+    padding: 32px 36px 40px;
+    width: 1080px;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  .header h1 {
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin-bottom: 6px;
+  }
+  .header p {
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+    align-items: start;
+  }
+  .col-title {
+    text-align: center;
+    margin-bottom: 12px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .badge.rec {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+  .col-title h2 { font-size: 16.5px; font-weight: 600; }
+  .col-title small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .phone {
+    background: var(--bg);
+    border: 1.5px solid #262f2b;
+    border-radius: 28px;
+    padding: 18px 16px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  .appbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .appbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .back-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .appbar h3 { font-size: 17px; font-weight: 700; }
+  .timeline-btn {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+  .filter-chips {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .fchip {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .fchip.active {
+    background: var(--primary-container);
+    border-color: var(--primary);
+    color: var(--on-primary-container);
+  }
+  .day-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 10px 2px 8px;
+  }
+  .trip-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+  }
+  .trip-card:last-child { margin-bottom: 0; }
+  .trip-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .trip-time {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .car-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+  }
+  .car-pill.c1 {
+    background: var(--car1-bg);
+    color: var(--car1);
+    border: 1px solid rgba(109, 219, 172, 0.35);
+  }
+  .car-pill.c2 {
+    background: var(--car2-bg);
+    color: var(--car2);
+    border: 1px solid rgba(126, 200, 255, 0.35);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .trip-stats {
+    font-size: 12.5px;
+    color: var(--primary);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .trip-route {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .trip-meta-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>Multi-Vehicle Journey History</h1>
+    <p>Shows trips from all vehicles in chronological order, with clear car identification on every row</p>
+  </div>
+
+  <div class="grid">
+    <!-- Option 1 -->
+    <div>
+      <div class="col-title">
+        <div class="badge">Option 1</div>
+        <h2>All-Cars Feed + Vehicle Badge</h2>
+        <small>Clean chronological list with color-coded car badge on each row</small>
+      </div>
+      <div class="phone">
+        <div class="appbar">
+          <div class="appbar-left">
+            <div class="back-btn">&larr;</div>
+            <h3>Journeys</h3>
+          </div>
+          <div class="timeline-btn">Timeline</div>
+        </div>
+
+        <div class="day-label" style="margin-top:0">Today &middot; Sun 29 Nov</div>
+
+        <div class="trip-card">
+          <div class="trip-top">
+            <div class="trip-time">17:40 &rarr; 18:02</div>
+            <div class="car-pill c1"><span class="dot"></span>SEALION 7</div>
+          </div>
+          <div class="trip-stats">13.9 km &middot; 22 min</div>
+          <div class="trip-route">Pelita &rarr; Kupang Teba, Bandar Lampung</div>
+        </div>
+
+        <div class="trip-card">
+          <div class="trip-top">
+            <div class="trip-time">13:10 &rarr; 13:28</div>
+            <div class="car-pill c2"><span class="dot"></span>ATTO 3</div>
+          </div>
+          <div class="trip-stats">8.4 km &middot; 18 min</div>
+          <div class="trip-route">Pahoman &rarr; Way Halim</div>
+        </div>
+
+        <div class="day-label">Yesterday &middot; Sat 28 Nov</div>
+
+        <div class="trip-card">
+          <div class="trip-top">
+            <div class="trip-time">19:05 &rarr; 19:41</div>
+            <div class="car-pill c1"><span class="dot"></span>SEALION 7</div>
+          </div>
+          <div class="trip-stats">21.2 km &middot; 36 min</div>
+          <div class="trip-route">Enggal &rarr; Kemiling</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Option 2 -->
+    <div>
+      <div class="col-title">
+        <div class="badge rec">Option 2 &middot; Recommended</div>
+        <h2>All-Cars Feed + Quick Filter Chips</h2>
+        <small>Defaults to All Cars with vehicle badge + VIN suffix; tap chip to filter</small>
+      </div>
+      <div class="phone">
+        <div class="appbar">
+          <div class="appbar-left">
+            <div class="back-btn">&larr;</div>
+            <h3>Journeys</h3>
+          </div>
+          <div class="timeline-btn">Timeline</div>
+        </div>
+
+        <div class="filter-chips">
+          <div class="fchip active">All Cars</div>
+          <div class="fchip">SEALION 7</div>
+          <div class="fchip">ATTO 3</div>
+        </div>
+
+        <div class="day-label" style="margin-top:0">Today &middot; Sun 29 Nov</div>
+
+        <div class="trip-card">
+          <div class="trip-top">
+            <div class="trip-time">17:40 &rarr; 18:02</div>
+            <div class="car-pill c1"><span class="dot"></span>SEALION 7 &middot; 0156</div>
+          </div>
+          <div class="trip-stats">13.9 km &middot; 22 min</div>
+          <div class="trip-route">Pelita &rarr; Kupang Teba, Bandar Lampung</div>
+        </div>
+
+        <div class="trip-card">
+          <div class="trip-top">
+            <div class="trip-time">13:10 &rarr; 13:28</div>
+            <div class="car-pill c2"><span class="dot"></span>ATTO 3 &middot; 4821</div>
+          </div>
+          <div class="trip-stats">8.4 km &middot; 18 min</div>
+          <div class="trip-route">Pahoman &rarr; Way Halim</div>
+        </div>
+
+        <div class="day-label">Yesterday &middot; Sat 28 Nov</div>
+
+        <div class="trip-card">
+          <div class="trip-top">
+            <div class="trip-time">19:05 &rarr; 19:41</div>
+            <div class="car-pill c1"><span class="dot"></span>SEALION 7 &middot; 0156</div>
+          </div>
+          <div class="trip-stats">21.2 km &middot; 36 min</div>
+          <div class="trip-route">Enggal &rarr; Kemiling</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

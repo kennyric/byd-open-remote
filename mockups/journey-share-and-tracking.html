@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timelapse Share Cleanup &amp; Journey Tracking Warning Mockup</title>
+<style>
+  :root{
+    --bg:#0F1412;--card:#171D1A;--inner:#202724;--stroke:#2F3934;
+    --emerald:#6DDBAC;--emerald-bg:#1E6B52;--cyan:#7ED0FF;--amber:#F5C77E;
+    --text:#E1E8E3;--text2:#B8C3BC;--muted:#87938C;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;padding:26px 24px 56px;background:#080A09;color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  header{max-width:1120px}
+  h1{font-size:21px;margin:0 0 6px}
+  p.lede{color:var(--text2);font-size:12.5px;line-height:1.55;margin:0 0 12px;max-width:860px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{font-size:10px;border:1px solid var(--stroke);border-radius:999px;padding:3px 10px;color:var(--text2)}
+  .chip.g{color:var(--emerald);border-color:#2E5B4B;background:#152A24}
+  .grid{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));
+    gap:22px;max-width:1120px;margin-top:22px;align-items:start;
+  }
+  .col{display:flex;flex-direction:column}
+  .col-label{font-size:12.5px;font-weight:700;color:var(--emerald);letter-spacing:.05em;text-transform:uppercase;margin:0 0 10px}
+  .phone{
+    width:100%;max-width:340px;background:var(--bg);border:1px solid var(--stroke);
+    border-radius:26px;padding:9px;box-shadow:0 14px 32px rgba(0,0,0,.5);
+  }
+  .screen{
+    position:relative;border-radius:19px;overflow:hidden;background:var(--bg);
+    height:610px;display:flex;flex-direction:column;
+  }
+  /* Screen 1: Timelapse Export Result (No "More") */
+  .map-bg{position:absolute;inset:0;background:#F4F6F5}
+  .map-bg svg{width:100%;height:100%;display:block}
+  .sheet{
+    position:absolute;left:0;right:0;bottom:0;background:var(--card);
+    border-radius:20px 20px 0 0;padding:14px 16px 18px;border-top:1px solid var(--stroke);
+  }
+  .row{display:flex;align-items:center;gap:12px}
+  .thumb{
+    width:52px;height:88px;border-radius:10px;overflow:hidden;flex:0 0 auto;
+    border:1px solid #2E3A34;background:#E9EEEB;position:relative;
+  }
+  .thumb-hud{position:absolute;top:5px;left:4px;right:14px;background:rgba(13,18,16,.88);border-radius:4px;padding:3px 4px}
+  .thumb-hud b{display:block;font-size:6px;color:#E1E8E3}
+  .thumb-hud span{display:block;font-size:4.5px;color:var(--emerald)}
+  .title{font-size:14.5px;font-weight:800;color:var(--text)}
+  .sub{font-size:10px;color:var(--muted);margin-top:3px}
+  .btnrow{display:flex;gap:8px;margin-top:11px}
+  .btn{
+    flex:1;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    font-size:12px;font-weight:700;
+  }
+  .btn.primary{background:var(--emerald-bg);color:#EAFBF4}
+  .btn.sec{background:var(--inner);border:1px solid var(--stroke);color:var(--text)}
+  .apps{display:flex;gap:8px;margin-top:9px}
+  .app-chip{
+    flex:1;height:33px;border-radius:10px;background:var(--inner);border:1px solid var(--stroke);
+    display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:var(--text);
+  }
+  .note{font-size:8px;color:var(--muted);margin-top:8px;line-height:1.4}
+  .export-btn{
+    margin-top:10px;height:42px;border-radius:12px;background:var(--emerald-bg);
+    display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;color:#EAFBF4;
+  }
+
+  /* Screen 2 & 3: Journeys Screen with Warning */
+  .topbar{
+    display:flex;align-items:center;gap:10px;padding:16px 14px 10px;border-bottom:1px solid #1C231F;
+  }
+  .back{
+    width:36px;height:36px;border-radius:999px;background:var(--inner);border:1px solid var(--stroke);
+    display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--text);
+  }
+  .topbar-title{font-size:16px;font-weight:800;flex:1}
+  .pill-btn{
+    height:32px;padding:0 12px;border-radius:999px;background:var(--inner);border:1px solid var(--stroke);
+    display:flex;align-items:center;font-size:11px;font-weight:700;color:var(--emerald);
+  }
+  .body-pad{padding:12px 14px;overflow:hidden;flex:1}
+  .warn-card{
+    background:linear-gradient(180deg, rgba(245,199,126,.12), rgba(245,199,126,.05));
+    border:1px solid rgba(245,199,126,.38);border-radius:14px;padding:12px;margin-bottom:12px;
+  }
+  .warn-head{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:800;color:var(--amber)}
+  .warn-dot{width:8px;height:8px;border-radius:999px;background:var(--amber);flex:0 0 auto}
+  .warn-body{font-size:10.5px;line-height:1.45;color:var(--text2);margin-top:5px}
+  .warn-actions{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+  .wbtn{
+    height:32px;padding:0 11px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;
+    font-size:10.5px;font-weight:700;
+  }
+  .wbtn.go{background:var(--emerald-bg);color:#EAFBF4}
+  .wbtn.dis{background:var(--inner);border:1px solid var(--stroke);color:var(--text2)}
+  .wbtn.nev{background:transparent;color:var(--muted);padding:0 6px;font-weight:600}
+
+  .day-h{font-size:9.5px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin:8px 2px 6px}
+  .trip{
+    background:var(--inner);border:1px solid var(--stroke);border-radius:12px;
+    padding:10px 12px;margin-bottom:8px;
+  }
+  .trip b{display:block;font-size:12.5px;color:var(--text)}
+  .trip span{display:block;font-size:9.5px;color:var(--muted);margin-top:2px}
+
+  /* Screen 3: Modal Dialog option */
+  .dim{position:absolute;inset:0;background:rgba(4,6,5,.70);display:flex;align-items:center;justify-content:center;padding:18px}
+  .dialog{
+    width:100%;background:#19201D;border:1px solid var(--stroke);border-radius:20px;
+    padding:16px;box-shadow:0 16px 40px rgba(0,0,0,.6);
+  }
+  .dialog h3{margin:0 0 6px;font-size:15px;color:var(--amber);display:flex;align-items:center;gap:8px}
+  .dialog p{margin:0 0 14px;font-size:11.5px;line-height:1.5;color:var(--text2)}
+  .d-stack{display:flex;flex-direction:column;gap:7px}
+  .dbtn{
+    height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+    font-size:11.5px;font-weight:700;
+  }
+  .dbtn.go{background:var(--emerald-bg);color:#EAFBF4}
+  .dbtn.dis{background:var(--inner);border:1px solid var(--stroke);color:var(--text2)}
+  .dbtn.nev{background:transparent;color:var(--muted);height:30px;font-size:10.5px}
+
+  .cap{font-size:11px;color:var(--muted);margin-top:9px;line-height:1.5;max-width:340px}
+  .cap strong{color:var(--text)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Timelapse Share Cleanup &amp; Journey Tracking Prompt Mockups</h1>
+  <p class="lede">
+    1) Removes the duplicate <strong>More</strong> chip below <strong>Share timelapse</strong>.
+    2) Warns users when opening/tapping a journey if <strong>Auto-record trips</strong> (suggested rename for
+    <em>Track while driving</em>) is disabled — with <strong>Allow (3 min)</strong>, <strong>Dismiss</strong>,
+    and <strong>Never show again</strong>.
+  </p>
+  <div class="chips">
+    <span class="chip g">mockup only — no app code changed yet</span>
+    <span class="chip">Suggested setting name: Auto-record trips</span>
+  </div>
+</header>
+
+<div class="grid">
+
+  <!-- 1: Share sheet without "More" -->
+  <div class="col">
+    <div class="col-label">1 · Export Result (No “More” Chip)</div>
+    <div class="phone"><div class="screen">
+      <div class="map-bg">
+        <svg viewBox="0 0 340 610" preserveAspectRatio="xMidYMid slice">
+          <rect width="340" height="610" fill="#F5F3EE"/>
+          <path d="M0,180 L340,140 M0,290 L340,260 M110,0 L95,400 M230,0 L240,400" stroke="#E4DFD4" stroke-width="2.5"/>
+          <path d="M90,340 L115,240 L195,215 L255,250" fill="none" stroke="#1E8E63" stroke-width="4.5" stroke-linecap="round"/>
+          <circle cx="90" cy="340" r="6" fill="#fff" stroke="#1E8E63" stroke-width="3"/>
+          <circle cx="255" cy="250" r="7" fill="#1E8E63" stroke="#fff" stroke-width="3"/>
+        </svg>
+      </div>
+      <div class="sheet">
+        <div class="row">
+          <div class="thumb">
+            <div class="thumb-hud"><b>29 Nov · 11:09</b><span>23.6 km</span></div>
+          </div>
+          <div>
+            <div class="title">Timelapse ready</div>
+            <div class="sub">15 s · 4.8 MB</div>
+          </div>
+        </div>
+        <div class="btnrow">
+          <div class="btn primary">Share timelapse</div>
+          <div class="btn sec">Save to Gallery</div>
+        </div>
+        <div class="apps">
+          <div class="app-chip">WhatsApp</div>
+          <div class="app-chip">Instagram</div>
+          <div class="app-chip">Telegram</div>
+        </div>
+        <div class="note">Sharing hands the file to the app you pick. Nothing is uploaded from here.</div>
+        <div class="export-btn">Export video</div>
+      </div>
+    </div></div>
+    <p class="cap">
+      <strong>Share timelapse</strong> already opens Android’s system share chooser, so removing <strong>More</strong>
+      eliminates the duplicate button. If none of the 3 quick apps are installed, the chip row collapses cleanly.
+    </p>
+  </div>
+
+  <!-- 2: Journey Warning Option A (Inline Banner in Journeys) -->
+  <div class="col">
+    <div class="col-label">2A · Journeys Inline Banner (Recommended)</div>
+    <div class="phone"><div class="screen">
+      <div class="topbar">
+        <div class="back">←</div>
+        <div class="topbar-title">Journeys</div>
+        <div class="pill-btn">7 days</div>
+      </div>
+      <div class="body-pad">
+        <div class="warn-card">
+          <div class="warn-head"><span class="warn-dot"></span>Auto-record trips is off</div>
+          <div class="warn-body">
+            Without background trip recording, routes only capture manual syncs and may miss turns.
+            Enable 3-minute polling while driving?
+          </div>
+          <div class="warn-actions">
+            <div class="wbtn go">Allow (3 min)</div>
+            <div class="wbtn dis">Dismiss</div>
+            <div class="wbtn nev">Never show again</div>
+          </div>
+        </div>
+
+        <div class="day-h">Sun 29 Nov</div>
+        <div class="trip">
+          <b>Jl. Yos Sudarso → Sukabumi</b>
+          <span>24 km · 133 min · 27 points</span>
+        </div>
+        <div class="trip">
+          <b>07:40 → 08:15</b>
+          <span>8 km · 35 min · 12 points</span>
+        </div>
+      </div>
+    </div></div>
+    <p class="cap">
+      <strong>Non-blocking banner</strong> at the top of Journeys whenever <em>Auto-record trips</em> is off:
+      visible immediately, lets the user tap trips right below, and offers <strong>Allow (3 min)</strong>,
+      <strong>Dismiss</strong>, or <strong>Never show again</strong>.
+    </p>
+  </div>
+
+  <!-- 3: Journey Warning Option B (Dialog when tapping a journey) -->
+  <div class="col">
+    <div class="col-label">2B · Modal Prompt on Journey Tap</div>
+    <div class="phone"><div class="screen">
+      <div class="topbar">
+        <div class="back">←</div>
+        <div class="topbar-title">Journeys</div>
+        <div class="pill-btn">7 days</div>
+      </div>
+      <div class="body-pad">
+        <div class="day-h">Sun 29 Nov</div>
+        <div class="trip">
+          <b>Jl. Yos Sudarso → Sukabumi</b>
+          <span>24 km · 133 min · 27 points</span>
+        </div>
+        <div class="trip">
+          <b>07:40 → 08:15</b>
+          <span>8 km · 35 min · 12 points</span>
+        </div>
+      </div>
+      <div class="dim">
+        <div class="dialog">
+          <h3><span class="warn-dot"></span>Auto-record trips is off</h3>
+          <p>
+            You’re opening a journey with trip recording disabled. Routes may look incomplete because
+            the car isn’t polled while driving. Enable 3-minute recording for future trips?
+          </p>
+          <div class="d-stack">
+            <div class="dbtn go">Allow 3-min trip recording</div>
+            <div class="dbtn dis">Dismiss &amp; open journey</div>
+            <div class="dbtn nev">Never show again</div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+    <p class="cap">
+      <strong>On-tap dialog</strong> intercepts tapping a journey row (or Timeline) until dismissed:
+      stronger reminder, but adds an extra tap every time unless <em>Never show again</em> is chosen.
+    </p>
+  </div>
+
+</div>
+</body>
+</html>

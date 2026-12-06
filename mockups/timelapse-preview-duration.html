@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timelapse preview speed — chips in the play row</title>
+<style>
+  :root{
+    --bg:#0F1412;--card:#171D1A;--inner:#202724;--stroke:#2F3934;
+    --emerald:#6DDBAC;--emerald-dark:#1E8E63;--cyan:#7ED0FF;--amber:#F5C77E;--rose:#F09A9A;
+    --text:#E1E8E3;--text2:#B8C3BC;--muted:#87938C;
+    --app-bg:#F6F8F7;--app-card:#FFFFFF;--app-inner:#EDF2EF;--app-stroke:#D0DBD4;
+    --app-text:#181D1A;--app-text2:#414944;--app-muted:#6E7872;
+    --app-emerald:#006C4C;--app-emerald-soft:#9FF2CE;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:26px 22px 70px;background:#080A09;color:var(--text);
+       font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{max-width:940px}
+  h1{font-size:21px;margin:0 0 8px;letter-spacing:-.01em}
+  h2{font-size:12px;margin:38px 0 10px;color:var(--emerald);letter-spacing:.09em;text-transform:uppercase}
+  p.lede{color:var(--text2);font-size:12.5px;line-height:1.65;margin:0 0 12px;max-width:860px}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+  .meta{font-size:9.5px;border:1px solid var(--stroke);border-radius:999px;padding:3px 9px;color:var(--text2)}
+  .meta.g{color:var(--emerald);border-color:#2E5B4B;background:#152A24}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;
+       background:#10150F;border:1px solid #232C27;border-radius:5px;padding:1px 5px;color:#C9E8D8}
+
+  /* ── row anatomy ───────────────────────────────────────────── */
+  .anat{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start;
+        background:var(--card);border:1px solid var(--stroke);border-radius:18px;padding:18px;max-width:1000px}
+  .anat-left{flex:0 0 auto}
+  .strip{width:320px;background:#FFFFFF;border:1px solid var(--app-stroke);border-radius:14px;
+         padding:12px 16px 14px;box-shadow:0 8px 20px rgba(0,0,0,.35)}
+  .strip .gutter{display:flex;justify-content:space-between;font-size:8px;color:#9AA6A0;margin-bottom:8px}
+  .anat-right{flex:1 1 320px;min-width:280px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:11px;line-height:1.5}
+  .kv b{color:var(--text);font-weight:700;white-space:nowrap}
+  .kv span{color:var(--text2)}
+  .rule{height:1px;background:#232C27;margin:12px 0}
+  .tick{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+        padding:2px 7px;border-radius:999px;border:1px solid var(--stroke);color:var(--muted)}
+  .tick.ok{color:var(--emerald);border-color:#2E5B4B;background:#152A24}
+  .tick.warn{color:var(--amber);border-color:#5A4622;background:#231A0C}
+
+  /* ── shared app row ────────────────────────────────────────── */
+  .row{display:flex;align-items:center;gap:8px;margin-top:11px}
+  .play{width:42px;height:42px;border-radius:12px;background:var(--app-emerald-soft);
+        display:flex;align-items:center;justify-content:center;color:#002114;font-size:12px;flex:0 0 auto}
+  .play.sm{width:36px;height:36px;border-radius:10px;font-size:11px}
+  .clock{font-size:13px;font-weight:800;color:var(--app-emerald);letter-spacing:.01em;white-space:nowrap}
+  .clock.sm{font-size:12px}
+  .grow{flex:1}
+  .seek{position:relative;height:16px;margin-top:9px;display:flex;align-items:center}
+  .seek i{position:absolute;border-radius:99px;display:block}
+  .seek .track{left:0;right:0;height:4px;background:#DCE6E0}
+  .seek .fill{left:0;width:62%;height:4px;background:var(--app-emerald)}
+  .seek .thumb{left:62%;width:12px;height:12px;background:var(--app-emerald);transform:translateX(-6px);
+               box-shadow:0 1px 3px rgba(0,0,0,.25)}
+
+  /* the design under test */
+  .chips-inline{flex:1 1 auto;display:flex;gap:3px;min-width:0}
+  .chip{flex:1 1 0;min-width:0;height:40px;border-radius:10px;border:1px solid var(--app-stroke);
+        background:var(--app-inner);font-family:inherit;font-size:10.5px;font-weight:700;
+        color:var(--app-text2);padding:0;cursor:pointer;transition:background .12s,border-color .12s}
+  .chip.on{background:var(--app-emerald-soft);border-color:#7FD9B2;color:#002114;
+           box-shadow:0 1px 2px rgba(0,40,25,.10)}
+  .chip:active{background:#E0EBE5}
+  .chip.on:active{background:var(--app-emerald-soft)}
+
+  /* old pill, for the before/after row */
+  .oldpill{height:30px;padding:0 11px;border-radius:10px;background:var(--app-inner);
+           border:1px solid var(--app-stroke);display:flex;align-items:center;gap:5px;
+           font-size:11px;font-weight:800;color:var(--app-emerald)}
+  .oldpill span{color:var(--app-muted);font-size:11px;line-height:1}
+
+  /* rejected controls */
+  .step{display:flex;align-items:center;height:34px;border-radius:10px;background:var(--app-inner);
+        border:1px solid var(--app-stroke);overflow:hidden}
+  .step b{width:28px;text-align:center;color:var(--app-emerald);font-size:13px}
+  .step i{min-width:34px;text-align:center;font-size:10.5px;font-weight:800;color:var(--app-text);font-style:normal}
+  .popanchor{position:relative}
+  .popmini{position:absolute;right:0;bottom:36px;width:104px;background:#fff;border:1px solid var(--app-stroke);
+           border-radius:11px;padding:4px;box-shadow:0 8px 18px rgba(16,26,22,.2);z-index:4}
+  .popmini div{display:flex;justify-content:space-between;padding:5px 7px;font-size:9.5px;font-weight:700;
+               color:var(--app-text2);border-radius:6px}
+  .popmini div.on{background:var(--app-inner);color:var(--app-emerald)}
+  .split{display:flex;align-items:center;height:34px;border-radius:10px;background:var(--app-inner);
+         border:1px solid var(--app-stroke);overflow:hidden}
+  .split b{width:20px;text-align:center;color:var(--app-muted);font-size:10px}
+  .split i{min-width:32px;text-align:center;font-size:10.5px;font-weight:800;color:var(--app-emerald);font-style:normal}
+
+  /* ── phone ─────────────────────────────────────────────────── */
+  .stage{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start;margin-top:6px}
+  .phone{width:318px;background:#0B100E;border:1px solid #232C27;border-radius:24px;padding:7px;
+         box-shadow:0 14px 30px rgba(0,0,0,.5)}
+  .screen{position:relative;height:618px;border-radius:18px;overflow:hidden;background:var(--app-bg)}
+  .statusbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;
+             padding:6px 13px 0;font-size:8px;color:#7A857E;z-index:6;font-weight:600}
+  .map{position:absolute;inset:0}
+  .map svg{width:100%;height:100%;display:block}
+  .topbar{position:absolute;top:22px;left:12px;right:12px;display:flex;align-items:center;gap:7px;z-index:5}
+  .circle{width:38px;height:38px;border-radius:999px;background:#FFFFFF;border:1px solid var(--app-stroke);
+          display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--app-text);flex:0 0 auto}
+  .pill{height:38px;padding:0 14px;border-radius:999px;background:#FFFFFF;border:1px solid var(--app-stroke);
+        display:flex;align-items:center;font-size:12px;font-weight:700;color:var(--app-text);white-space:nowrap}
+  .pill.acc{color:var(--app-emerald);font-size:11px;padding:0 12px;margin-left:auto}
+
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--app-card);
+         border-radius:20px 20px 0 0;padding:14px 16px 16px;z-index:5;
+         box-shadow:0 -8px 22px rgba(20,30,26,.10)}
+  .sheet::before{content:"";position:absolute;top:6px;left:50%;transform:translateX(-50%);
+                 width:30px;height:3px;border-radius:99px;background:#DDE5E0}
+  .range{font-size:14px;font-weight:800;color:var(--app-text);letter-spacing:-.01em}
+  .stats{font-size:9px;color:var(--app-muted);margin-top:2px}
+  .export{height:42px;border-radius:13px;background:var(--app-emerald-soft);color:#002114;
+          display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;margin-top:10px}
+
+  .cap{font-size:10.5px;color:var(--text2);line-height:1.6;margin-top:10px;padding:0 2px;max-width:420px}
+  .cap b{color:var(--text)}
+  .readout{font-size:10px;color:var(--muted);margin-top:8px}
+  .readout b{color:var(--emerald);font-weight:800}
+
+  /* ── crops ─────────────────────────────────────────────────── */
+  .crops{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}
+  .crop{width:288px;background:var(--app-card);border:1px solid #2A342E;border-radius:14px;
+        padding:10px 10px 12px;box-shadow:0 8px 20px rgba(0,0,0,.35)}
+  .crop-title{font-size:9px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+              color:var(--muted);margin-bottom:2px}
+  .crop-note{font-size:9px;color:var(--muted);margin-top:7px;line-height:1.5}
+  .crop .row{margin-top:6px}
+  .crop .seek{margin-top:7px}
+
+  /* ── table ─────────────────────────────────────────────────── */
+  table.cmp{width:100%;max-width:900px;border-collapse:collapse;margin-top:12px;font-size:11.5px}
+  table.cmp th{text-align:left;font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;
+               color:var(--emerald);font-weight:800;padding:0 10px 8px;border-bottom:1px solid #2A342E}
+  table.cmp td{padding:8px 10px;border-bottom:1px solid #1F2823;vertical-align:top;color:var(--text2);line-height:1.55}
+  table.cmp td:first-child{color:var(--text);font-weight:700;white-space:nowrap}
+
+  .notes{background:#101A16;border:1px solid #2E5B4B;border-radius:18px;padding:16px 18px;
+         max-width:900px;margin-top:12px}
+  .notes h3{margin:0 0 8px;font-size:13px;color:var(--emerald)}
+  .notes ul{margin:0;padding-left:18px;font-size:11.5px;color:var(--text2);line-height:1.7}
+  .notes li{margin-bottom:4px}
+  .notes code{font-size:10.5px}
+  .foot{font-size:10px;color:var(--muted);margin-top:22px;line-height:1.6;max-width:880px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Timelapse preview speed — chips inside the play row</h1>
+  <p class="lede">
+    Same idea as before (tap the speed you want, never cycle past it), but the four chips take the place of the
+    old <b>“15s ↻”</b> pill instead of getting their own line. The row keeps its height, so the sheet does not grow
+    and the map keeps every pixel.
+  </p>
+  <div class="chips">
+    <span class="meta">TimelapseActivity.java</span>
+    <span class="meta">btnTimelapseSpeed → 4 chips</span>
+    <span class="meta g">sheet height: unchanged</span>
+  </div>
+</header>
+
+<h2>Why it still fits at 320dp</h2>
+<div class="anat">
+  <div class="anat-left">
+    <div class="strip">
+      <div class="gutter"><span>sheet inner width · 288dp</span><span>1:1</span></div>
+      <div id="anatRow"></div>
+      <div class="seek" style="margin-top:12px"><i class="track"></i><i class="fill"></i><i class="thumb"></i></div>
+    </div>
+  </div>
+  <div class="anat-right">
+    <div class="kv">
+      <b>Play</b><span>42dp, untouched</span>
+      <b>Clock</b><span>~40dp for <code>12:40</code>, untouched</span>
+      <b>Gap</b><span>8dp either side of the clock</span>
+      <b>Chips</b><span>193dp of leftover → 4 × 46dp, 3dp apart</span>
+      <b>Slack</b><span>~2dp spare at 320dp; a 360dp phone gives ~63dp chips</span>
+    </div>
+    <div class="rule"></div>
+    <p class="cap" style="margin:0">
+      The chips use <code>layout_weight=1</code>, so they widen on a 360dp or 412dp phone instead of leaving a gap.
+      The winner over the old pill is obvious in the numbers: the control went from 58dp wide on the far right
+      to 193dp of usable, labelled targets — <b>for 0dp of extra height</b>.
+    </p>
+    <div style="margin-top:10px;display:flex;gap:7px;flex-wrap:wrap">
+      <span class="tick ok">no cycling</span>
+      <span class="tick ok">no extra row</span>
+      <span class="tick warn">target 46×40dp</span>
+    </div>
+  </div>
+</div>
+
+<h2>The sheet, live</h2>
+<div class="stage">
+  <div class="phone"><div class="screen">
+    <div class="statusbar"><span>9:41</span><span>▮▮▮ ⌁</span></div>
+    <div class="map" id="mapSlot"></div>
+    <div class="topbar">
+      <div class="circle">←</div>
+      <div class="pill">Timelapse</div>
+      <div class="pill acc">Change range</div>
+    </div>
+    <div class="sheet">
+      <div class="range">Mon 24 Nov · 08:12–08:38</div>
+      <div class="stats">18.4 km &middot; 26 min &middot; 42 points</div>
+      <div class="row">
+        <div class="play">▶</div>
+        <div class="clock">12:40</div>
+        <div class="chips-inline" data-speed>
+          <button class="chip" data-v="5">5s</button>
+          <button class="chip" data-v="10">10s</button>
+          <button class="chip on" data-v="15">15s</button>
+          <button class="chip" data-v="30">30s</button>
+        </div>
+      </div>
+      <div class="seek"><i class="track"></i><i class="fill"></i><i class="thumb"></i></div>
+      <div class="export">Export video</div>
+    </div>
+  </div></div>
+
+  <div style="flex:1 1 320px;min-width:280px">
+    <p class="cap">
+      <b>One row, four answers.</b> The selected chip fills emerald-soft and the other three sit on the sheet's
+      inner surface — the same pair of surfaces the old pill already used, so nothing new enters the palette.
+      <span id="readout" class="readout"></span>
+    </p>
+    <div class="crops" style="margin-top:2px">
+      <div class="crop" style="width:288px">
+        <div class="crop-title">Before · one-way</div>
+        <div class="row">
+          <div class="play sm">▶</div>
+          <div class="clock sm">12:40</div>
+          <div class="grow"></div>
+          <div class="oldpill">15s <span>↻</span></div>
+        </div>
+        <div class="crop-note">58dp of control, no list, no end stop. Overshoot 15s and it is four taps back.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>States</h2>
+<div class="crops" id="stateCrops"></div>
+
+<h2>Cost of the change</h2>
+<table class="cmp">
+  <thead><tr><th></th><th>Today</th><th>Inline chips</th></tr></thead>
+  <tbody>
+    <tr><td>Sheet height</td><td>—</td><td>unchanged (row is already 42dp)</td></tr>
+    <tr><td>Taps to a speed</td><td>1–3, blind</td><td>always 1</td></tr>
+    <tr><td>Wrong tap</td><td>up to 3 more + restart</td><td>none — tap the right chip</td></tr>
+    <tr><td>Touch target</td><td>58×30dp</td><td>46×40dp each</td></tr>
+    <tr><td>Sheet width used</td><td>58dp</td><td>193dp (was empty space)</td></tr>
+    <tr><td>New strings</td><td>—</td><td>none, <code>timelapse_preview_duration_fmt</code> reused</td></tr>
+  </tbody>
+</table>
+
+<h2>What it changes in the app</h2>
+<div class="notes">
+  <h3>Small, contained diff</h3>
+  <ul>
+    <li><code>btnTimelapseSpeed</code> becomes a <code>LinearLayout</code> with four <code>TextView</code>s, each
+        <code>layout_width=0dp, layout_weight=1, height=40dp</code> in <code>view_timelapse_speed.xml</code>,
+        included into the play row.</li>
+    <li>The click listener calls a new <code>selectPreviewDuration(int seconds)</code> instead of
+        <code>previewDurationIndex = (index + 1) % length</code> — that modulo line is the bug being deleted.</li>
+    <li>Also delete the wrap: no "next" exists any more, so <code>PREVIEW_DURATIONS_SEC</code> stops needing to be
+        ordered for cycling and can be a plain constant read by the chip loop.</li>
+    <li>Give each chip <code>android:contentDescription="Preview in 15 seconds"</code> and
+        <code>selected</code> state for TalkBack; the old single button announced one number with no context.</li>
+    <li>The container keeps a single id (<code>rowTimelapseSpeed</code>) and
+        <code>applyPreviewSpeedSelection(row, seconds)</code> sets every chip's label, <code>selected</code> state
+        and TalkBack text in one pass — no <code>TouchDelegate</code> needed, the chips are 40dp in a 42dp row.</li>
+    <li>Persist the choice in <code>ConfigStore</code> so the sheet opens on the speed you last used, not 15s.</li>
+    <li>Only the preview changes: <code>EXPORT_DURATIONS_SEC</code>, the export dialog and the exporter are untouched.</li>
+  </ul>
+</div>
+
+<h2>Still rejected</h2>
+<div class="crops">
+  <div class="crop">
+    <div class="crop-title">B · stepper</div>
+    <div class="row"><div class="play sm">▶</div><div class="clock sm">12:40</div><div class="grow"></div>
+      <div class="step"><b>−</b><i>15s</i><b>+</b></div></div>
+    <div class="crop-note">Fits, but still a sequence. Two 28dp arrows inside a 34dp pill.</div>
+  </div>
+  <div class="crop">
+    <div class="crop-title">C · menu</div>
+    <div class="row"><div class="play sm">▶</div><div class="clock sm">12:40</div><div class="grow"></div>
+      <div class="popanchor">
+        <div class="oldpill">15s <span>⌄</span></div>
+      </div></div>
+    <div class="crop-note">Two taps and a dismiss layer, hidden until found.</div>
+  </div>
+  <div class="crop">
+    <div class="crop-title">D · split pill</div>
+    <div class="row"><div class="play sm">▶</div><div class="clock sm">12:40</div><div class="grow"></div>
+      <div class="split"><b>‹</b><i>15s</i><b>›</b></div></div>
+    <div class="crop-note">20dp arrows. Correct direction, unusable targets.</div>
+  </div>
+</div>
+
+<p class="foot">
+  Mockup only — no app code changed. Frames are 320×618 dp using the real light-theme tokens from
+  <code>colors.xml</code> and the sheet order from <code>activity_timelapse.xml</code>. The chips above are live;
+  clicking any of them moves the selection everywhere on the page.
+</p>
+
+<script>
+const MAP = `
+<svg viewBox="0 0 320 620" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <rect width="320" height="620" fill="#F0ECE2"/>
+  <g fill="#E6E1D3">
+    <rect x="8" y="26" width="74" height="62" rx="5"/>
+    <rect x="96" y="18" width="58" height="46" rx="5"/>
+    <rect x="168" y="34" width="86" height="54" rx="5"/>
+    <rect x="268" y="20" width="60" height="70" rx="5"/>
+    <rect x="14" y="112" width="52" height="72" rx="5"/>
+    <rect x="80" y="100" width="66" height="58" rx="5"/>
+    <rect x="160" y="106" width="44" height="66" rx="5"/>
+    <rect x="216" y="102" width="72" height="48" rx="5"/>
+    <rect x="20" y="206" width="78" height="54" rx="5"/>
+    <rect x="112" y="196" width="60" height="70" rx="5"/>
+    <rect x="188" y="192" width="52" height="56" rx="5"/>
+    <rect x="254" y="182" width="70" height="66" rx="5"/>
+    <rect x="10" y="286" width="60" height="64" rx="5"/>
+    <rect x="86" y="292" width="54" height="50" rx="5"/>
+    <rect x="156" y="284" width="76" height="58" rx="5"/>
+    <rect x="248" y="272" width="66" height="72" rx="5"/>
+    <rect x="26" y="376" width="72" height="52" rx="5"/>
+    <rect x="112" y="368" width="48" height="66" rx="5"/>
+    <rect x="176" y="372" width="62" height="48" rx="5"/>
+    <rect x="252" y="366" width="70" height="64" rx="5"/>
+  </g>
+  <path d="M-20 548 C 50 520, 96 566, 156 540 S 250 498, 340 522"
+        fill="none" stroke="#CFE0EA" stroke-width="17" stroke-linecap="round"/>
+  <g fill="#DCE8D8">
+    <ellipse cx="238" cy="452" rx="52" ry="34"/>
+    <ellipse cx="44" cy="466" rx="34" ry="24"/>
+  </g>
+  <g stroke="#FFFFFF" stroke-width="8" stroke-linecap="round">
+    <path d="M0 470 L320 452"/>
+    <path d="M40 0 L96 620"/>
+    <path d="M0 96 L320 84"/>
+    <path d="M300 0 L196 620"/>
+  </g>
+  <g stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" opacity=".95">
+    <path d="M0 172 L320 160"/>
+    <path d="M0 262 L320 250"/>
+    <path d="M0 348 L320 336"/>
+    <path d="M164 0 L172 620"/>
+    <path d="M0 402 L320 390"/>
+  </g>
+  <path d="M44 470 L44 348 L168 336 L168 218 L300 206"
+        fill="none" stroke="#E3E7DC" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M44 470 L44 348 L168 336 L168 218 L300 206"
+        fill="none" stroke="#006C4C" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>
+  <circle cx="44" cy="470" r="7" fill="#FFFFFF" stroke="#006C4C" stroke-width="3.5"/>
+  <circle cx="300" cy="206" r="7" fill="#006C4C" stroke="#FFFFFF" stroke-width="2.5"/>
+</svg>`;
+
+document.getElementById('mapSlot').innerHTML = MAP;
+
+const DUR = [5, 10, 15, 30];
+const chips = (sel) => `
+  <div class="chips-inline" data-speed>
+    ${DUR.map(d => `<button class="chip ${d === sel ? 'on' : ''}" data-v="${d}">${d}s</button>`).join('')}
+  </div>`;
+
+const row = (sel, { small = false } = {}) => `
+  <div class="row">
+    <div class="play ${small ? 'sm' : ''}">▶</div>
+    <div class="clock ${small ? 'sm' : ''}">12:40</div>
+    ${chips(sel)}
+  </div>`;
+
+document.getElementById('anatRow').innerHTML = row(15);
+
+document.getElementById('stateCrops').innerHTML = [
+  { sel: 5,  title: '5s · shortest',  note: 'Fastest preview. Good for a 26 min drive you just want to skim.' },
+  { sel: 15, title: '15s · default',  note: 'What the app opens on today. Stays the default until you pick something else.' },
+  { sel: 30, title: '30s · longest',  note: 'The end of the list is visible, so nothing "wraps" and nothing surprises you.' }
+].map(s => `
+  <div class="crop">
+    <div class="crop-title">${s.title}</div>
+    ${row(s.sel, { small: true })}
+    <div class="seek"><i class="track"></i><i class="fill"></i><i class="thumb"></i></div>
+    <div class="crop-note">${s.note}</div>
+  </div>`).join('');
+
+/* one shared selection across every row on the page */
+let selected = 15;
+function paint() {
+  document.querySelectorAll('[data-speed] .chip').forEach(c => {
+    const on = +c.dataset.v === selected;
+    c.classList.toggle('on', on);
+    c.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const map = { 5: '5 seconds', 10: '10 seconds', 15: '15 seconds', 30: '30 seconds' };
+  document.getElementById('readout').innerHTML =
+    `Selected: <b>${selected}s</b> — the 26 min drive plays back in ${map[selected]}.`;
+}
+
+document.addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  selected = +chip.dataset.v;
+  paint();
+  e.preventDefault();
+});
+
+paint();
+</script>
+</body>
+</html>

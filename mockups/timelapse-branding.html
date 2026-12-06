@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timelapse Export — App Branding Mockups</title>
+<style>
+  :root{
+    --bg:#0F1412;--card:#171D1A;--inner:#202724;--stroke:#2F3934;
+    --emerald:#6DDBAC;--emerald-dark:#1E8E63;--cyan:#7ED0FF;
+    --text:#E1E8E3;--text2:#B8C3BC;--muted:#87938C;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;padding:28px 24px 64px;background:#080A09;color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  header{max-width:1120px}
+  h1{font-size:21px;margin:0 0 6px}
+  p.lede{color:var(--text2);font-size:13px;line-height:1.55;margin:0 0 12px;max-width:860px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{font-size:10px;border:1px solid var(--stroke);border-radius:999px;padding:3px 10px;color:var(--text2)}
+  .chip.g{color:var(--emerald);border-color:#2E5B4B;background:#152A24}
+  .grid{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));
+    gap:22px;max-width:1240px;margin-top:24px;
+  }
+  .opt{background:var(--card);border:1px solid var(--stroke);border-radius:20px;padding:14px;display:flex;flex-direction:column}
+  .opt.rec{border-color:#2E5B4B}
+  .opt-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+  .opt-title{font-size:13.5px;font-weight:700}
+  .badge{font-size:9.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#152A24;color:var(--emerald);border:1px solid #2E5B4B}
+  .frame{
+    position:relative;width:100%;aspect-ratio:9 / 16;border-radius:14px;overflow:hidden;
+    background:#F4F6F5;border:1px solid #2A342F;box-shadow:0 10px 26px rgba(0,0,0,.45);
+  }
+  .frame svg.map{position:absolute;inset:0;width:100%;height:100%;display:block}
+  /* Top-left HUD pill matching TimelapseExporter.drawHud */
+  .hud{
+    position:absolute;top:3.1%;left:3.9%;background:rgba(13,18,16,.87);
+    border-radius:10px;padding:7px 10px;min-width:44%;max-width:56%;
+    box-shadow:0 4px 12px rgba(0,0,0,.18);
+  }
+  .hud-t{font-size:13.5px;font-weight:800;color:#E1E8E3;line-height:1.15;letter-spacing:-.01em}
+  .hud-s{font-size:9px;font-weight:600;color:var(--emerald);margin-top:2px;line-height:1.2}
+  .hud-brand{
+    margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.12);
+    display:flex;align-items:center;gap:5px;
+  }
+  .hud-brand span{font-size:8.5px;font-weight:700;color:#E1E8E3;letter-spacing:.01em}
+  .hud-brand small{font-size:7.5px;color:var(--muted);margin-left:auto}
+
+  /* Bottom progress bar & attribution */
+  .attr{
+    position:absolute;right:8px;bottom:4px;font-size:7px;color:#33413B;
+    background:rgba(255,255,255,.68);padding:1px 4px;border-radius:3px;
+  }
+  .pbar{
+    position:absolute;left:3.9%;right:3.9%;bottom:24px;height:4px;border-radius:99px;
+    background:rgba(13,18,16,.32);overflow:hidden;
+  }
+  .pbar i{display:block;height:100%;width:100%;background:var(--emerald-dark);border-radius:99px}
+
+  /* Option A: Top-right dark pill */
+  .brand-tr{
+    position:absolute;top:3.1%;right:3.9%;background:rgba(13,18,16,.84);
+    border:1px solid rgba(109,219,172,.22);border-radius:9px;
+    padding:4px 7px 4px 5px;display:flex;align-items:center;gap:5px;
+    box-shadow:0 4px 12px rgba(0,0,0,.18);
+  }
+  .brand-tr .txt{display:flex;flex-direction:column}
+  .brand-tr b{font-size:8px;color:#E1E8E3;line-height:1.1;white-space:nowrap}
+  .brand-tr span{font-size:6.8px;color:var(--emerald);line-height:1.1;margin-top:1px;white-space:nowrap}
+
+  /* Option B: Bottom-left badge */
+  .brand-bl{
+    position:absolute;left:3.9%;bottom:36px;background:rgba(13,18,16,.84);
+    border:1px solid rgba(255,255,255,.10);border-radius:9px;
+    padding:5px 9px 5px 6px;display:flex;align-items:center;gap:6px;
+    box-shadow:0 3px 10px rgba(0,0,0,.18);
+  }
+  .brand-bl b{font-size:9.5px;color:#E1E8E3}
+
+  /* Option D: Arrival hold banner */
+  .brand-end{
+    position:absolute;left:50%;transform:translateX(-50%);bottom:42px;
+    background:rgba(13,18,16,.90);border:1px solid rgba(109,219,172,.30);
+    border-radius:999px;padding:6px 13px 6px 8px;display:flex;align-items:center;gap:7px;
+    white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.25);
+  }
+  .brand-end b{font-size:10px;color:#E1E8E3}
+  .brand-end span{font-size:8.5px;color:var(--emerald);font-weight:600}
+
+  .ico{
+    width:22px;height:22px;border-radius:6px;background:#101B18;flex:0 0 auto;
+    display:flex;align-items:center;justify-content:center;border:1px solid rgba(109,219,172,.28);
+  }
+  .ico.sm{width:19px;height:19px;border-radius:5px}
+  .cap{margin-top:10px;font-size:11.5px;line-height:1.5;color:var(--text2)}
+  .cap strong{color:var(--text)}
+  .pros{margin:6px 0 0;padding-left:16px;font-size:11px;line-height:1.45;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Timelapse Export — App Logo &amp; Name Watermark Mockups</h1>
+  <p class="lede">
+    Four ways to place the <strong>BYD Open Remote</strong> icon and name onto the 9:16 exported MP4 frame
+    (720×1280). Uses the app’s actual EV badge (<code>ic_ev_watch_fg</code>) and dark obsidian/emerald palette
+    so it feels native to the HUD rather than an intrusive watermark.
+  </p>
+  <div class="chips">
+    <span class="chip g">9:16 MP4 export · 720×1280</span>
+    <span class="chip">mockup only — no code changed yet</span>
+    <span class="chip">attribution + raised progress bar included</span>
+  </div>
+</header>
+
+<div class="grid">
+
+  <!-- OPTION A -->
+  <div class="opt rec">
+    <div class="opt-head">
+      <div class="opt-title">A · Top-Right Brand Pill</div>
+      <span class="badge">Best for Reels / Stories</span>
+    </div>
+    <div class="frame" data-map="1">
+      <div class="hud">
+        <div class="hud-t">29 Nov · 11:09</div>
+        <div class="hud-s">23.6 / 23.6 km · 0 km/h</div>
+      </div>
+      <div class="brand-tr">
+        <div class="ico" data-logo="1"></div>
+        <div class="txt">
+          <b>BYD Open Remote</b>
+          <span>EV Drive Timelapse</span>
+        </div>
+      </div>
+      <div class="pbar"><i></i></div>
+      <div class="attr">© OpenMapTiles © OpenStreetMap</div>
+    </div>
+    <p class="cap"><strong>Top-right corner pill</strong> mirrors the top-left telemetry HUD.</p>
+    <ul class="pros">
+      <li>Never hidden by WhatsApp/IG/TikTok bottom caption bars</li>
+      <li>Visible on every frame including thumbnail previews</li>
+      <li>Balances the top-left pill without touching the route</li>
+    </ul>
+  </div>
+
+  <!-- OPTION B -->
+  <div class="opt">
+    <div class="opt-head">
+      <div class="opt-title">B · Bottom-Left Badge</div>
+      <span class="badge">Balanced Footer</span>
+    </div>
+    <div class="frame" data-map="1">
+      <div class="hud">
+        <div class="hud-t">29 Nov · 11:09</div>
+        <div class="hud-s">23.6 / 23.6 km · 0 km/h</div>
+      </div>
+      <div class="brand-bl">
+        <div class="ico sm" data-logo="1"></div>
+        <b>BYD Open Remote</b>
+      </div>
+      <div class="pbar"><i></i></div>
+      <div class="attr">© OpenMapTiles © OpenStreetMap</div>
+    </div>
+    <p class="cap"><strong>Subtle bottom-left pill</strong> tucked just above the progress bar.</p>
+    <ul class="pros">
+      <li>Keeps the entire upper map completely open</li>
+      <li>Pairs naturally opposite the bottom-right OSM attribution</li>
+      <li>Note: can sit near caption overlays in Reels/TikTok</li>
+    </ul>
+  </div>
+
+  <!-- OPTION C -->
+  <div class="opt rec">
+    <div class="opt-head">
+      <div class="opt-title">C · Inside Top-Left HUD Pill</div>
+      <span class="badge">Cleanest Map</span>
+    </div>
+    <div class="frame" data-map="1">
+      <div class="hud">
+        <div class="hud-t">29 Nov · 11:09</div>
+        <div class="hud-s">23.6 / 23.6 km · 0 km/h</div>
+        <div class="hud-brand">
+          <div class="ico sm" data-logo="1"></div>
+          <span>BYD Open Remote</span>
+        </div>
+      </div>
+      <div class="pbar"><i></i></div>
+      <div class="attr">© OpenMapTiles © OpenStreetMap</div>
+    </div>
+    <p class="cap"><strong>Single unified card</strong> adds a compact footer row inside the existing HUD.</p>
+    <ul class="pros">
+      <li>Zero extra floating boxes over the map</li>
+      <li>Viewer’s eye already reads the HUD pill first</li>
+      <li>Slightly taller top-left card (~32px extra)</li>
+    </ul>
+  </div>
+
+  <!-- OPTION D -->
+  <div class="opt">
+    <div class="opt-head">
+      <div class="opt-title">D · Arrival Hold Pill (Last 1.5s)</div>
+      <span class="badge">Minimalist</span>
+    </div>
+    <div class="frame" data-map="1">
+      <div class="hud">
+        <div class="hud-t">29 Nov · 11:09</div>
+        <div class="hud-s">23.6 / 23.6 km · 0 km/h</div>
+      </div>
+      <div class="brand-end">
+        <div class="ico sm" data-logo="1"></div>
+        <span>Recorded with</span>
+        <b>BYD Open Remote</b>
+      </div>
+      <div class="pbar"><i></i></div>
+      <div class="attr">© OpenMapTiles © OpenStreetMap</div>
+    </div>
+    <p class="cap"><strong>Fades in during the 1.5s arrival hold</strong> once the car parks at destination.</p>
+    <ul class="pros">
+      <li>100% distraction-free map while the car is moving</li>
+      <li>Acts like a clean outro signature at the end</li>
+      <li>Won’t appear in paused mid-drive screenshots</li>
+    </ul>
+  </div>
+
+</div>
+
+<script>
+// Exact SVG path copy of res/drawable/ic_ev_watch_fg.xml
+const LOGO_SVG = `
+<svg viewBox="0 0 108 108" width="100%" height="100%" aria-hidden="true">
+  <path fill="none" stroke="#6DDBAC" stroke-width="5.5" stroke-linecap="round" d="M35,34 C46,25 62,25 73,34"/>
+  <path fill="none" stroke="#7ED0FF" stroke-width="5.2" stroke-linecap="round" d="M43,41 C49,36 59,36 65,41"/>
+  <path fill="#183129" stroke="#E1E8E3" stroke-width="4.4" stroke-linejoin="round"
+        d="M27,69 L33.5,51 C35.5,46.5 39,45 45,45 H63 C69,45 72.5,46.5 74.5,51 L81,69 V81.5 C81,84 79,86 76,86 H70.5 V80.5 H37.5 V86 H32 C29,86 27,84 27,81.5 Z"/>
+  <path fill="#10221C" d="M36.5,54 L40,48.5 H68 L71.5,54 L74.5,62 H33.5 Z"/>
+  <circle cx="36" cy="70" r="4.2" fill="#6DDBAC"/>
+  <circle cx="72" cy="70" r="4.2" fill="#6DDBAC"/>
+  <line x1="46.5" y1="70" x2="61.5" y2="70" stroke="#7ED0FF" stroke-width="4.2" stroke-linecap="round"/>
+</svg>`;
+
+// Styled Bandar Lampung route background matching the real screenshot layout
+const MAP_SVG = `
+<svg class="map" viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <rect width="360" height="640" fill="#F5F3EE"/>
+  <!-- Bay at bottom -->
+  <path d="M22,640 L30,545 L72,495 L138,472 L205,462 L272,496 L328,538 L345,640 Z" fill="#A6C8E2"/>
+  <path d="M0,590 L35,575 L20,640 L0,640 Z" fill="#A6C8E2"/>
+  <!-- Parks / greens -->
+  <rect x="260" y="135" width="44" height="30" rx="6" fill="#DDF0D8"/>
+  <rect x="215" y="195" width="24" height="18" rx="4" fill="#DDF0D8"/>
+  <rect x="82" y="340" width="28" height="20" rx="5" fill="#DDF0D8"/>
+  <!-- Road grid -->
+  <g stroke="#E3DFD6" stroke-width="2" fill="none">
+    <path d="M0,120 L360,140 M0,210 L360,200 M0,280 L360,295 M0,370 L360,360 M0,445 L360,435"/>
+    <path d="M55,0 L48,510 M115,0 L110,480 M178,0 L185,465 M245,0 L252,490 M312,0 L325,530"/>
+  </g>
+  <!-- Arterial yellow roads -->
+  <g stroke="#F8D888" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M0,152 L115,126 L220,162 L360,118"/>
+    <path d="M98,465 L78,395 L86,335 L95,245 L72,195 L140,185 L190,192 L208,265 L295,295 L340,320"/>
+    <path d="M168,295 L165,445 L285,515 L360,555"/>
+    <path d="M210,192 L245,105 L295,65"/>
+  </g>
+  <!-- Map neighborhood labels -->
+  <g font-family="system-ui,sans-serif" font-size="8.5" fill="#6B6D68" font-weight="600">
+    <text x="150" y="142">Way Dadi</text>
+    <text x="68" y="218">Pelita</text>
+    <text x="130" y="228">Way Halim</text>
+    <text x="222" y="264">Sukabumi</text>
+    <text x="62" y="388" font-size="11" fill="#3D3F3B" font-weight="700">Bandar Lampung</text>
+    <text x="52" y="458">Gunung Mas</text>
+    <text x="115" y="462">Bumi Waras</text>
+    <text x="255" y="340">Campang Raya</text>
+  </g>
+  <!-- Ghost route (from Gunung Mas up through Pelita to Way Halim) -->
+  <path d="M102,452 L82,395 L86,335 L94,250 L74,215 L140,224 L188,216 L204,268 L220,256"
+        fill="none" stroke="rgba(30,142,99,0.46)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Comet head (Way Halim -> Sukabumi) -->
+  <path d="M220,256 L260,275 L298,290"
+        fill="none" stroke="#FFFFFF" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M220,256 L260,275 L298,290"
+        fill="none" stroke="#1E8E63" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Start dot -->
+  <circle cx="102" cy="452" r="10" fill="rgba(30,142,99,.20)"/>
+  <circle cx="102" cy="452" r="7" fill="#FFFFFF"/>
+  <circle cx="102" cy="452" r="4" fill="#1E8E63"/>
+  <!-- Car dot + heading cone -->
+  <polygon points="312,296 294,284 298,298" fill="rgba(30,142,99,.45)"/>
+  <circle cx="298" cy="290" r="13" fill="rgba(30,142,99,.28)"/>
+  <circle cx="298" cy="290" r="8.5" fill="#FFFFFF"/>
+  <circle cx="298" cy="290" r="5.5" fill="#1E8E63"/>
+</svg>`;
+
+document.querySelectorAll('[data-map]').forEach(el => el.insertAdjacentHTML('afterbegin', MAP_SVG));
+document.querySelectorAll('[data-logo]').forEach(el => el.innerHTML = LOGO_SVG);
+</script>
+</body>
+</html>
