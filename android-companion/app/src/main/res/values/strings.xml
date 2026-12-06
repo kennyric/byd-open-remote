@@ -181,7 +181,7 @@
     <string name="backup_restore_confirm_title">Restore this backup?</string>
     <string name="backup_restore_confirm_message">Created %1$s · app %2$s\n%3$d settings keys · %4$d vehicles · %5$d journey pings · %6$d photos.\n\nMatching settings on this device will be overwritten. Continue?</string>
     <string name="backup_restore_done_title">Restore complete</string>
-    <string name="backup_restore_done_message">Settings restored: %1$d\nJourney pings added: %2$d (skipped %3$d duplicates)\nPhotos restored: %4$d\n\nRestart the app so every screen picks up the restored data.</string>
+    <string name="backup_restore_done_message">Settings restored: %1$d\nJourney pings added: %2$d (skipped %3$d duplicates)\nPhotos restored: %4$d\n\nThe app is restarting now to reload everything.</string>
     <string name="backup_restore_failed_title">Restore failed</string>
     <string name="backup_wrong_passphrase">Wrong passphrase or corrupted file</string>
     <string name="backup_bad_format">This file is not a supported BYD Open Remote backup</string>

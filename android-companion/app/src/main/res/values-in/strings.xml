@@ -180,7 +180,7 @@
     <string name="backup_restore_confirm_title">Pulihkan cadangan ini?</string>
     <string name="backup_restore_confirm_message">Dibuat %1$s · aplikasi %2$s\n%3$d kunci pengaturan · %4$d kendaraan · %5$d titik perjalanan · %6$d foto.\n\nPengaturan yang cocok di perangkat ini akan ditimpa. Lanjutkan?</string>
     <string name="backup_restore_done_title">Pemulihan selesai</string>
-    <string name="backup_restore_done_message">Pengaturan dipulihkan: %1$d\nTitik perjalanan ditambahkan: %2$d (dilewati %3$d duplikat)\nFoto dipulihkan: %4$d\n\nMulai ulang aplikasi agar semua layar memakai data yang dipulihkan.</string>
+    <string name="backup_restore_done_message">Pengaturan dipulihkan: %1$d\nTitik perjalanan ditambahkan: %2$d (dilewati %3$d duplikat)\nFoto dipulihkan: %4$d\n\nAplikasi akan dimulai ulang sekarang untuk memuat ulang semuanya.</string>
     <string name="backup_restore_failed_title">Pemulihan gagal</string>
     <string name="backup_wrong_passphrase">Frasa sandi salah atau file rusak</string>
     <string name="backup_bad_format">File ini bukan cadangan BYD Open Remote yang didukung</string>

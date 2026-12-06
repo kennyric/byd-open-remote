@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
@@ -56,12 +58,15 @@ public class BackupActivity extends AppCompatActivity {
     public static final String ACTION_RESTORE = "restore";
 
     private static final int MIN_PASSPHRASE_LENGTH = 8;
+    /** Let the user read the restored counts before the process relaunches. */
+    private static final long RESTART_DELAY_MS = 1500L;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "byd-backup");
         thread.setDaemon(true);
         return thread;
     });
+    private final Handler restartHandler = new Handler(Looper.getMainLooper());
 
     private ActivityResultLauncher<Intent> createDocumentLauncher;
     private ActivityResultLauncher<Intent> openDocumentLauncher;
@@ -74,6 +79,7 @@ public class BackupActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private TextView progressText;
     private boolean destroying;
+    private boolean restarting;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -383,14 +389,44 @@ public class BackupActivity extends AppCompatActivity {
     }
 
     private void showRestoreDone(BackupManager.RestoreResult result) {
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.backup_restore_done_title)
                 .setMessage(getString(R.string.backup_restore_done_message,
                         result.settingsRestored, result.pingsInserted,
                         result.pingsSkipped, result.photosRestored))
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
-                .setOnCancelListener(dialog -> finish())
-                .show();
+                .setPositiveButton(android.R.string.ok, (d, which) -> restartApp())
+                .create();
+        // Dismissing the dialog early (back, tap outside) also restarts, so the user is never
+        // left in a stale process after the counts were shown.
+        dialog.setOnDismissListener(d -> restartApp());
+        dialog.show();
+        restartHandler.postDelayed(this::restartApp, RESTART_DELAY_MS);
+    }
+
+    /** Launch intent for whichever launcher this flavor declares, on a fresh task stack. */
+    Intent buildRestartIntent() {
+        Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        return intent;
+    }
+
+    /**
+     * Relaunch from a brand-new process: cached singletons and the EncryptedSharedPreferences
+     * backed ConfigStore must be rebuilt, so recreate() would not be enough. Guarded so the
+     * dialog's OK, its dismiss listener and the delayed runnable relaunch at most once.
+     */
+    private void restartApp() {
+        if (restarting) return;
+        restarting = true;
+        restartHandler.removeCallbacksAndMessages(null);
+        Intent intent = buildRestartIntent();
+        if (intent != null) {
+            startActivity(intent);
+        }
+        finishAffinity();
+        Runtime.getRuntime().exit(0);
     }
 
     // ----------------------------------------------------------------- utils
