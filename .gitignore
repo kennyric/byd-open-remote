@@ -28,3 +28,6 @@ replay_pid*.log
 
 # Ad-hoc APK extraction / vendor scratch dumps
 APK/vendor/
+
+# Sample timelapse footage: binaries, useful locally, not worth history
+mockups/shots/*.mp4
