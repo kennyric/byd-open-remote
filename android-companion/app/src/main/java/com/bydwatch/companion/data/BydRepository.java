@@ -3,6 +3,7 @@ package com.bydwatch.companion.data;
 import androidx.annotation.Nullable;
 
 import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.model.ChargingSchedule;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.bydwatch.companion.protocol.WatchCommand;
@@ -442,6 +443,53 @@ public class BydRepository {
 
     public ConfigStore getConfigStore() {
         return configStore;
+    }
+
+    /** Smart-charging schedule for an explicit VIN. */
+    public ChargingSchedule getChargingSchedule(String vin) throws ChargingException {
+        requireKnownVin(vin);
+        try {
+            JSONObject home = gateway.fetchSmartChargingStatus(vin);
+            ChargingSchedule schedule = ChargingSchedule.parse(home);
+            if (schedule == null) {
+                throw new ChargingException(ChargingException.Kind.UNSUPPORTED,
+                        "smartChargeDto missing");
+            }
+            return schedule;
+        } catch (ChargingException e) {
+            throw e;
+        } catch (Exception e) {
+            throw ChargingException.from(e);
+        }
+    }
+
+    /** Saves the schedule for an explicit VIN; APPLIED only once the car confirms it. */
+    public ChargingSaveResult setChargingSchedule(String vin, ChargingSchedule schedule)
+            throws ChargingException {
+        requireKnownVin(vin);
+        if (schedule == null || !ChargingSchedule.isValidTime(schedule.startHhMm())
+                || (!schedule.isUntilFull()
+                && !ChargingSchedule.isValidTime(schedule.endHhMm()))) {
+            throw new ChargingException(ChargingException.Kind.GENERIC,
+                    "invalid charging schedule");
+        }
+        try {
+            boolean confirmed = gateway.saveChargingSchedule(vin,
+                    schedule.startHhMm(), schedule.endHhMm(), schedule.chargeWay(),
+                    schedule.enabled());
+            return confirmed ? ChargingSaveResult.APPLIED : ChargingSaveResult.NOT_CONFIRMED;
+        } catch (Exception e) {
+            throw ChargingException.from(e);
+        }
+    }
+
+    private void requireKnownVin(String vin) throws ChargingException {
+        String activeVin = configStore != null ? configStore.getVin() : null;
+        List<VehicleSummary> vehicles = configStore != null ? configStore.getVehicles() : null;
+        if (!isAllowedVehicleVin(vin, vehicles, activeVin)) {
+            throw new ChargingException(ChargingException.Kind.UNKNOWN_VEHICLE,
+                    "unknown vehicle: " + vin);
+        }
     }
 
     public ExecutorService getExecutor() {
@@ -1126,7 +1174,7 @@ public class BydRepository {
         }
     }
 
-    private static boolean isAllowedVehicleVin(String targetVin, List<VehicleSummary> list, String activeVin) {
+    static boolean isAllowedVehicleVin(String targetVin, List<VehicleSummary> list, String activeVin) {
         if (targetVin == null || targetVin.isEmpty()) {
             return false;
         }

@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Shared page/card rhythm. Both activity_main.xml and activity_charging.xml use these. -->
+    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="card_gap">16dp</dimen>
+    <dimen name="card_gap_compact">12dp</dimen>
+    <dimen name="card_inner_padding">14dp</dimen>
+    <dimen name="card_inner_gap">8dp</dimen>
+    <dimen name="card_inner_gap_small">4dp</dimen>
+
+    <!-- Shared vehicle carousel geometry. -->
+    <dimen name="carousel_peek">26dp</dimen>
+    <dimen name="carousel_card_min_width">200dp</dimen>
+    <dimen name="carousel_card_gap">8dp</dimen>
+    <dimen name="carousel_dot_size">5dp</dimen>
+    <dimen name="carousel_dot_gap">5dp</dimen>
+    <dimen name="carousel_hint_text">10sp</dimen>
+
     <!-- Current phone values for the Controls card. The w600dp variant raises these. -->
     <dimen name="controls_card_padding">16dp</dimen>
     <dimen name="controls_row_gap">8dp</dimen>
@@ -11,4 +27,36 @@
     <dimen name="controls_soc_text">36sp</dimen>
     <dimen name="controls_label_text">11sp</dimen>
     <dimen name="controls_mini_map_height">160dp</dimen>
+
+    <!-- Charging-specific type and geometry. -->
+    <dimen name="charging_headline_text">26sp</dimen>
+    <dimen name="charging_subtitle_text">12.5sp</dimen>
+    <dimen name="charging_overline_text">10sp</dimen>
+    <dimen name="charging_value_text">18sp</dimen>
+    <dimen name="charging_label_text">12sp</dimen>
+    <dimen name="charging_body_text">13sp</dimen>
+    <dimen name="charging_note_text">13sp</dimen>
+    <dimen name="charging_chip_text">12sp</dimen>
+    <dimen name="charging_toggle_height">48dp</dimen>
+    <dimen name="charging_toggle_gap">4dp</dimen>
+    <dimen name="charging_day_chip_height">44dp</dimen>
+    <dimen name="charging_window_bar_height">36dp</dimen>
+    <dimen name="charging_divider_height">1dp</dimen>
+    <dimen name="charging_autosize_step">1sp</dimen>
+    <dimen name="chip_corner_radius">999dp</dimen>
+
+    <!-- Approved option-A charging layout. -->
+    <dimen name="charging_card_radius">18dp</dimen>
+    <dimen name="charging_bar_height">34dp</dimen>
+    <dimen name="charging_segment_height">40dp</dimen>
+    <dimen name="charging_segment_pill_radius">20dp</dimen>
+    <dimen name="charging_segment_track_padding">4dp</dimen>
+    <dimen name="charging_day_height">34dp</dimen>
+    <dimen name="charging_day_text">11.5sp</dimen>
+    <dimen name="charging_day_gap">3dp</dimen>
+    <dimen name="charging_day_pill_radius">17dp</dimen>
+    <dimen name="charging_time_text">22sp</dimen>
+    <dimen name="charging_helper_text">11sp</dimen>
+    <dimen name="charging_save_height">52dp</dimen>
 </resources>
+

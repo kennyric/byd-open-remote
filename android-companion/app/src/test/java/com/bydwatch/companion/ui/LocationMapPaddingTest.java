@@ -3,6 +3,7 @@ package com.bydwatch.companion.ui;
 import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class LocationMapPaddingTest {
@@ -36,5 +37,28 @@ public class LocationMapPaddingTest {
         assertTrue("horizontal padding stays unchanged on wide screen", clamped[0] == 192 && clamped[2] == 192);
         assertTrue("vertical padding leaves at least minInnerPx", clamped[1] + clamped[3] <= 1080 - 192);
         assertTrue("vertical padding remains non-negative", clamped[1] >= 0 && clamped[3] >= 0);
+    }
+
+    @Test
+    public void clampPaddingHandlesZeroAndNegativeInsets() {
+        assertArrayEquals(new int[]{0, 0, 0, 0},
+                MapLibreMapSurface.clampPadding(-10, -20, -30, -40, 1080, 2400, 64));
+        assertArrayEquals(new int[]{100, 100, 100, 100},
+                MapLibreMapSurface.clampPadding(100, 100, 100, 100, 0, 0, 64));
+    }
+
+    @Test
+    public void fitDefersUntilMapStylePaddingAndNativeDimsAreReady() {
+        assertFalse("no map yet",
+                MapLibreMapSurface.fitReady(false, true, true, 1080, 2400));
+        assertFalse("style not loaded",
+                MapLibreMapSurface.fitReady(true, false, true, 1080, 2400));
+        assertFalse("padding not applied",
+                MapLibreMapSurface.fitReady(true, true, false, 1080, 2400));
+        assertFalse("native width still zero",
+                MapLibreMapSurface.fitReady(true, true, true, 0, 2400));
+        assertFalse("native height still zero",
+                MapLibreMapSurface.fitReady(true, true, true, 1080, 0));
+        assertTrue(MapLibreMapSurface.fitReady(true, true, true, 1080, 2400));
     }
 }

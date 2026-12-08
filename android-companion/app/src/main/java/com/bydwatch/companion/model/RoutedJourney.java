@@ -179,6 +179,38 @@ public final class RoutedJourney {
         return legs.size();
     }
 
+    /** One leg's endpoints and SOC for the diagnostic trip JSON. */
+    public static final class LegInfo {
+        public final long t0;
+        public final long t1;
+        public final Integer startSoc;
+        public final Integer endSoc;
+        public final int vertexCount;
+        public final int tripIndex;
+
+        LegInfo(long t0, long t1, Integer startSoc, Integer endSoc,
+                int vertexCount, int tripIndex) {
+            this.t0 = t0;
+            this.t1 = t1;
+            this.startSoc = startSoc;
+            this.endSoc = endSoc;
+            this.vertexCount = vertexCount;
+            this.tripIndex = tripIndex;
+        }
+    }
+
+    /** Legs with their endpoint SOC values, in playback order. */
+    public List<LegInfo> legs() {
+        List<LegInfo> out = new ArrayList<>(legs.size());
+        for (Leg leg : legs) {
+            Integer start = leg.vertexSoc.length == 0 ? null : leg.vertexSoc[0];
+            Integer end = leg.vertexSoc.length == 0
+                    ? null : leg.vertexSoc[leg.vertexSoc.length - 1];
+            out.add(new LegInfo(leg.t0, leg.t1, start, end, leg.vertices.size(), leg.tripIndex));
+        }
+        return out;
+    }
+
     public long startTs() {
         return legs.isEmpty() ? 0L : legs.get(0).t0;
     }

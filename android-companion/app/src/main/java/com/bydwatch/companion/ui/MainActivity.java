@@ -44,6 +44,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -52,7 +53,6 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.GravityCompat;
 import androidx.core.widget.NestedScrollView;
-import android.widget.HorizontalScrollView;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
@@ -253,22 +253,12 @@ public class MainActivity extends AppCompatActivity {
     private Button btnBatHeat;
     private Button btnSeatHeat;
     private Button btnSeatVent;
-    private View layoutVehicleCarousel;
-    private HorizontalScrollView scrollVehicle;
-    private LinearLayout layoutVehicleCards;
-    private LinearLayout layoutVehicleDots;
-    private TextView tvVehicleSwipeHint;
+    private VehicleCarouselView layoutVehicleCarousel;
     private boolean vehicleCarouselHasCars;
     private String switchingToName;
     private String switchPreviousVin;
     private String switchTargetVin;
-    private int vehicleCardWidthPx;
     private String vehicleCarouselKey;
-    private float vehicleDownX;
-    private float vehicleDownY;
-    private int vehicleDragStartIndex;
-    private long lastVehicleSwipeAt;
-    private android.view.VelocityTracker vehicleVelocityTracker;
     private final LruCache<String, Bitmap> vehicleIconCache = new LruCache<>(12);
     private BottomSheetDialog editVehicleDialog;
     private String editVehicleVin;
@@ -530,10 +520,23 @@ public class MainActivity extends AppCompatActivity {
         boolean standard = !com.bydwatch.companion.BuildConfig.DEMO_BUILD;
         android.view.MenuItem advanced = navView.getMenu().findItem(R.id.nav_advanced);
         if (advanced != null) advanced.setVisible(standard);
+        android.view.MenuItem watchBridge = navView.getMenu().findItem(R.id.nav_watch_bridge);
+        if (watchBridge != null) {
+            watchBridge.setVisible(standard && showWatchBridgeMenuItem(configStore));
+        }
         android.view.MenuItem overdrive = navView.getMenu().findItem(R.id.nav_car_web);
         if (overdrive != null) {
-            overdrive.setVisible(standard && CarWebPrefs.showOverdrive(this));
+            overdrive.setVisible(standard && showOverdriveMenuItem(configStore));
         }
+    }
+
+    /** Drawer visibility helpers, kept pure so the gating is testable. */
+    static boolean showWatchBridgeMenuItem(@Nullable ConfigStore store) {
+        return store != null && store.isShowWatchBridgeMenu();
+    }
+
+    static boolean showOverdriveMenuItem(@Nullable ConfigStore store) {
+        return store != null && store.isShowOverdriveMenu();
     }
 
     /**
@@ -748,6 +751,11 @@ public class MainActivity extends AppCompatActivity {
         tvRange = findViewById(R.id.tvRange);
         tvChargingBadge = findViewById(R.id.tvChargingBadge);
         tvOpeningBadge = findViewById(R.id.tvOpeningBadge);
+        View chargingScheduleRow = findViewById(R.id.rowChargingSchedule);
+        if (chargingScheduleRow != null) {
+            chargingScheduleRow.setOnClickListener(v ->
+                    startActivity(ChargingActivity.intent(this)));
+        }
         layoutCabinTemp = findViewById(R.id.layoutCabinTemp);
         tvLockState = findViewById(R.id.tvLockState);
         tvCabinTemp = findViewById(R.id.tvCabinTemp);
@@ -778,10 +786,12 @@ public class MainActivity extends AppCompatActivity {
         btnSeatHeat = findViewById(R.id.btnSeatHeat);
         btnSeatVent = findViewById(R.id.btnSeatVent);
         layoutVehicleCarousel = findViewById(R.id.layoutVehicleCarousel);
-        scrollVehicle = findViewById(R.id.scrollVehicle);
-        layoutVehicleCards = findViewById(R.id.layoutVehicleCards);
-        layoutVehicleDots = findViewById(R.id.layoutVehicleDots);
-        tvVehicleSwipeHint = findViewById(R.id.tvVehicleSwipeHint);
+        layoutVehicleCarousel.setCardBinder(this::bindVehicleCard);
+        layoutVehicleCarousel.setOnSwitchClickListener(this::showGarageSheet);
+        layoutVehicleCarousel.setOnCardTapListener(this::showGarageSheet);
+        layoutVehicleCarousel.setOnVehicleSelectedListener(this::onCarouselVehicleSelected);
+        layoutVehicleCarousel.setSwipeHintDismissed(
+                configStore != null && configStore.isVehicleSwipeHintDismissed());
         cardGarage = findViewById(R.id.cardGarage);
         tvGarageCount = findViewById(R.id.tvGarageCount);
         tvGarageMeta = findViewById(R.id.tvGarageMeta);
@@ -1578,6 +1588,13 @@ public class MainActivity extends AppCompatActivity {
                         drawerLayout.closeDrawer(GravityCompat.START);
                     }
                     startActivity(new android.content.Intent(this, CarWebActivity.class));
+                    return false;
+                }
+                if (item.getItemId() == R.id.nav_charging) {
+                    if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                        drawerLayout.closeDrawer(GravityCompat.START);
+                    }
+                    startActivity(new android.content.Intent(this, ChargingActivity.class));
                     return false;
                 }
                 if (item.getItemId() == R.id.nav_advanced) {
@@ -2649,7 +2666,7 @@ public class MainActivity extends AppCompatActivity {
             if (car != null) configStore.setVehicleName(car.modelName);
             configStore.setVehicleSwipeHintDismissed(true);
         }
-        updateVehicleDotsVisibility();
+        refreshCarouselSelection();
 
         VehicleStatus cached = repository != null ? repository.demoSampleForVin(target) : null;
         if (cached == null && repository != null) cached = repository.currentStatusOrDemo();
@@ -2662,7 +2679,7 @@ public class MainActivity extends AppCompatActivity {
         } else {
             updateHeaderVehicleInfo(lastStatus);
         }
-        updateVehicleDotsVisibility();
+        refreshCarouselSelection();
         stopSwipeRefreshing();
 
         mainHandler.postDelayed(() -> {
@@ -2843,7 +2860,7 @@ public class MainActivity extends AppCompatActivity {
                         switchPreviousVin = null;
                         switchTargetVin = null;
                         renderVehicleCarousel(lastStatus);
-                        updateVehicleDotsVisibility();
+                        refreshCarouselSelection();
                         if (tvLastUpdated != null) {
                             if (lastStatus != null && lastStatus.ts > 0) {
                                 long millis = lastStatus.ts > 1_000_000_000_000L
@@ -4101,10 +4118,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderVehicleCarousel(VehicleStatus status) {
-        if (scrollVehicle == null || layoutVehicleCards == null) return;
+        if (layoutVehicleCarousel == null) return;
         List<VehicleSummary> cars = garageVehicles(status);
         boolean hasCars = cars != null && !cars.isEmpty();
-        boolean multi = cars != null && cars.size() > 1;
         vehicleCarouselHasCars = hasCars;
 
         // Cards only show identity (name, icon, VIN), so telemetry refreshes must not rebuild
@@ -4113,64 +4129,24 @@ public class MainActivity extends AppCompatActivity {
         boolean unchanged = key.equals(vehicleCarouselKey);
         vehicleCarouselKey = key;
 
-        float density = getResources().getDisplayMetrics().density;
-        int available = getResources().getDisplayMetrics().widthPixels - Math.round(32 * density);
-        int peek = Math.round(26 * density);
-        vehicleCardWidthPx = Math.max(Math.round(200 * density), available - peek * 2);
-
         if (unchanged && hasCars) {
-            updateVehicleDotsVisibility();
-            if (layoutVehicleCarousel != null) {
-                layoutVehicleCarousel.setVisibility(
-                        currentPageId == R.id.nav_controls ? View.VISIBLE : View.GONE);
-            }
-            return;
+            layoutVehicleCarousel.setSelectedVin(currentActiveVin());
+        } else {
+            layoutVehicleCarousel.setCars(cars, currentActiveVin());
         }
+        layoutVehicleCarousel.setVisibility(
+                hasCars && currentPageId == R.id.nav_controls ? View.VISIBLE : View.GONE);
+    }
 
-        layoutVehicleCards.removeAllViews();
-        if (cars != null) {
-            for (VehicleSummary car : cars) {
-                if (car == null) continue;
-                View card = buildVehicleCard(car, multi);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        multi ? vehicleCardWidthPx : android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.setMarginEnd(multi ? Math.round(8 * density) : 0);
-                card.setLayoutParams(lp);
-                layoutVehicleCards.addView(card);
-            }
-        }
-
-        scrollVehicle.setEnabled(multi);
-        scrollVehicle.setHorizontalScrollBarEnabled(false);
-        if (scrollVehicle.getParent() instanceof android.view.ViewGroup) {
-            ((android.view.ViewGroup) scrollVehicle.getParent()).setClipChildren(false);
-        }
-
-        int index = Math.max(0, indexOfVehicle(cars, currentActiveVin()));
-        rebuildVehicleDots(cars != null ? cars.size() : 0, index);
-        updateVehicleDotsVisibility();
-        final int target = index;
-        final int step = multi ? vehicleCardWidthPx + Math.round(8 * density) : 0;
-        scrollVehicle.scrollTo(target * step, 0);
-        scrollVehicle.post(() -> scrollVehicle.post(() -> {
-            if (scrollVehicle != null) scrollVehicle.scrollTo(target * step, 0);
-        }));
-
+    private void refreshCarouselSelection() {
         if (layoutVehicleCarousel != null) {
-            layoutVehicleCarousel.setVisibility(
-                    hasCars && currentPageId == R.id.nav_controls ? View.VISIBLE : View.GONE);
+            layoutVehicleCarousel.setSelectedVin(currentActiveVin());
         }
     }
 
-    private View buildVehicleCard(VehicleSummary car, boolean multi) {
-        View card = LayoutInflater.from(this).inflate(R.layout.item_vehicle_card, layoutVehicleCards, false);
-        ImageView icon = card.findViewById(R.id.ivCarouselIcon);
-        TextView iconEmoji = card.findViewById(R.id.tvCarouselIconEmoji);
-        TextView name = card.findViewById(R.id.tvCarouselName);
-        TextView meta = card.findViewById(R.id.tvCarouselMeta);
-        Button switchButton = card.findViewById(R.id.btnCarouselSwitch);
-
+    /** Binds one card; the shared carousel owns inflation, dots, peek and swipe. */
+    private void bindVehicleCard(VehicleSummary car, ImageView icon, TextView iconEmoji,
+                                 TextView name, TextView meta) {
         name.setText(garageDisplayName(car));
         String region = configStore != null
                 ? RegionOption.findByCode(configStore.getRegion()).formatLabel()
@@ -4182,161 +4158,16 @@ public class MainActivity extends AppCompatActivity {
                 ? getString(R.string.vehicle_card_meta_fmt, model, region, maskVin(car.vin))
                 : getString(R.string.vehicle_card_meta_short_fmt, region, maskVin(car.vin)));
         bindVehicleIcon(icon, iconEmoji, car.vin);
-
-        switchButton.setVisibility(multi ? View.VISIBLE : View.GONE);
-        switchButton.setOnClickListener(v -> showGarageSheet());
-
-        setupVehicleSwipeHandler(multi);
-        return card;
     }
 
-    private void setupVehicleSwipeHandler(boolean multi) {
-        if (scrollVehicle == null) return;
-        if (!multi) {
-            scrollVehicle.setOnTouchListener(null);
-            scrollVehicle.setOnScrollChangeListener(null);
-            return;
-        }
-        scrollVehicle.setOnTouchListener((v, event) -> {
-            float density = getResources().getDisplayMetrics().density;
-            int width = vehicleCardWidthPx + Math.round(8 * density);
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    vehicleDownX = event.getX();
-                    vehicleDownY = event.getY();
-                    // Base the direction on the active car, not on scrollX: the carousel may
-                    // still be settling from a programmatic scroll.
-                    vehicleDragStartIndex = indexOfVehicle(garageVehicles(lastStatus), currentActiveVin());
-                    if (vehicleVelocityTracker == null) {
-                        vehicleVelocityTracker = android.view.VelocityTracker.obtain();
-                    } else {
-                        vehicleVelocityTracker.clear();
-                    }
-                    vehicleVelocityTracker.addMovement(event);
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    if (vehicleVelocityTracker != null) vehicleVelocityTracker.addMovement(event);
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    float dx = event.getX() - vehicleDownX;
-                    float dy = event.getY() - vehicleDownY;
-                    float vx = 0f;
-                    if (vehicleVelocityTracker != null) {
-                        vehicleVelocityTracker.computeCurrentVelocity(1000);
-                        vx = vehicleVelocityTracker.getXVelocity();
-                    }
-                    if (vehicleVelocityTracker != null) {
-                        vehicleVelocityTracker.recycle();
-                        vehicleVelocityTracker = null;
-                    }
-                    final float fdx = dx;
-                    final float fdy = dy;
-                    final float fvx = vx;
-                    // Let the ScrollView finish its own gesture, then snap after its fling starts
-                    // (smoothScrollTo replaces the fling animation).
-                    v.postDelayed(() -> finishVehicleSwipe(fdx, fdy, fvx), 60L);
-                default:
-                    break;
-            }
-            return false;
-        });
-
-    }
-
-    /**
-     * Forgiving swipe: a modest drag or a quick fling advances one card, instead of requiring
-     * the card to travel half-way. Wraps around at the ends.
-     */
-    private void finishVehicleSwipe(float dx, float dy, float velocityX) {
-        if (layoutVehicleCards == null) return;
-        long now = System.currentTimeMillis();
-        if (now - lastVehicleSwipeAt < 350L) return;
-        lastVehicleSwipeAt = now;
-        int count = layoutVehicleCards.getChildCount();
-        if (count < 2) return;
-
-        float density = getResources().getDisplayMetrics().density;
-        int width = vehicleCardWidthPx + Math.round(8 * density);
-        if (width <= 0) return;
-
-        boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
-        if (!horizontal && Math.abs(dx) < 10 * density && Math.abs(dy) < 10 * density) {
-            if (count > 1) showGarageSheet();
-            return;
-        }
-        float distanceThreshold = 14 * density;
-        float flingThreshold = 300 * density;
-
-        int target = vehicleDragStartIndex;
-        if (horizontal) {
-            if (dx < -distanceThreshold || velocityX < -flingThreshold) {
-                target = (vehicleDragStartIndex + 1) % count;
-            } else if (dx > distanceThreshold || velocityX > flingThreshold) {
-                target = (vehicleDragStartIndex - 1 + count) % count;
-            }
-        }
-
-        scrollVehicle.smoothScrollTo(target * width, 0);
-        rebuildVehicleDots(count, target);
-
-        List<VehicleSummary> cars = garageVehicles(lastStatus);
-        if (cars == null || target >= cars.size()) return;
-        VehicleSummary car = cars.get(target);
-        if (car == null || car.vin == null) return;
-        if (car.vin.equals(currentActiveVin())) return;
-        if (actionInFlight) {
-            scrollVehicle.smoothScrollTo(Math.max(0, vehicleDragStartIndex) * width, 0);
-            return;
-        }
+    /** The shared carousel accepted a swipe; switch the active vehicle exactly as before. */
+    private boolean onCarouselVehicleSelected(String vin) {
+        if (vin == null || vin.equals(currentActiveVin())) return false;
+        if (actionInFlight) return false;
         if (configStore != null) configStore.setVehicleSwipeHintDismissed(true);
-        updateVehicleDotsVisibility();
-        executeWatchAction(WatchProtocol.ACTION_SWITCH_CAR, -1, car.vin, -1);
-    }
-
-    private void updateVehicleDotsVisibility() {
-        boolean multi = vehicleCarouselHasCars && layoutVehicleCards != null
-                && layoutVehicleCards.getChildCount() > 1;
-        if (layoutVehicleDots != null) {
-            layoutVehicleDots.setVisibility(multi ? View.VISIBLE : View.GONE);
-        }
-        if (tvVehicleSwipeHint != null) {
-            boolean dismissed = configStore != null && configStore.isVehicleSwipeHintDismissed();
-            tvVehicleSwipeHint.setVisibility(multi && !dismissed ? View.VISIBLE : View.GONE);
-        }
-    }
-
-    private void rebuildVehicleDots(int count, int selected) {
-        if (layoutVehicleDots == null) return;
-        layoutVehicleDots.removeAllViews();
-        if (count <= 1) {
-            layoutVehicleDots.setVisibility(View.GONE);
-            return;
-        }
-        float density = getResources().getDisplayMetrics().density;
-        int size = Math.round(5 * density);
-        int gap = Math.round(5 * density);
-        for (int i = 0; i < count; i++) {
-            View dot = new View(this);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    i == selected ? size * 2 : size, size);
-            lp.setMarginEnd(gap);
-            dot.setLayoutParams(lp);
-            dot.setBackgroundResource(R.drawable.bg_console);
-            dot.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(this,
-                    i == selected ? R.color.accent_emerald : R.color.text_muted)));
-            layoutVehicleDots.addView(dot);
-        }
-        layoutVehicleDots.setVisibility(View.VISIBLE);
-    }
-
-    private static int indexOfVehicle(List<VehicleSummary> cars, String vin) {
-        if (cars == null || vin == null) return 0;
-        for (int i = 0; i < cars.size(); i++) {
-            VehicleSummary car = cars.get(i);
-            if (car != null && vin.equals(car.vin)) return i;
-        }
-        return 0;
+        layoutVehicleCarousel.setSwipeHintDismissed(true);
+        executeWatchAction(WatchProtocol.ACTION_SWITCH_CAR, -1, vin, -1);
+        return true;
     }
 
     private void bindVehicleIcon(ImageView photo, TextView emoji, String vin) {

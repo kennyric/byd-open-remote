@@ -32,9 +32,10 @@ import java.util.Map;
 /** Advanced settings for the Overdrive WebView. */
 public class AdvancedActivity extends AppCompatActivity {
 
-    private SwitchMaterial switchShow;
     private SwitchMaterial switchHideUrl;
     private SwitchMaterial switchMicrogMaps;
+    private SwitchMaterial switchShowWatchBridgeMenu;
+    private SwitchMaterial switchShowOverdriveMenu;
     private RadioGroup rgControlsVisibility;
     private EditText etBase;
     private RadioGroup rgTop;
@@ -68,9 +69,10 @@ public class AdvancedActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_advanced);
 
-        switchShow = findViewById(R.id.switchAdvShowOverdrive);
         switchHideUrl = findViewById(R.id.switchAdvHideUrlBar);
         switchMicrogMaps = findViewById(R.id.switchAdvMicrogMaps);
+        switchShowWatchBridgeMenu = findViewById(R.id.switchAdvShowWatchBridgeMenu);
+        switchShowOverdriveMenu = findViewById(R.id.switchAdvShowOverdriveMenu);
         rgControlsVisibility = findViewById(R.id.rgAdvControlsVisibility);
         etBase = findViewById(R.id.etAdvBaseUrl);
         rgTop = findViewById(R.id.rgAdvTopPages);
@@ -326,8 +328,15 @@ public class AdvancedActivity extends AppCompatActivity {
 
     private void loadFromPrefs() {
         binding = true;
-        switchShow.setChecked(CarWebPrefs.showOverdrive(this));
         switchHideUrl.setChecked(CarWebPrefs.hideUrlBar(this));
+        if (switchShowWatchBridgeMenu != null) {
+            switchShowWatchBridgeMenu.setChecked(configStore != null
+                    && configStore.isShowWatchBridgeMenu());
+        }
+        if (switchShowOverdriveMenu != null) {
+            switchShowOverdriveMenu.setChecked(configStore != null
+                    && configStore.isShowOverdriveMenu());
+        }
         if (switchMicrogMaps != null) {
             switchMicrogMaps.setChecked(configStore != null
                     && VehicleStatusBroadcaster.MICROG_TARGET_PACKAGE.equals(
@@ -373,9 +382,10 @@ public class AdvancedActivity extends AppCompatActivity {
 
     private void resetForm() {
         binding = true;
-        switchShow.setChecked(false);
         switchHideUrl.setChecked(true);
         if (switchMicrogMaps != null) switchMicrogMaps.setChecked(false);
+        if (switchShowWatchBridgeMenu != null) switchShowWatchBridgeMenu.setChecked(false);
+        if (switchShowOverdriveMenu != null) switchShowOverdriveMenu.setChecked(false);
         checkControlsVisibility(CarWebPrefs.CONTROLS_HIDDEN);
         if (etSessionTtl != null) {
             etSessionTtl.setText(String.valueOf(ConfigStore.DEFAULT_SESSION_TTL_MINUTES));
@@ -419,12 +429,15 @@ public class AdvancedActivity extends AppCompatActivity {
                 return;
             }
         }
-        CarWebPrefs.setShowOverdrive(this, switchShow.isChecked());
         CarWebPrefs.setHideUrlBar(this, switchHideUrl.isChecked());
         CarWebPrefs.setOverdriveControlsVisibility(this, selectedControlsVisibility());
         if (configStore != null) {
             configStore.setSessionTtlMinutes(ttlMinutes);
             configStore.setBatteryCapacityKwh(capacityKwh);
+            configStore.setShowWatchBridgeMenu(switchShowWatchBridgeMenu != null
+                    && switchShowWatchBridgeMenu.isChecked());
+            configStore.setShowOverdriveMenu(switchShowOverdriveMenu != null
+                    && switchShowOverdriveMenu.isChecked());
             configStore.setVehicleStatusTargetPackage(switchMicrogMaps != null
                     && switchMicrogMaps.isChecked()
                     ? VehicleStatusBroadcaster.MICROG_TARGET_PACKAGE

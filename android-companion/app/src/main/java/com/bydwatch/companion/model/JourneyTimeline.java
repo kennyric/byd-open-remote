@@ -2,6 +2,8 @@ package com.bydwatch.companion.model;
 
 import com.bydwatch.companion.data.Ping;
 
+import androidx.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -74,6 +76,9 @@ public final class JourneyTimeline {
      * continuous run — that bridges overnight parking into the next departure without pretending
      * the car was moving all night.
      */
+    /** A legacy stay this short cannot hide a meaningful charge. */
+    static final long LEGACY_STAY_REUSE_SECONDS = 900L;
+
     public static List<Point> pointsFromPings(List<Ping> pings, long sinceTs, long untilTs,
             long gapSeconds) {
         if (pings == null || pings.isEmpty()) return Collections.emptyList();
@@ -83,19 +88,44 @@ public final class JourneyTimeline {
         List<Point> points = new ArrayList<>();
         for (int i = 0; i < sorted.size(); i++) {
             Ping p = sorted.get(i);
+            Ping next = i + 1 < sorted.size() ? sorted.get(i + 1) : null;
+            if (next != null && next.firstTs > untilTs) next = null;
+            Integer arrivalSoc = arrivalSoc(p, next);
             if (p.firstTs >= sinceTs && p.firstTs <= untilTs) {
-                points.add(new Point(p.firstTs, p.lat, p.lng, p.heading, p.soc));
+                points.add(new Point(p.firstTs, p.lat, p.lng, p.heading, arrivalSoc));
             }
             if (p.lastTs > p.firstTs && p.lastTs >= sinceTs && p.lastTs <= untilTs) {
-                if (i + 1 < sorted.size()) {
-                    Ping next = sorted.get(i + 1);
-                    if (next.firstTs <= untilTs && (next.firstTs - p.lastTs) <= gapSeconds) {
-                        points.add(new Point(p.lastTs, p.lat, p.lng, p.heading, p.soc));
-                    }
+                if (next != null && (next.firstTs - p.lastTs) <= gapSeconds) {
+                    // A stay holds one reading: the departure point carries the same SOC
+                    // as the arrival, not the value found hours later at lastTs.
+                    points.add(new Point(p.lastTs, p.lat, p.lng, p.heading, arrivalSoc));
                 }
             }
         }
         return points;
+    }
+
+    /**
+     * Arrival SOC for a row, in priority order:
+     * <ol>
+     *   <li>{@code socFirst} when the new recording stored it;</li>
+     *   <li>legacy corroboration: a following row with the same SOC proves the stay never
+     *       changed — stronger evidence than shortness, so this comes first;</li>
+     *   <li>legacy short stay: at most {@link #LEGACY_STAY_REUSE_SECONDS} cannot hide a
+     *       meaningful charge;</li>
+     *   <li>otherwise unknown ({@code null}, rendered as an em dash).</li>
+     * </ol>
+     */
+    static Integer arrivalSoc(@Nullable Ping row, @Nullable Ping nextRow) {
+        if (row == null) return null;
+        if (row.socFirst != null) return row.socFirst;
+        if (nextRow != null && nextRow.soc != null && nextRow.soc.equals(row.soc)) {
+            return row.soc;
+        }
+        if (row.lastTs - row.firstTs <= LEGACY_STAY_REUSE_SECONDS) {
+            return row.soc;
+        }
+        return null;
     }
 
     /** The timeline for the pings of one window, split into legs by the real gaps between them. */

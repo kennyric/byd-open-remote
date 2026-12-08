@@ -54,6 +54,10 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_DIST_UNIT = "byd_dist_unit";
     private static final String PREF_TEMP_UNIT = "byd_temp_unit";
     private static final String PREF_PRES_UNIT = "byd_pres_unit";
+    private static final String PREF_OVERLAY_OFFSET_TOP = "byd_overlay_offset_top";
+    private static final String PREF_OVERLAY_OFFSET_BOTTOM = "byd_overlay_offset_bottom";
+    private static final String PREF_OVERLAY_OFFSET_RIGHT = "byd_overlay_offset_right";
+    private static final String PREF_OVERLAY_OFFSET_PRESET = "byd_overlay_offset_preset";
     private static final String PREF_WATCH_TARGET = "byd_watch_target";
     private static final String PREF_VEHICLE_STATUS_TARGET = "byd_vehicle_status_target";
     private static final String PREF_OVERDRIVE_ACCESS_CODE = "byd_overdrive_access_code";
@@ -75,6 +79,8 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_HIDE_SEAT_VENTILATION = "hide_seat_ventilation";
     private static final String PREF_VERBOSE_LOGS = "byd_verbose_logs";
     private static final String PREF_MINI_MAP_ENABLED = "byd_mini_map_enabled";
+    private static final String PREF_SHOW_WATCH_BRIDGE_MENU = "byd_show_watch_bridge_menu";
+    private static final String PREF_SHOW_OVERDRIVE_MENU = "byd_show_overdrive_menu";
     private static final String PREF_DEBUG_PREVIEW_ZOOM = "byd_debug_preview_zoom";
     private static final String PREF_DEBUG_CONTEXT_ZOOM = "byd_debug_context_zoom";
     private static final String PREF_APP_LANGUAGE = "byd_app_language";
@@ -578,6 +584,49 @@ public class SecureConfigStore implements ConfigStore {
     }
 
     @Override
+    public int getOverlayOffsetTop() {
+        return ConfigStore.clampOverlayOffset(prefs.getInt(PREF_OVERLAY_OFFSET_TOP,
+                ConfigStore.DEFAULT_OVERLAY_OFFSET_TOP));
+    }
+
+    @Override
+    public void setOverlayOffsetTop(int px) {
+        prefs.edit().putInt(PREF_OVERLAY_OFFSET_TOP, ConfigStore.clampOverlayOffset(px)).apply();
+    }
+
+    @Override
+    public int getOverlayOffsetBottom() {
+        return ConfigStore.clampOverlayOffset(prefs.getInt(PREF_OVERLAY_OFFSET_BOTTOM, 0));
+    }
+
+    @Override
+    public void setOverlayOffsetBottom(int px) {
+        prefs.edit().putInt(PREF_OVERLAY_OFFSET_BOTTOM, ConfigStore.clampOverlayOffset(px)).apply();
+    }
+
+    @Override
+    public int getOverlayOffsetRight() {
+        return ConfigStore.clampOverlayOffset(prefs.getInt(PREF_OVERLAY_OFFSET_RIGHT, 0));
+    }
+
+    @Override
+    public void setOverlayOffsetRight(int px) {
+        prefs.edit().putInt(PREF_OVERLAY_OFFSET_RIGHT, ConfigStore.clampOverlayOffset(px)).apply();
+    }
+
+    @Override
+    public String getOverlayOffsetPreset() {
+        return ConfigStore.normalizeOverlayPreset(
+                prefs.getString(PREF_OVERLAY_OFFSET_PRESET, ConfigStore.OVERLAY_PRESET_NONE));
+    }
+
+    @Override
+    public void setOverlayOffsetPreset(String preset) {
+        prefs.edit().putString(PREF_OVERLAY_OFFSET_PRESET,
+                ConfigStore.normalizeOverlayPreset(preset)).apply();
+    }
+
+    @Override
     public String getVehicleStatusTargetPackage() {
         String stored = prefs.getString(PREF_VEHICLE_STATUS_TARGET, "");
         return stored != null && !stored.trim().isEmpty()
@@ -808,6 +857,26 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void setMiniMapEnabled(boolean enabled) {
         prefs.edit().putBoolean(PREF_MINI_MAP_ENABLED, enabled).apply();
+    }
+
+    @Override
+    public boolean isShowWatchBridgeMenu() {
+        return prefs.getBoolean(PREF_SHOW_WATCH_BRIDGE_MENU, false);
+    }
+
+    @Override
+    public void setShowWatchBridgeMenu(boolean show) {
+        prefs.edit().putBoolean(PREF_SHOW_WATCH_BRIDGE_MENU, show).apply();
+    }
+
+    @Override
+    public boolean isShowOverdriveMenu() {
+        return prefs.getBoolean(PREF_SHOW_OVERDRIVE_MENU, false);
+    }
+
+    @Override
+    public void setShowOverdriveMenu(boolean show) {
+        prefs.edit().putBoolean(PREF_SHOW_OVERDRIVE_MENU, show).apply();
     }
 
     @Override

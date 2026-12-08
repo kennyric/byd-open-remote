@@ -109,7 +109,7 @@ public class LocationMapActivity extends AppCompatActivity {
 
         if (VehicleStatus.isValidCoordinates(lat, lng)) {
             surface.setCar(lat, lng, heading);
-            fitSinglePoint(surface, lat, lng, MapSurface.effectiveContextZoom(configStore));
+            fitSinglePoint(surface, lat, lng);
         } else {
             Toast.makeText(this, R.string.map_no_location, Toast.LENGTH_SHORT).show();
             finish();
@@ -143,7 +143,7 @@ public class LocationMapActivity extends AppCompatActivity {
             if (myLat != null && myLng != null) {
                 fitCarAndMe();
             } else if (VehicleStatus.isValidCoordinates(lat, lng)) {
-                fitSinglePoint(surface, lat, lng, MapSurface.effectiveContextZoom(configStore));
+                fitSinglePoint(surface, lat, lng);
             }
         });
     }
@@ -420,7 +420,7 @@ public class LocationMapActivity extends AppCompatActivity {
      * framing still goes through {@link MapSurface#fit(List)} and keeps its street-zoom cap.
      */
     static void fitSinglePoint(MapSurface surface, double lat, double lng) {
-        fitSinglePoint(surface, lat, lng, MapSurface.CONTEXT_ZOOM);
+        fitSinglePoint(surface, lat, lng, MapSurface.LOCATE_ZOOM);
     }
 
     static void fitSinglePoint(MapSurface surface, double lat, double lng, double zoom) {

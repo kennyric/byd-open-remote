@@ -1,0 +1,89 @@
+package com.bydwatch.companion.data;
+
+import android.app.Application;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+
+import java.io.File;
+
+import static org.junit.Assert.assertEquals;
+
+/**
+ * The v4 upgrade must add soc_first to an existing v3 database, and reopening must not try to add
+ * it a second time.
+ */
+@RunWith(RobolectricTestRunner.class)
+public class LocationStoreMigrationTest {
+
+    private Application app;
+    private File dbFile;
+
+    @Before
+    public void setUp() {
+        app = RuntimeEnvironment.getApplication();
+        LocationStore.resetSingletonForTesting();
+        dbFile = app.getDatabasePath("location_history.db");
+        //noinspection ResultOfMethodCallIgnored
+        dbFile.delete();
+        File parent = dbFile.getParentFile();
+        if (parent != null) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+    }
+
+    @After
+    public void tearDown() {
+        LocationStore.resetSingletonForTesting();
+    }
+
+    @Test
+    public void socFirstColumnIsAddedExactlyOnce() {
+        SQLiteDatabase legacy = SQLiteDatabase.openOrCreateDatabase(dbFile, null);
+        legacy.execSQL("CREATE TABLE loc_ping ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                + "vin TEXT NOT NULL,"
+                + "first_ts INTEGER NOT NULL,"
+                + "last_ts INTEGER NOT NULL,"
+                + "lat REAL NOT NULL,"
+                + "lng REAL NOT NULL,"
+                + "heading REAL,"
+                + "soc INTEGER,"
+                + "charging INTEGER,"
+                + "odo_km INTEGER,"
+                + "samples INTEGER NOT NULL DEFAULT 1,"
+                + "ts_source TEXT NOT NULL,"
+                + "source TEXT NOT NULL,"
+                + "recorded INTEGER NOT NULL)");
+        legacy.setVersion(3);
+        legacy.close();
+
+        LocationStore store = LocationStore.get(app);
+        store.pingsFor("VIN", 0L, Long.MAX_VALUE);
+        assertEquals(1, socFirstColumns());
+
+        LocationStore.resetSingletonForTesting();
+        LocationStore reopened = LocationStore.get(app);
+        reopened.pingsFor("VIN", 0L, Long.MAX_VALUE);
+        assertEquals(1, socFirstColumns());
+    }
+
+    private int socFirstColumns() {
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(
+                dbFile.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+             Cursor c = db.rawQuery("PRAGMA table_info(loc_ping)", null)) {
+            int count = 0;
+            while (c.moveToNext()) {
+                if ("soc_first".equals(c.getString(1))) count++;
+            }
+            return count;
+        }
+    }
+}

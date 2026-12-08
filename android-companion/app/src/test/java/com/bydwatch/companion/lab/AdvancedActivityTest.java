@@ -52,7 +52,7 @@ public class AdvancedActivityTest {
                 .setup().get();
 
         SwitchMaterial show = activity.findViewById(
-                com.bydwatch.companion.R.id.switchAdvShowOverdrive);
+                com.bydwatch.companion.R.id.switchAdvShowOverdriveMenu);
         show.setChecked(true);
 
         android.widget.RadioButton vehicle = activity.findViewById(
@@ -61,10 +61,10 @@ public class AdvancedActivityTest {
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
 
-        assertTrue(CarWebPrefs.showOverdrive(context));
+        assertTrue(configStore.isShowOverdriveMenu());
+        assertFalse("the legacy pref must stay untouched", CarWebPrefs.showOverdrive(context));
         assertEquals("/vehicle-control.html", CarWebPrefs.defaultPage(context));
-        assertTrue(activity.isFinishing());
-    }
+        assertTrue(activity.isFinishing());    }
 
     @Test
     public void manualUrlOverridesPreset() {

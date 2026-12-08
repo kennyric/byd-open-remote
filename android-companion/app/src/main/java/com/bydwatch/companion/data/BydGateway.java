@@ -4,6 +4,8 @@ import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.overdrive.app.byd.cloud.CloudCapabilities;
 
+import org.json.JSONObject;
+
 import java.util.Collections;
 import java.util.List;
 
@@ -62,6 +64,18 @@ public interface BydGateway {
 
     default String fetchFirstVin() throws Exception {
         return null;
+    }
+
+    /** Smart-charging home page; implementations that do not support it throw. */
+    default JSONObject fetchSmartChargingStatus(String vin) throws Exception {
+        throw new UnsupportedOperationException("smart charging not supported");
+    }
+
+    /** Saves a smart-charging schedule; returns true once the car confirms it. */
+    default boolean saveChargingSchedule(String vin, String startChargeTime,
+                                         String endChargeTime, String chargeWay,
+                                         boolean enabled) throws Exception {
+        throw new UnsupportedOperationException("smart charging not supported");
     }
 
     default List<VehicleSummary> fetchVehicles() throws Exception {

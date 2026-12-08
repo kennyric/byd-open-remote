@@ -1,0 +1,581 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Approved option-A charging layout. All colours come from Material theme attributes so
+    light and dark mode both work; the 24h bar is a read-only View, never an input.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/chargingRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurface"
+    android:orientation="vertical">
+
+    <com.google.android.material.appbar.AppBarLayout
+        android:id="@+id/chargingAppBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/colorSurface"
+        app:elevation="0dp">
+
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/chargingToolbar"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/actionBarSize"
+            app:navigationContentDescription="@string/charging_cancel"
+            app:navigationIcon="?attr/homeAsUpIndicator"
+            app:title="@string/charging_title"
+            app:titleTextColor="?attr/colorOnSurface" />
+    </com.google.android.material.appbar.AppBarLayout>
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/chargingContent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:overScrollMode="never">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingTop="@dimen/card_inner_gap_small"
+            android:paddingEnd="@dimen/screen_padding"
+            android:paddingBottom="@dimen/card_gap_compact">
+
+            <!-- Shared multi-car selector; hidden for a single car. -->
+            <com.bydwatch.companion.ui.VehicleCarouselView
+                android:id="@+id/layoutCarCarousel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/card_gap_compact"
+                android:visibility="gone" />
+
+            <!-- NEXT CHARGE -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardHero"
+                style="@style/Widget.BydWatch.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/card_gap"
+                app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                app:cardCornerRadius="@dimen/charging_card_radius"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="@dimen/controls_card_padding">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:letterSpacing="0.08"
+                            android:text="@string/charging_next_charge"
+                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textSize="@dimen/charging_overline_text"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchCharging"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:contentDescription="@string/charging_enabled" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvHeadline"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap_small"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textSize="@dimen/charging_headline_text"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap_small"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:textSize="@dimen/charging_subtitle_text" />
+
+                    <com.bydwatch.companion.ui.ChargingWindowBarView
+                        android:id="@+id/windowBar"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/charging_bar_height"
+                        android:layout_marginTop="@dimen/card_gap_compact"
+                        android:clickable="false"
+                        android:contentDescription="@string/charging_enabled"
+                        android:focusable="true"
+                        android:importantForAccessibility="yes"
+                        android:longClickable="false" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- REPEAT -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardRepeat"
+                style="@style/Widget.BydWatch.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/card_gap"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                app:cardCornerRadius="@dimen/charging_card_radius"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="@dimen/controls_card_padding">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:letterSpacing="0.08"
+                        android:text="@string/charging_repeat"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:textSize="@dimen/charging_overline_text"
+                        android:textStyle="bold" />
+
+                    <FrameLayout
+                        android:id="@+id/repeatGroup"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap"
+                        android:background="@drawable/bg_charging_segment_track"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:padding="@dimen/charging_segment_track_padding">
+
+                        <View
+                            android:id="@+id/segmentIndicator"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_segment_height"
+                            android:background="@drawable/bg_charging_segment_indicator"
+                            android:clickable="false"
+                            android:focusable="false"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout
+                            android:id="@+id/repeatButtons"
+                            android:layout_width="match_parent"
+                            android:layout_height="@dimen/charging_segment_height"
+                            android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRepeatOnce"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:checkable="true"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_segment_height"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="@dimen/card_inner_gap_small"
+                            android:text="@string/charging_repeat_once"
+                            android:textAllCaps="false"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_chip_text"
+                            android:background="@android:color/transparent"
+                            app:backgroundTint="@null"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRepeatDaily"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:checkable="true"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_segment_height"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="@dimen/card_inner_gap_small"
+                            android:text="@string/charging_repeat_daily"
+                            android:textAllCaps="false"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_chip_text"
+                            android:background="@android:color/transparent"
+                            app:backgroundTint="@null"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRepeatCustom"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:checkable="true"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_segment_height"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="@dimen/card_inner_gap_small"
+                            android:text="@string/charging_repeat_custom"
+                            android:textAllCaps="false"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_chip_text"
+                            android:background="@android:color/transparent"
+                            app:backgroundTint="@null"
+                            app:strokeWidth="0dp" />
+                        </LinearLayout>
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:id="@+id/dayChips"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDayMon"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_mon"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDayTue"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_tue"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDayWed"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_wed"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDayThu"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_thu"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDayFri"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_fri"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDaySat"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_sat"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chipDaySun"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/charging_day_height"
+                            android:layout_marginHorizontal="@dimen/charging_day_gap"
+                            android:layout_weight="1"
+                            android:checkable="true"
+                            android:insetTop="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:stateListAnimator="@null"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="0dp"
+                            android:text="@string/charging_day_sun"
+                            android:textAllCaps="false"
+                            android:textStyle="bold"
+                            android:textColor="@color/charging_segment_text"
+                            android:textSize="@dimen/charging_day_text"
+                            android:background="@drawable/bg_charging_day_pill"
+                            app:backgroundTint="@null"
+                            app:cornerRadius="@dimen/charging_day_pill_radius"
+                            app:strokeWidth="0dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- TIME WINDOW -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardWindow"
+                style="@style/Widget.BydWatch.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/card_inner_gap"
+                app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                app:cardCornerRadius="@dimen/charging_card_radius"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="@dimen/controls_card_padding">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:letterSpacing="0.08"
+                        android:text="@string/charging_time_window"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:textSize="@dimen/charging_overline_text"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap_small"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnStartTime"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="@dimen/card_inner_gap_small"
+                            android:paddingVertical="0dp"
+                            android:text="@string/charging_start"
+                            android:textAllCaps="false"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="@dimen/charging_time_text"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingHorizontal="@dimen/card_inner_gap_small"
+                            android:text="@string/charging_time_arrow"
+                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textSize="@dimen/charging_time_text" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnEndTime"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="@dimen/card_inner_gap_small"
+                            android:paddingVertical="0dp"
+                            android:text="@string/charging_end"
+                            android:textAllCaps="false"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="@dimen/charging_time_text"
+                            android:textStyle="bold" />
+
+                        <Space
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipNextDay"
+                            style="@style/Widget.Material3.Chip.Assist"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checkable="false"
+                            android:clickable="false"
+                            android:text="@string/charging_next_day"
+                            android:textColor="?attr/colorOnSecondaryContainer"
+                            android:textSize="10sp"
+                            android:visibility="gone"
+                            app:chipBackgroundColor="?attr/colorSecondaryContainer"
+                            app:chipMinHeight="24dp"
+                            app:ensureMinTouchTargetSize="false" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap"
+                        android:text="@string/charging_time_helper"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        android:textSize="@dimen/charging_helper_text" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <!-- Pinned save bar. -->
+    <LinearLayout
+        android:id="@+id/chargingFooter"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/colorSurface"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/screen_padding"
+        android:paddingTop="@dimen/card_inner_gap"
+        android:paddingEnd="@dimen/screen_padding"
+        android:paddingBottom="@dimen/card_gap_compact">
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="@dimen/charging_body_text"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSave"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/charging_save_height"
+            android:layout_marginTop="@dimen/card_inner_gap"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="@string/charging_save"
+            android:textAllCaps="false"
+            android:textSize="@dimen/charging_value_text"
+            android:textStyle="bold"
+            app:cornerRadius="@dimen/chip_corner_radius" />
+    </LinearLayout>
+</LinearLayout>

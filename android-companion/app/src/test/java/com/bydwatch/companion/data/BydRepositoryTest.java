@@ -526,6 +526,13 @@ public class BydRepositoryTest {
         private boolean biometricWidgetSyncRequired = false;
         private long lastBiometricAuthElapsedMs = -1L;
         private int lastBiometricAuthBootCount = -1;
+        private boolean showWatchBridgeMenu = false;
+        private boolean showOverdriveMenu = false;
+
+        @Override public boolean isShowWatchBridgeMenu() { return showWatchBridgeMenu; }
+        @Override public void setShowWatchBridgeMenu(boolean show) { this.showWatchBridgeMenu = show; }
+        @Override public boolean isShowOverdriveMenu() { return showOverdriveMenu; }
+        @Override public void setShowOverdriveMenu(boolean show) { this.showOverdriveMenu = show; }
 
         @Override public String getUsername() { return username; }
         @Override public void setUsername(String username) { this.username = username; }

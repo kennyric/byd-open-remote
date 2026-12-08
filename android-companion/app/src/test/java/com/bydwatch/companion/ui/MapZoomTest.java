@@ -30,15 +30,23 @@ public class MapZoomTest {
     }
 
     @Test
-    public void fullMapSinglePointOpenRequestsContextZoom() {
+    public void fullMapSinglePointOpenUsesLocateZoom() {
         RecordingSurface surface = new RecordingSurface();
         LocationMapActivity.fitSinglePoint(surface, -6.2d, 106.8d);
 
         assertNotNull(surface.lastFitPoints);
         assertEquals(1, surface.lastFitPoints.size());
-        assertEquals(MapSurface.CONTEXT_ZOOM, surface.lastFitZoom, 1e-9);
+        assertEquals(MapSurface.LOCATE_ZOOM, surface.lastFitZoom, 1e-9);
         assertEquals(-6.2d, surface.lastFitPoints.get(0).lat, 1e-9);
         assertEquals(106.8d, surface.lastFitPoints.get(0).lng, 1e-9);
+    }
+
+    @Test
+    public void locateZoomNeverTightensPastFifteenButKeepsZoomedOutViews() {
+        assertEquals(15.0d, MapLibreMapSurface.locateZoom(17.0d), 1e-9);
+        assertEquals(13.0d, MapLibreMapSurface.locateZoom(13.0d), 1e-9);
+        assertEquals(15.0d, MapLibreMapSurface.locateZoom(15.0d), 1e-9);
+        assertEquals(15.0d, MapLibreMapSurface.locateZoom(0.0d), 1e-9);
     }
 
     @Test

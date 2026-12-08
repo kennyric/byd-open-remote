@@ -35,7 +35,7 @@ public final class LocationStore {
     public static final String TAG = "BydLoc";
 
     private static final String DB_NAME = "location_history.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
     /** How long a resolved OSRM road polyline stays usable before it is re-fetched. */
     public static final long ROUTE_CACHE_TTL_SECONDS = 7L * 24L * 3600L;
     /** Fixes closer than this are the same place. */
@@ -194,6 +194,7 @@ public final class LocationStore {
         } else {
             values.put("vin", vin);
             values.put("first_ts", ts);
+            values.put("soc_first", soc);
             values.put("samples", 1);
             values.put("recorded", nowSec);
             id = d.insert("loc_ping", null, values);
@@ -221,15 +222,17 @@ public final class LocationStore {
         try {
             SQLiteDatabase d = db();
             try (Cursor c = d.rawQuery(
-                    "SELECT first_ts, last_ts, lat, lng, heading, samples, soc FROM loc_ping "
+                    "SELECT first_ts, last_ts, lat, lng, heading, samples, soc, soc_first "
+                            + "FROM loc_ping "
                             + "WHERE vin = ? AND last_ts >= ? AND first_ts <= ? "
                             + "ORDER BY first_ts ASC",
                     new String[]{vin, String.valueOf(sinceTs), String.valueOf(untilTs)})) {
                 while (c.moveToNext()) {
                     Double heading = c.isNull(4) ? null : c.getDouble(4);
                     Integer soc = c.isNull(6) ? null : c.getInt(6);
+                    Integer socFirst = c.isNull(7) ? null : c.getInt(7);
                     pings.add(new Ping(c.getLong(0), c.getLong(1), c.getDouble(2), c.getDouble(3),
-                            heading, c.getInt(5), soc));
+                            heading, c.getInt(5), soc, socFirst));
                 }
             }
         } catch (Throwable unavailable) {
@@ -330,8 +333,9 @@ public final class LocationStore {
         try {
             SQLiteDatabase d = db();
             try (Cursor c = d.rawQuery(
-                    "SELECT vin, first_ts, last_ts, lat, lng, heading, soc, charging, odo_km, "
-                            + "samples, ts_source, source, recorded FROM loc_ping ORDER BY id ASC",
+                    "SELECT vin, first_ts, last_ts, lat, lng, heading, soc, soc_first, charging, "
+                            + "odo_km, samples, ts_source, source, recorded FROM loc_ping "
+                            + "ORDER BY id ASC",
                     null)) {
                 while (c.moveToNext()) {
                     JSONObject ping = new JSONObject();
@@ -343,12 +347,13 @@ public final class LocationStore {
                         ping.put("lng", c.getDouble(4));
                         ping.put("heading", c.isNull(5) ? JSONObject.NULL : c.getDouble(5));
                         ping.put("soc", c.isNull(6) ? JSONObject.NULL : c.getInt(6));
-                        ping.put("charging", c.isNull(7) ? JSONObject.NULL : c.getInt(7));
-                        ping.put("odo_km", c.isNull(8) ? JSONObject.NULL : c.getInt(8));
-                        ping.put("samples", c.getInt(9));
-                        ping.put("ts_source", c.getString(10));
-                        ping.put("source", c.getString(11));
-                        ping.put("recorded", c.getLong(12));
+                        ping.put("soc_first", c.isNull(7) ? JSONObject.NULL : c.getInt(7));
+                        ping.put("charging", c.isNull(8) ? JSONObject.NULL : c.getInt(8));
+                        ping.put("odo_km", c.isNull(9) ? JSONObject.NULL : c.getInt(9));
+                        ping.put("samples", c.getInt(10));
+                        ping.put("ts_source", c.getString(11));
+                        ping.put("source", c.getString(12));
+                        ping.put("recorded", c.getLong(13));
                     } catch (JSONException malformed) {
                         continue;
                     }
@@ -359,6 +364,54 @@ public final class LocationStore {
             diag("[backup] ping export failed: " + t);
         }
         return out;
+    }
+
+    /**
+     * Raw trip rows for the diagnostic JSON export. Camel-case keys match the trip file schema.
+     * Synchronous: callers run it on their own worker thread.
+     */
+    public JSONArray exportTripPingsJson(@Nullable String vin, long sinceTs, long untilTs) {
+        JSONArray out = new JSONArray();
+        if (vin == null || vin.trim().isEmpty()) return out;
+        try {
+            SQLiteDatabase d = db();
+            try (Cursor c = d.rawQuery(
+                    "SELECT id, first_ts, last_ts, samples, lat, lng, heading, soc, soc_first, "
+                            + "charging, odo_km FROM loc_ping "
+                            + "WHERE vin = ? AND last_ts >= ? AND first_ts <= ? "
+                            + "ORDER BY first_ts ASC",
+                    new String[]{vin, String.valueOf(sinceTs), String.valueOf(untilTs)})) {
+                while (c.moveToNext()) {
+                    JSONObject ping = new JSONObject();
+                    try {
+                        ping.put("id", c.getLong(0));
+                        ping.put("firstTs", c.getLong(1));
+                        ping.put("lastTs", c.getLong(2));
+                        ping.put("samples", c.getInt(3));
+                        ping.put("lat", c.getDouble(4));
+                        ping.put("lng", c.getDouble(5));
+                        ping.put("heading", c.isNull(6) ? JSONObject.NULL : c.getDouble(6));
+                        ping.put("soc", socField(c, 7));
+                        ping.put("socFirst", socField(c, 8));
+                        ping.put("charging", c.isNull(9) ? JSONObject.NULL : c.getInt(9));
+                        ping.put("odoKm", c.isNull(10) ? JSONObject.NULL : c.getInt(10));
+                    } catch (JSONException malformed) {
+                        continue;
+                    }
+                    out.put(ping);
+                }
+            }
+        } catch (Throwable t) {
+            diag("[trip] ping export failed: " + t);
+        }
+        return out;
+    }
+
+    /** Null for SQL NULL and for the schema's 0 "unknown" SOC sentinel. */
+    private static Object socField(Cursor c, int index) {
+        if (c.isNull(index)) return JSONObject.NULL;
+        int value = c.getInt(index);
+        return value > 0 ? value : JSONObject.NULL;
     }
 
     /**
@@ -387,6 +440,7 @@ public final class LocationStore {
                 values.put("lng", ping.optDouble("lng", 0d));
                 if (!ping.isNull("heading")) values.put("heading", ping.optDouble("heading"));
                 if (!ping.isNull("soc")) values.put("soc", ping.optInt("soc"));
+                if (!ping.isNull("soc_first")) values.put("soc_first", ping.optInt("soc_first"));
                 if (!ping.isNull("charging")) values.put("charging", ping.optInt("charging"));
                 if (!ping.isNull("odo_km")) values.put("odo_km", ping.optInt("odo_km"));
                 values.put("samples", Math.max(1, ping.optInt("samples", 1)));
@@ -586,6 +640,7 @@ public final class LocationStore {
                     + "lng REAL NOT NULL,"
                     + "heading REAL,"
                     + "soc INTEGER,"
+                    + "soc_first INTEGER,"
                     + "charging INTEGER,"
                     + "odo_km INTEGER,"
                     + "samples INTEGER NOT NULL DEFAULT 1,"
@@ -612,6 +667,18 @@ public final class LocationStore {
             if (oldVersion < 3) {
                 createRouteCacheTable(db);
             }
+            if (oldVersion < 4 && !hasColumn(db, "loc_ping", "soc_first")) {
+                db.execSQL("ALTER TABLE loc_ping ADD COLUMN soc_first INTEGER");
+            }
+        }
+
+        private static boolean hasColumn(SQLiteDatabase db, String table, String column) {
+            try (Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null)) {
+                while (c.moveToNext()) {
+                    if (column.equals(c.getString(1))) return true;
+                }
+            }
+            return false;
         }
     }
 }

@@ -106,6 +106,7 @@ public class BydWatchApp extends Application {
         }
         if (configStore == null) {
             configStore = new SecureConfigStore(this);
+            com.bydwatch.companion.lab.OverdriveMenuMigration.migrate(this, configStore);
         }
         return configStore;
     }

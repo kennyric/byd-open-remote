@@ -4,9 +4,9 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.drawable.Drawable;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
@@ -15,17 +15,22 @@ import android.os.Build;
 import android.view.Surface;
 
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.RoutedJourney;
+import com.bydwatch.companion.model.UnitPreferences;
 
 import java.io.File;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Turns a journey into a vertical MP4 without screen recording.
@@ -43,20 +48,83 @@ public final class TimelapseExporter {
     /** Smallest span a snapshot region may cover, so a two-point drive is not a hairline crop. */
     private static final double MIN_REGION_SPAN = 0.008d;
 
-    /** Top edge of the HUD card in export pixels. */
-    static final float HUD_CARD_TOP = 116f;
-    /** Height of the HUD card in export pixels. */
-    static final float HUD_CARD_HEIGHT = 136f;
-    /** The route must stay below the HUD card, so nothing is ever drawn under it. */
-    static final float HUD_TOP_SAFE_PX = 288f;
-    /** Clear space above the progress bar along the bottom edge. */
-    static final float HUD_BOTTOM_SAFE_PX = 128f;
-    /** Clear space between the route and each vertical edge. */
-    static final float SIDE_SAFE_PX = 56f;
-    /** Gap between the four HUD stat columns in export pixels. */
-    static final float HUD_COLUMN_GAP = 6f;
-    /** Distance gets extra room: its unit and 4-digit values are the widest. */
-    static final float HUD_DISTANCE_COLUMN = 174f;
+    /** Single bottom card, in 720x1280 base pixels. Only the bottom offset moves it. */
+    static final float CARD_SIDE_MARGIN_PX = 24f;
+    static final float CARD_BOTTOM_MARGIN_PX = 24f;
+    static final float CARD_HEIGHT_PX = 247f;
+    static final float CARD_GAP_PX = 20f;
+    static final float CONTENT_INSET_X_PX = 24f;
+    static final float CONTENT_INSET_Y_PX = 22f;
+    /** Final card type ramp, in base pixels. */
+    static final float CARD_CLOCK_TEXT_SIZE = 60f;
+    static final float CARD_VALUE_TEXT_SIZE = 50f;
+    static final float CARD_TIME_TEXT_SIZE = 17f;
+    static final float CARD_LABEL_TEXT_SIZE = 15f;
+    static final float CARD_DATE_TEXT_SIZE = 14f;
+    static final float CARD_BRAND_TEXT_SIZE = 17f;
+    /** Largest marker halo; the map fit insets the polyline by this so markers stay in view. */
+    static final float MARKER_SAFE_RADIUS_PX = 46f;
+
+    // Preset bottom lifts, in base pixels.
+    static final int PRESET_NONE_BOTTOM = 0;
+    static final int PRESET_STORY_BOTTOM = 120;
+    static final int PRESET_REELS_BOTTOM = 250;
+    static final int PRESET_TIKTOK_BOTTOM = 320;
+    static final int PRESET_SHORTS_BOTTOM = 250;
+
+    /** Physical draw order; tests assert it instead of inspecting pixels. */
+    enum DrawLayer {
+        MAP, GHOST_ROUTE, TRAVELLED_TRAIL, PARKED_STOPS, CAR_MARKER, START_END_PINS, END_CARD
+    }
+
+    static final List<DrawLayer> DRAW_ORDER =
+            Collections.unmodifiableList(Arrays.asList(DrawLayer.values()));
+
+    /**
+     * Speed ramp stops: amber at or below 15 km/h, yellow-green through the middle of the band,
+     * the trail accent green at or above 40 km/h. Below 15 stays amber, above 40 stays green.
+     */
+    static final int TRAIL_SPEED_AMBER = 0xFFC98F2E;
+    static final int TRAIL_SPEED_LIME = 0xFFA9C93F;
+    static final int TRAIL_SPEED_GREEN = 0xFF1E8E63;
+    static final float TRAIL_SPEED_SLOW_KMH = 15f;
+    static final float TRAIL_SPEED_FAST_KMH = 40f;
+
+    /** Low-alpha green hint for the road ahead. */
+    static final int GHOST_ROUTE_COLOR = 0x331E8E63;
+
+    /**
+     * Static arrival tail reserved at the end of the video. The animation ends at
+     * {@code totalFrames - holdFrames}; only frames in this tail may show the summary card.
+     */
+    static final float HOLD_SECONDS = 2.0f;
+
+    /** Everything in the chrome layout is authored against this 720x1280 base. */
+    static final float BASE_WIDTH = 720f;
+    static final float BASE_HEIGHT = 1280f;
+
+    // Approved light-mode palette; no dark chrome anywhere.
+    static final int INK = 0xFF0D1210;
+    static final int MUTED = 0xFF5C6B64;
+    static final int ACCENT = 0xFF1E8E63;
+    static final int PANEL = 0xFFFFFFFF;
+    static final int TRACK = 0xFFC4CEC8;
+    /** 1 px card perimeter stroke. */
+    static final int PANEL_STROKE = 0xFFC4CEC8;
+    /** Ambient shadow under both floating cards. */
+    static final int CARD_SHADOW = 0x1F0D1210;
+    static final int LOCKUP_LINE_ONE_COLOR = ACCENT;
+    static final int LOCKUP_LINE_TWO_COLOR = INK;
+    /** Extra white casing beyond the core stroke, in export pixels at base scale. */
+    static final float TRAIL_CASING_EXTRA_PX = 2.5f;
+    /** Visible but subdued casing on the oldest history. */
+    static final int TRAIL_CASING_FLOOR_ALPHA = 64;
+    /** Casing reaches full strength here and stays there for the freshest trail. */
+    static final float TRAIL_CASING_FULL_FRESHNESS = 0.75f;
+    /** The current trip's trail never drops below this alpha fraction. */
+    static final float ACTIVE_TRAIL_FRESHNESS_FLOOR = 0.55f;
+    /** Earlier trips stay deliberately dimmed at roughly a quarter alpha. */
+    static final float PRIOR_TRAIL_FRESHNESS = 0.25f;
 
     /** Called from the render thread: percentage, remaining seconds, and the first frame. */
     public interface Progress {
@@ -66,11 +134,157 @@ public final class TimelapseExporter {
     }
 
     /** Number of freshness steps the trail is split into, one Path per step. */
-    static final int FADE_BUCKETS = 12;
+    static final int FADE_BUCKETS = 20;
     /** Seconds of playback over which a fresh segment fades into the ghost trail. */
     static final float COMET_WINDOW = 0.25f;
 
     private TimelapseExporter() {
+    }
+
+    /** The one scale factor for the chrome, width- and height-aware. */
+    static float chromeScale(int width, int height) {
+        return Math.min(width / BASE_WIDTH, height / BASE_HEIGHT);
+    }
+
+    /**
+     * Geometry for the single bottom card. Top and right offsets are accepted for compatibility
+     * but deliberately do not move anything; only the bottom lift changes the rect.
+     */
+    static final class ChromeLayout {
+        final float scale;
+        final float offsetX;
+        final android.graphics.RectF bottomCard;
+        final android.graphics.RectF axisTrack;
+        final float contentLeft;
+        final float contentRight;
+        final float clockBaseline;
+        final float brandRight;
+        final float brandBaseline;
+        final float dateBaseline;
+        final float[] rowCenterX;
+        final float valueBaseline;
+        final float labelBaseline;
+        final float axisDotRadius;
+        final float timesBaseline;
+        final float timesLeft;
+        final float timesRight;
+        final float clockTextSize;
+        final float valueTextSize;
+        final float timeTextSize;
+        final float labelTextSize;
+        final float dateTextSize;
+        final float brandTextSize;
+        final float cardRadius;
+
+        ChromeLayout(int width, int height, int topOffset, int bottomOffset, int rightOffset,
+                     boolean debugOffsets) {
+            scale = chromeScale(width, height);
+            offsetX = (width - BASE_WIDTH * scale) / 2f;
+            int bottomOff = ConfigStore.clampOverlayOffset(bottomOffset);
+            int topOff = debugOffsets ? ConfigStore.clampOverlayOffset(topOffset) : 0;
+            int rightOff = debugOffsets ? ConfigStore.clampOverlayOffset(rightOffset) : 0;
+
+            float cardLeft = offsetX + CARD_SIDE_MARGIN_PX * scale;
+            float cardRight = offsetX + (BASE_WIDTH - CARD_SIDE_MARGIN_PX - rightOff) * scale;
+            float cardBottom = (BASE_HEIGHT - CARD_BOTTOM_MARGIN_PX
+                    - bottomOff - topOff) * scale;
+            float cardTop = cardBottom - CARD_HEIGHT_PX * scale;
+            bottomCard = new android.graphics.RectF(cardLeft, cardTop, cardRight, cardBottom);
+
+            contentLeft = cardLeft + CONTENT_INSET_X_PX * scale;
+            contentRight = cardRight - CONTENT_INSET_X_PX * scale;
+
+            clockBaseline = cardTop + 74f * scale;
+            brandRight = contentRight;
+            brandBaseline = cardTop + 36f * scale;
+            dateBaseline = cardTop + 55f * scale;
+
+            float innerWidth = Math.max(0f, contentRight - contentLeft);
+            rowCenterX = new float[]{
+                    contentLeft + 0.5f * innerWidth / 3f,
+                    contentLeft + 1.5f * innerWidth / 3f,
+                    contentLeft + 2.5f * innerWidth / 3f};
+            valueBaseline = cardTop + 148f * scale;
+            labelBaseline = cardTop + 178f * scale;
+
+            axisTrack = new android.graphics.RectF(contentLeft, cardTop + 198f * scale,
+                    contentRight, cardTop + 202f * scale);
+            axisDotRadius = 5f * scale;
+            timesBaseline = cardTop + 225f * scale;
+            timesLeft = contentLeft;
+            timesRight = contentRight;
+
+            clockTextSize = CARD_CLOCK_TEXT_SIZE * scale;
+            valueTextSize = CARD_VALUE_TEXT_SIZE * scale;
+            timeTextSize = CARD_TIME_TEXT_SIZE * scale;
+            labelTextSize = CARD_LABEL_TEXT_SIZE * scale;
+            dateTextSize = CARD_DATE_TEXT_SIZE * scale;
+            brandTextSize = CARD_BRAND_TEXT_SIZE * scale;
+            cardRadius = 26f * scale;
+        }
+    }
+
+    static ChromeLayout chromeLayout(int width, int height) {
+        return chromeLayout(width, height, 0, 0, 0);
+    }
+
+    static ChromeLayout chromeLayout(int width, int height, int topOffset, int bottomOffset,
+                                     int rightOffset) {
+        return chromeLayout(width, height, topOffset, bottomOffset, rightOffset, false);
+    }
+
+    static ChromeLayout chromeLayout(int width, int height, int topOffset, int bottomOffset,
+                                     int rightOffset, boolean debugOffsets) {
+        return new ChromeLayout(width, height, topOffset, bottomOffset, rightOffset, debugOffsets);
+    }
+
+    /** Convenience for the usual 9:16 frame. */
+    static ChromeLayout chromeLayout(int height) {
+        int assumedWidth = Math.round(BASE_WIDTH * height / BASE_HEIGHT);
+        return chromeLayout(assumedWidth, height);
+    }
+
+    /** The export path's single entry to the same geometry the preview uses. */
+    static ChromeLayout chromeLayoutForExport(@Nullable ConfigStore store, int width, int height) {
+        int top = store != null ? store.getOverlayOffsetTop() : 0;
+        int bottom = store != null ? store.getOverlayOffsetBottom() : 0;
+        int right = store != null ? store.getOverlayOffsetRight() : 0;
+        return chromeLayout(width, height, top, bottom, right, BuildConfig.DEBUG);
+    }
+
+    /** Preset table shared by the tuning sheet and the geometry helper (bottom-only lifts). */
+    static int[] presetOffsets(String preset) {
+        return new int[]{0, presetBottomOffset(preset), 0};
+    }
+
+    static int presetBottomOffset(String preset) {
+        String clean = ConfigStore.normalizeOverlayPreset(preset);
+        if (ConfigStore.OVERLAY_PRESET_STORY.equals(clean)) return PRESET_STORY_BOTTOM;
+        if (ConfigStore.OVERLAY_PRESET_REELS.equals(clean)) return PRESET_REELS_BOTTOM;
+        if (ConfigStore.OVERLAY_PRESET_TIKTOK.equals(clean)) return PRESET_TIKTOK_BOTTOM;
+        if (ConfigStore.OVERLAY_PRESET_SHORTS.equals(clean)) return PRESET_SHORTS_BOTTOM;
+        return PRESET_NONE_BOTTOM;
+    }
+
+    /** Choosing a preset writes its bottom lift and the preset label; top/right stay untouched. */
+    static void applyOverlayPreset(ConfigStore store, String preset) {
+        String clean = ConfigStore.normalizeOverlayPreset(preset);
+        store.setOverlayOffsetBottom(presetBottomOffset(clean));
+        store.setOverlayOffsetPreset(clean);
+    }
+
+    /** Editing the only live control: bottom lift. Flips the preset label to custom. */
+    static void setOverlayBottomOffset(ConfigStore store, int bottom) {
+        store.setOverlayOffsetBottom(ConfigStore.clampOverlayOffset(bottom));
+        store.setOverlayOffsetPreset(ConfigStore.OVERLAY_PRESET_CUSTOM);
+    }
+
+    /** Compatibility helper; top/right are stored but no longer move geometry. */
+    static void setOverlayOffsets(ConfigStore store, int top, int bottom, int right) {
+        store.setOverlayOffsetTop(ConfigStore.clampOverlayOffset(top));
+        store.setOverlayOffsetBottom(ConfigStore.clampOverlayOffset(bottom));
+        store.setOverlayOffsetRight(ConfigStore.clampOverlayOffset(right));
+        store.setOverlayOffsetPreset(ConfigStore.OVERLAY_PRESET_CUSTOM);
     }
 
     /**
@@ -177,51 +391,170 @@ public final class TimelapseExporter {
         return Math.max(14f, 24f * scale);
     }
 
-    /**
-     * Fraction of the journey that should be covered at {@code frame}. The last ~1.5 s hold on the
-     * destination so short drives do not blink past and arrivals read as a stop, not a cut.
-     */
-    static float travelProgress(int frame, int totalFrames, int fps) {
-        if (totalFrames <= 1) return 1f;
-        int holdFrames = Math.min(Math.round(1.5f * fps), Math.max(0, totalFrames / 5));
-        int travelFrames = Math.max(1, totalFrames - holdFrames);
-        if (frame >= travelFrames - 1) return 1f;
-        return Math.max(0f, Math.min(1f, frame / (float) (travelFrames - 1)));
+    /** Reserved static tail length in frames. */
+    static int holdFrames(int totalFrames, int fps) {
+        if (totalFrames <= 1 || fps <= 0) return 0;
+        return Math.min(totalFrames - 1, Math.round(HOLD_SECONDS * fps));
+    }
+
+    /** Frames spent animating; the requested duration minus the static tail. */
+    static int animationFrames(int totalFrames, int fps) {
+        return Math.max(1, totalFrames - holdFrames(totalFrames, fps));
     }
 
     /**
-     * How vivid a trail segment of this age should be. The comet head is fully vivid; the tail fades
-     * to nothing over {@link #COMET_WINDOW}. Segments from an earlier trip are dimmed hard so the
-     * current drive always reads ahead of yesterday's.
+     * Fraction of the journey covered at {@code frame}. The animation completes at the first
+     * arrival frame and every tail frame stays parked on the destination.
+     */
+    static float travelProgress(int frame, int totalFrames, int fps) {
+        int animation = animationFrames(totalFrames, fps);
+        if (animation <= 1) return 1f;
+        if (frame >= animation - 1) return 1f;
+        return Math.max(0f, Math.min(1f, frame / (float) (animation - 1)));
+    }
+
+    /**
+     * The docked card is present from frame 0 to the last frame at constant full opacity. The
+     * helper deliberately takes no frame, progress or tail argument, so nothing can gate it.
+     */
+    static float cardOpacity() {
+        return 1f;
+    }
+
+    /** The full route as separate legs, the same source as partialLegsAt(endTs). */
+    static List<List<RoutedJourney.Vertex>> ghostRoute(RoutedJourney journey) {
+        if (journey == null || journey.isEmpty()) return Collections.emptyList();
+        return journey.partialLegsAt(journey.endTs());
+    }
+
+    /** Sum of ghost-route vertices, used to prove the ghost uses the full leg set. */
+    static int ghostVertexCount(RoutedJourney journey) {
+        int count = 0;
+        for (List<RoutedJourney.Vertex> leg : ghostRoute(journey)) {
+            count += leg.size();
+        }
+        return count;
+    }
+
+    /** Overall 0..1 position on the speed ramp, monotonic with speed. */
+    static float trailSpeedRampT(float speedKmh) {
+        return clamp01((Math.max(0f, speedKmh) - TRAIL_SPEED_SLOW_KMH)
+                / (TRAIL_SPEED_FAST_KMH - TRAIL_SPEED_SLOW_KMH));
+    }
+
+    /**
+     * Speed-colour ramp. The speed source is {@link RoutedJourney#speedKmhAt(double)} sampled at
+     * the midpoint of each trail segment: vertices carry geometry only, so distance/dt between
+     * them would reproduce the same per-leg average. The ramp clamps below 15 km/h to amber and
+     * above 40 km/h to the accent green, interpolating amber to yellow-green to green between.
+     */
+    static int trailSpeedColor(float speedKmh) {
+        float t = trailSpeedRampT(speedKmh);
+        if (t < 0.5f) {
+            return blendColor(TRAIL_SPEED_AMBER, TRAIL_SPEED_LIME, t / 0.5f);
+        }
+        return blendColor(TRAIL_SPEED_LIME, TRAIL_SPEED_GREEN, (t - 0.5f) / 0.5f);
+    }
+
+    /** Speed of the trail segment ending at {@code vertexIndex}, in km/h. */
+    static float trailSegmentSpeedKmh(RoutedJourney journey, RoutedJourney.TrailLeg leg,
+                                      int vertexIndex) {
+        float midProgress = (leg.vertexProgress[vertexIndex - 1]
+                + leg.vertexProgress[vertexIndex]) * 0.5f;
+        double ts = journey.timestampAtPlaybackProgress(midProgress);
+        return (float) journey.speedKmhAt(ts);
+    }
+
+    static int blendColor(int from, int to, float t) {
+        float f = clamp01(t);
+        int a = Math.round(Color.alpha(from)
+                + (Color.alpha(to) - Color.alpha(from)) * f);
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * f);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * f);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f);
+        return Color.argb(a, r, g, b);
+    }
+
+    /** Clock text from the exact moment the trail uses, in the header's locale/timezone. */
+    static String hudClockText(double momentSec) {
+        return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+                .format(new java.util.Date(Math.round(momentSec * 1000d)));
+    }
+
+    /** Convenience for tests/consumers: the trail's moment at this playback progress. */
+    static String hudClockText(RoutedJourney journey, float progress) {
+        return hudClockText(journey != null
+                ? journey.timestampAtPlaybackProgress(progress)
+                : 0d);
+    }
+
+    /** Combined brand line for the single card, or null when branding is unavailable. */
+    @Nullable
+    static String hudBrandText(@Nullable String lineOne, @Nullable String lineTwo) {
+        if (lineOne == null || lineOne.trim().isEmpty()
+                || lineTwo == null || lineTwo.trim().isEmpty()) {
+            return null;
+        }
+        return lineOne.trim() + " · " + lineTwo.trim();
+    }
+
+    /** Card date: two-digit day and short month, e.g. "07 Dec". */
+    static String hudCardDateText(RoutedJourney journey) {
+        long dateSec = journey != null ? journey.startTs() : 0L;
+        return new java.text.SimpleDateFormat("dd MMM", java.util.Locale.US)
+                .format(new java.util.Date(dateSec * 1000L));
+    }
+
+    /** Real-time fraction of the trip at {@code momentSec}; drives the footer dot. */
+    static float footerFraction(RoutedJourney journey, double momentSec) {
+        if (journey == null) return 0f;
+        long start = journey.startTs();
+        long end = journey.endTs();
+        if (end <= start) return 0f;
+        return clamp01((float) ((momentSec - start) / (double) (end - start)));
+    }
+
+    /** Header date label: the trip date in the header's locale, uppercase for the time axis. */
+    static String hudDateText(RoutedJourney journey) {
+        long dateSec = journey != null ? journey.startTs() : 0L;
+        return new java.text.SimpleDateFormat("d MMM", java.util.Locale.US)
+                .format(new java.util.Date(dateSec * 1000L))
+                .toUpperCase(java.util.Locale.US);
+    }
+
+    /**
+     * How vivid a trail segment of this age should be. The comet head is fully vivid; the active
+     * trip fades only down to {@link #ACTIVE_TRAIL_FRESHNESS_FLOOR}, so a long drive never turns
+     * grey. Earlier trips sit at {@link #PRIOR_TRAIL_FRESHNESS} so they stay clearly behind.
      */
     static float trailFreshness(float age, boolean sameTrip) {
         float clampedAge = Math.max(0f, age);
         float f = 1f - Math.min(1f, clampedAge / COMET_WINDOW);
-        if (!sameTrip) {
-            f *= 0.28f;
-        }
-        return clamp01(f);
+        if (!sameTrip) return PRIOR_TRAIL_FRESHNESS;
+        return Math.max(ACTIVE_TRAIL_FRESHNESS_FLOOR, f);
     }
 
-    /** Alpha for the green core line; ghost history keeps a faint floor instead of vanishing. */
+    /** Alpha for the green core line, as a direct (rounded-up) percentage of freshness. */
     static int trailCoreAlpha(float freshness) {
-        return Math.round(116f + (255f - 116f) * clamp01(freshness));
+        return (int) Math.ceil(255f * clamp01(freshness));
     }
 
-    /** Alpha for the white casing; it is dropped entirely on ghost and prior-trip history. */
+    /** Alpha for the white casing; strong along most of the trail, with a small visible floor. */
     static int trailCasingAlpha(float freshness) {
         float f = clamp01(freshness);
-        if (f <= 0.20f) return 0;
-        float t = (f - 0.20f) / 0.80f;
-        return Math.round(255f * t * t);
+        if (f >= TRAIL_CASING_FULL_FRESHNESS) return 255;
+        float t = f / TRAIL_CASING_FULL_FRESHNESS;
+        return Math.round(TRAIL_CASING_FLOOR_ALPHA
+                + (255f - TRAIL_CASING_FLOOR_ALPHA) * t);
     }
 
     static float trailCoreWidth(float baseWidth, float freshness) {
         return baseWidth * (0.68f + 0.32f * clamp01(freshness));
     }
 
+    /** Casing is the core stroke plus a deliberate white border, never narrower than the core. */
     static float trailCasingWidth(float baseWidth, float freshness) {
-        return baseWidth * (0.55f + 0.45f * clamp01(freshness));
+        return trailCoreWidth(baseWidth, freshness) + TRAIL_CASING_EXTRA_PX;
     }
 
     /**
@@ -235,7 +568,7 @@ public final class TimelapseExporter {
         float age = Math.max(0f, progress - segProgress);
         float freshness = trailFreshness(age, leg.tripIndex == currentTripIndex);
         return Math.min(FADE_BUCKETS - 1,
-                Math.max(0, Math.round(freshness * (FADE_BUCKETS - 1))));
+                Math.max(0, (int) Math.ceil(freshness * (FADE_BUCKETS - 1))));
     }
 
     /** Freshness represented by a bucket, so a whole bucket can be drawn with one style. */
@@ -302,10 +635,25 @@ public final class TimelapseExporter {
     }
 
     /**
-     * The region a 9:16 snapshot must cover so the whole trip reads as a route card: the route gets
-     * a tighter, slightly bottom-heavy margin.
+     * Top edge of the exported bottom card in 720x1280 pixels. This is the card band the route
+     * must stay above: card height plus the user lift (and, in debug, the tuning offsets).
+     */
+    static double exportCardTopPx(int topOffset, int bottomOffset) {
+        int top = BuildConfig.DEBUG ? ConfigStore.clampOverlayOffset(topOffset) : 0;
+        int bottom = ConfigStore.clampOverlayOffset(bottomOffset);
+        return BASE_HEIGHT - CARD_BOTTOM_MARGIN_PX - CARD_HEIGHT_PX - bottom - top;
+    }
+
+    /**
+     * The region a 9:16 snapshot must cover so the whole trip reads as a route card: the route
+     * sits between the two offset cards with a 20 px gap, marker radii included.
      */
     static double[] exportRegionBounds(List<MapSurface.Point> points) {
+        return exportRegionBounds(points, 0, 0, 0);
+    }
+
+    static double[] exportRegionBounds(List<MapSurface.Point> points,
+                                       int topOffset, int bottomOffset, int rightOffset) {
         double south = 0d;
         double west = 0d;
         double north = 0d;
@@ -334,14 +682,21 @@ public final class TimelapseExporter {
         double width = Math.max(MIN_REGION_SPAN, east - west) * cos;
         double height = Math.max(MIN_REGION_SPAN, north - south);
 
-        // Frame the route strictly inside the clear window between the HUD and the progress bar.
-        double innerW = WIDTH - 2d * SIDE_SAFE_PX;
-        double innerH = HEIGHT - HUD_TOP_SAFE_PX - HUD_BOTTOM_SAFE_PX;
+        ChromeLayout chrome = chromeLayout(WIDTH, HEIGHT, topOffset, bottomOffset, rightOffset,
+                BuildConfig.DEBUG);
+        // Reserve the actual card band (height + user lift + bottom margin) before fitting.
+        double topSafe = 20d + MARKER_SAFE_RADIUS_PX;
+        double bottomSafe = exportCardTopPx(topOffset, bottomOffset)
+                - CARD_GAP_PX - MARKER_SAFE_RADIUS_PX;
+        double leftSafe = chrome.bottomCard.left + CARD_GAP_PX + MARKER_SAFE_RADIUS_PX;
+        double rightSafe = chrome.bottomCard.right - CARD_GAP_PX - MARKER_SAFE_RADIUS_PX;
+        double innerW = rightSafe - leftSafe;
+        double innerH = bottomSafe - topSafe;
         double degPerPx = Math.max(width / innerW, height / innerH);
-        double totalWidth = WIDTH * degPerPx;
-        double westExtent = totalWidth / 2d;
-        double eastExtent = totalWidth / 2d;
-        double safeMidY = (HUD_TOP_SAFE_PX + (HEIGHT - HUD_BOTTOM_SAFE_PX)) / 2d;
+        double centreX = (leftSafe + rightSafe) / 2d;
+        double westExtent = centreX * degPerPx;
+        double eastExtent = (WIDTH - centreX) * degPerPx;
+        double safeMidY = (topSafe + bottomSafe) / 2d;
         double northExtent = safeMidY * degPerPx;
         double southExtent = (HEIGHT - safeMidY) * degPerPx;
 
@@ -384,32 +739,16 @@ public final class TimelapseExporter {
         return Math.max(0f, Math.min(1f, value));
     }
 
-    /** Renders the app's vector icon once per export, or null when it cannot be loaded. */
+    /** Brand lockup line from resources; null when it cannot be resolved. */
     @Nullable
-    private static Bitmap loadBrandIcon(@Nullable Context context, int sizePx) {
-        if (context == null || sizePx <= 0) return null;
+    private static String resolveBrandString(@Nullable Context context, int resId) {
+        if (context == null) return null;
         try {
-            Drawable drawable = ContextCompat.getDrawable(context, R.drawable.ic_ev_watch_fg);
-            if (drawable == null) return null;
-            Bitmap bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(bmp);
-            drawable.setBounds(0, 0, sizePx, sizePx);
-            drawable.draw(c);
-            return bmp;
+            String value = context.getString(resId);
+            return value != null && !value.trim().isEmpty() ? value : null;
         } catch (RuntimeException ignored) {
             return null;
         }
-    }
-
-    private static String resolveBrandName(@Nullable Context context) {
-        if (context != null) {
-            try {
-                String name = context.getString(R.string.app_name);
-                if (name != null && !name.trim().isEmpty()) return name;
-            } catch (RuntimeException ignored) {
-            }
-        }
-        return "BYD Open Remote";
     }
 
     public static File export(Context context, Bitmap mapSnapshot, double[] bounds,
@@ -425,7 +764,30 @@ public final class TimelapseExporter {
     public static File export(Context context, Bitmap mapSnapshot, double[] bounds,
                               RoutedJourney journey, int seconds, File outFile,
                               boolean showBranding, Progress listener) throws Exception {
+        return export(context, mapSnapshot, bounds, journey, seconds, outFile, showBranding,
+                UnitPreferences.DIST_KM, listener);
+    }
+
+    /** As above, but the summary card prints distance in {@code distanceUnit}. */
+    public static File export(Context context, Bitmap mapSnapshot, double[] bounds,
+                              RoutedJourney journey, int seconds, File outFile,
+                              boolean showBranding, String distanceUnit,
+                              Progress listener) throws Exception {
+        return export(context, mapSnapshot, bounds, journey, seconds, outFile, showBranding,
+                distanceUnit, null, listener);
+    }
+
+    /**
+     * As above, with the persisted overlay offsets read through the same geometry helper the
+     * preview uses.
+     */
+    public static File export(Context context, Bitmap mapSnapshot, double[] bounds,
+                              RoutedJourney journey, int seconds, File outFile,
+                              boolean showBranding, String distanceUnit,
+                              @Nullable ConfigStore configStore,
+                              Progress listener) throws Exception {
         int height = HEIGHT;
+        ChromeLayout chrome = chromeLayoutForExport(configStore, WIDTH, height);
         android.graphics.Rect srcRect = mapSnapshot != null
                 ? cropSourceRect(mapSnapshot.getWidth(), mapSnapshot.getHeight(), WIDTH, height)
                 : null;
@@ -461,8 +823,10 @@ public final class TimelapseExporter {
         int trackIndex = -1;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
-        Bitmap brandIcon = showBranding ? loadBrandIcon(context, 32) : null;
-        String brandName = showBranding ? resolveBrandName(context) : null;
+        String brandLineOne = showBranding
+                ? resolveBrandString(context, R.string.timelapse_brand_line_one) : null;
+        String brandLineTwo = showBranding
+                ? resolveBrandString(context, R.string.timelapse_brand_line_two) : null;
 
         try {
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -475,7 +839,7 @@ public final class TimelapseExporter {
                 Canvas canvas = input.lockCanvas(null);
                 if (canvas != null) {
                     drawFrame(canvas, paint, mapSnapshot, srcRect, croppedBounds, journey, progress,
-                            height, heading, brandIcon, brandName);
+                            height, heading, brandLineOne, brandLineTwo, distanceUnit, chrome);
                     input.unlockCanvasAndPost(canvas);
                 }
                 if (listener != null) {
@@ -483,7 +847,8 @@ public final class TimelapseExporter {
                         // The result sheet needs a face for the video; one frame is enough.
                         Bitmap first = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888);
                         drawFrame(new Canvas(first), paint, mapSnapshot, srcRect, croppedBounds,
-                                journey, 0f, height, heading, brandIcon, brandName);
+                                journey, 0f, height, heading, brandLineOne, brandLineTwo,
+                                distanceUnit, chrome);
                         listener.onFirstFrame(
                                 Bitmap.createScaledBitmap(first, WIDTH / 2, height / 2, true));
                     }
@@ -521,7 +886,6 @@ public final class TimelapseExporter {
             } catch (Exception ignored) {
             }
             muxer.release();
-            if (brandIcon != null && !brandIcon.isRecycled()) brandIcon.recycle();
         }
         return outFile;
     }
@@ -556,8 +920,9 @@ public final class TimelapseExporter {
     private static void drawFrame(Canvas canvas, Paint paint, Bitmap map,
                                   android.graphics.Rect srcRect, double[] bounds,
                                   RoutedJourney journey, float progress, int height,
-                                  float headingDeg, @Nullable Bitmap brandIcon,
-                                  @Nullable String brandName) {
+                                  float headingDeg, @Nullable String brandLineOne,
+                                  @Nullable String brandLineTwo, String distanceUnit,
+                                  ChromeLayout chrome) {
         canvas.drawColor(0xFFF4F6F5);
         double momentSec = journey.timestampAtPlaybackProgress(progress);
         float scale = zoomScaleForBounds(bounds);
@@ -571,57 +936,8 @@ public final class TimelapseExporter {
                     new android.graphics.Rect(0, 0, WIDTH, height), paint);
         }
 
-        // Trail up to now, bucketed by freshness so older history fades into a translucent ghost.
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        List<RoutedJourney.TrailLeg> trailLegs = journey.partialTrailLegsAt(momentSec);
-        int currentTripIndex = trailLegs.isEmpty()
-                ? 0
-                : trailLegs.get(trailLegs.size() - 1).tripIndex;
-
-        Path[] paths = new Path[FADE_BUCKETS];
-        for (RoutedJourney.TrailLeg leg : trailLegs) {
-            int count = leg.vertices.size();
-            if (count < 2) continue;
-            int activeBucket = -1;
-            Path activePath = null;
-            for (int i = 1; i < count; i++) {
-                RoutedJourney.Vertex a = leg.vertices.get(i - 1);
-                RoutedJourney.Vertex b = leg.vertices.get(i);
-                float[] from = project(a.lat, a.lng, viewBounds, WIDTH, height);
-                float[] to = project(b.lat, b.lng, viewBounds, WIDTH, height);
-
-                int bucket = fadeBucket(leg, i, currentTripIndex, progress);
-
-                Path path = paths[bucket];
-                if (path == null) {
-                    path = new Path();
-                    paths[bucket] = path;
-                }
-                if (bucket != activeBucket || activePath == null) {
-                    path.moveTo(from[0], from[1]);
-                    activeBucket = bucket;
-                    activePath = path;
-                }
-                path.lineTo(to[0], to[1]);
-            }
-        }
-
-        for (int b = 0; b < FADE_BUCKETS; b++) {
-            Path path = paths[b];
-            if (path == null) continue;
-            float freshness = bucketFreshness(b);
-            int casingAlpha = trailCasingAlpha(freshness);
-            if (casingAlpha > 0) {
-                paint.setColor(Color.argb(casingAlpha, 255, 255, 255));
-                paint.setStrokeWidth(trailCasingWidth(Math.max(8f, 22f * scale), freshness));
-                canvas.drawPath(path, paint);
-            }
-            paint.setColor(Color.argb(trailCoreAlpha(freshness), 0x1E, 0x8E, 0x63));
-            paint.setStrokeWidth(trailCoreWidth(Math.max(4.5f, 12.5f * scale), freshness));
-            canvas.drawPath(path, paint);
-        }
+        drawGhostRoute(canvas, paint, journey, viewBounds, height, scale);
+        drawTravelledTrail(canvas, paint, journey, momentSec, progress, viewBounds, height, scale);
 
         // Parked stops: where a previous trip ended and the car sat until the next one began.
         for (double[] stop : journey.parkedStopsAt(momentSec)) {
@@ -633,8 +949,8 @@ public final class TimelapseExporter {
             canvas.drawCircle(at[0], at[1], Math.max(4f, 7f * scale), paint);
         }
 
-        drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress);
-
+        // Car marker and heading cone, then the pins, so the destination disc is never hidden by
+        // the car parked on it at the end of the drive.
         double[] position = carPosition;
         if (position != null) {
             float[] at = project(position[0], position[1], viewBounds, WIDTH, height);
@@ -666,8 +982,248 @@ public final class TimelapseExporter {
             canvas.drawCircle(at[0], at[1], Math.max(7f, 22f * scale), paint);
         }
 
-        drawHud(canvas, paint, journey, momentSec, progress, brandIcon, brandName);
-        drawProgressBar(canvas, paint, progress, height);
+        drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress);
+
+        drawEndCard(canvas, paint, journey, momentSec, progress, distanceUnit,
+                brandLineOne, brandLineTwo, chrome);
+    }
+
+    /**
+     * The whole route, dashed and faint, one polyline per leg so a parked break is never bridged.
+     * The travelled trail is drawn on top, so a driven section is fully covered.
+     */
+    private static void drawGhostRoute(Canvas canvas, Paint paint, RoutedJourney journey,
+                                       double[] bounds, int height, float scale) {
+        List<List<RoutedJourney.Vertex>> legs = ghostRoute(journey);
+        if (legs.isEmpty()) return;
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setPathEffect(new DashPathEffect(new float[]{
+                Math.max(8f, 16f * scale), Math.max(7f, 14f * scale)}, 0f));
+        paint.setColor(GHOST_ROUTE_COLOR);
+        paint.setStrokeWidth(Math.max(4.5f, 12.5f * scale));
+
+        for (List<RoutedJourney.Vertex> leg : legs) {
+            if (leg.size() < 2) continue;
+            Path path = new Path();
+            float[] first = project(leg.get(0).lat, leg.get(0).lng, bounds, WIDTH, height);
+            path.moveTo(first[0], first[1]);
+            for (int i = 1; i < leg.size(); i++) {
+                float[] to = project(leg.get(i).lat, leg.get(i).lng, bounds, WIDTH, height);
+                path.lineTo(to[0], to[1]);
+            }
+            canvas.drawPath(path, paint);
+        }
+        paint.setPathEffect(null);
+    }
+
+    /**
+     * The driven prefix up to {@code momentSec}. Casing and freshness behave exactly as before;
+     * the core colour now follows {@link #trailSpeedColor(float)}, bucketed with freshness so a
+     * whole run still draws in one paint call.
+     */
+    private static void drawTravelledTrail(Canvas canvas, Paint paint, RoutedJourney journey,
+                                           double momentSec, float progress, double[] bounds,
+                                           int height, float scale) {
+        if (journey == null || journey.isEmpty()) return;
+        List<RoutedJourney.TrailLeg> trailLegs = journey.partialTrailLegsAt(momentSec);
+        int currentTripIndex = trailLegs.isEmpty()
+                ? 0
+                : trailLegs.get(trailLegs.size() - 1).tripIndex;
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setPathEffect(null);
+
+        Path[] casingPaths = new Path[FADE_BUCKETS];
+        Map<Long, Path> corePaths = new HashMap<>();
+        for (RoutedJourney.TrailLeg leg : trailLegs) {
+            int count = leg.vertices.size();
+            if (count < 2) continue;
+            int activeBucket = -1;
+            int activeColor = 0;
+            Path activeCasing = null;
+            Path activeCore = null;
+            for (int i = 1; i < count; i++) {
+                RoutedJourney.Vertex a = leg.vertices.get(i - 1);
+                RoutedJourney.Vertex b = leg.vertices.get(i);
+                float[] from = project(a.lat, a.lng, bounds, WIDTH, height);
+                float[] to = project(b.lat, b.lng, bounds, WIDTH, height);
+
+                int bucket = fadeBucket(leg, i, currentTripIndex, progress);
+                int color = trailSpeedColor(trailSegmentSpeedKmh(journey, leg, i)) & 0xFFFFFF;
+                long key = ((long) bucket << 24) | color;
+
+                Path casing = casingPaths[bucket];
+                if (casing == null) {
+                    casing = new Path();
+                    casingPaths[bucket] = casing;
+                }
+                Path core = corePaths.get(key);
+                if (core == null) {
+                    core = new Path();
+                    corePaths.put(key, core);
+                }
+
+                boolean newRun = bucket != activeBucket || color != activeColor
+                        || activeCasing == null || activeCore == null;
+                if (newRun) {
+                    casing.moveTo(from[0], from[1]);
+                    core.moveTo(from[0], from[1]);
+                    activeBucket = bucket;
+                    activeColor = color;
+                    activeCasing = casing;
+                    activeCore = core;
+                }
+                casing.lineTo(to[0], to[1]);
+                core.lineTo(to[0], to[1]);
+            }
+        }
+
+        float trailBaseWidth = Math.max(4.5f, 12.5f * scale);
+        for (int bucket = 0; bucket < FADE_BUCKETS; bucket++) {
+            Path casing = casingPaths[bucket];
+            if (casing == null) continue;
+            float freshness = bucketFreshness(bucket);
+            int casingAlpha = trailCasingAlpha(freshness);
+            if (casingAlpha <= 0) continue;
+            paint.setColor(Color.argb(casingAlpha, 255, 255, 255));
+            paint.setStrokeWidth(trailCasingWidth(trailBaseWidth, freshness));
+            canvas.drawPath(casing, paint);
+        }
+
+        // Least-fresh first, so the vivid comet head always sits on top.
+        for (int bucket = 0; bucket < FADE_BUCKETS; bucket++) {
+            float freshness = bucketFreshness(bucket);
+            int coreAlpha = trailCoreAlpha(freshness);
+            float coreWidth = trailCoreWidth(trailBaseWidth, freshness);
+            for (Map.Entry<Long, Path> entry : corePaths.entrySet()) {
+                if ((int) (entry.getKey() >> 24) != bucket) continue;
+                int rgb = (int) (entry.getKey() & 0xFFFFFF);
+                paint.setColor(Color.argb(coreAlpha,
+                        (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
+                paint.setStrokeWidth(coreWidth);
+                canvas.drawPath(entry.getValue(), paint);
+            }
+        }
+    }
+
+    /**
+     * The single bottom card: brand, advancing clock, date, three stats and the trip footer.
+     * Drawn on every frame at constant full opacity.
+     */
+    static void drawEndCard(Canvas canvas, Paint paint, RoutedJourney journey,
+                                    double momentSec, float progress, String distanceUnit,
+                                    @Nullable String brandLineOne, @Nullable String brandLineTwo,
+                                    ChromeLayout chrome) {
+        if (journey == null || journey.isEmpty()) return;
+        float s = chrome.scale;
+        float opacity = cardOpacity();
+        int textAlpha = Math.round(255f * opacity);
+        drawChromePanel(canvas, paint, chrome.bottomCard, chrome.cardRadius, s, opacity);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTextAlign(Paint.Align.LEFT);
+
+        // Clock, left, near the top padding.
+        paint.setFakeBoldText(true);
+        paint.setFontFeatureSettings("tnum");
+        paint.setTextSize(chrome.clockTextSize);
+        paint.setLetterSpacing(-1.5f / chrome.clockTextSize);
+        paint.setColor(withAlpha(INK, textAlpha));
+        canvas.drawText(hudClockText(momentSec), chrome.contentLeft, chrome.clockBaseline, paint);
+        paint.setLetterSpacing(0f);
+        paint.setFontFeatureSettings(null);
+
+        // Brand and date, right-aligned block.
+        String brand = hudBrandText(brandLineOne, brandLineTwo);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        if (brand != null) {
+            paint.setFakeBoldText(true);
+            paint.setTextSize(chrome.brandTextSize);
+            paint.setLetterSpacing(0.06f);
+            paint.setColor(withAlpha(ACCENT, textAlpha));
+            canvas.drawText(brand, chrome.brandRight, chrome.brandBaseline, paint);
+            paint.setLetterSpacing(0f);
+        }
+        paint.setFakeBoldText(false);
+        paint.setTextSize(chrome.dateTextSize);
+        paint.setColor(withAlpha(MUTED, textAlpha));
+        canvas.drawText(hudCardDateText(journey), chrome.brandRight, chrome.dateBaseline, paint);
+
+        // Three equal stat columns.
+        String[] values = summaryValues(journey, momentSec, progress, distanceUnit);
+        String[] labels = summaryLabels(distanceUnit);
+        paint.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < labels.length; i++) {
+            paint.setFakeBoldText(true);
+            paint.setFontFeatureSettings("tnum");
+            paint.setTextSize(chrome.valueTextSize);
+            paint.setColor(withAlpha(i == 2 ? ACCENT : INK, textAlpha));
+            canvas.drawText(values[i], chrome.rowCenterX[i], chrome.valueBaseline, paint);
+            paint.setFontFeatureSettings(null);
+
+            paint.setFakeBoldText(false);
+            paint.setTextSize(chrome.labelTextSize);
+            paint.setLetterSpacing(0.03f);
+            paint.setColor(withAlpha(MUTED, textAlpha));
+            canvas.drawText(labels[i], chrome.rowCenterX[i], chrome.labelBaseline, paint);
+            paint.setLetterSpacing(0f);
+        }
+        paint.setTextAlign(Paint.Align.LEFT);
+
+        // Axis track, fill and dot.
+        paint.setFakeBoldText(false);
+        paint.setColor(0xFFE4EAE7);
+        canvas.drawRoundRect(chrome.axisTrack, 2f * s, 2f * s, paint);
+        float fraction = footerFraction(journey, momentSec);
+        float dotX = chrome.axisTrack.left + chrome.axisTrack.width() * fraction;
+        if (fraction > 0f) {
+            paint.setColor(ACCENT);
+            canvas.drawRoundRect(new android.graphics.RectF(
+                    chrome.axisTrack.left, chrome.axisTrack.top, dotX,
+                    chrome.axisTrack.bottom), 2f * s, 2f * s, paint);
+        }
+        paint.setColor(withAlpha(ACCENT, textAlpha));
+        canvas.drawCircle(dotX, chrome.axisTrack.centerY(), chrome.axisDotRadius, paint);
+
+        // Start / End times.
+        paint.setTextSize(chrome.timeTextSize);
+        paint.setFontFeatureSettings("tnum");
+        paint.setColor(withAlpha(0xFF414944, textAlpha));
+        paint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(hudClockText(journey.startTs()), chrome.timesLeft,
+                chrome.timesBaseline, paint);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        canvas.drawText("End " + hudClockText(journey.endTs()), chrome.timesRight,
+                chrome.timesBaseline, paint);
+        paint.setFontFeatureSettings(null);
+        paint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** Rounded light panel with a 1 px perimeter stroke and the approved ambient shadow. */
+    private static void drawChromePanel(Canvas canvas, Paint paint, android.graphics.RectF rect,
+                                        float radius, float scale, float alpha) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setPathEffect(null);
+        paint.setColor(withAlpha(PANEL, Math.round(Color.alpha(PANEL) * alpha)));
+        paint.setShadowLayer(24f * scale, 0f, 7f * scale,
+                withAlpha(CARD_SHADOW, Math.round(Color.alpha(CARD_SHADOW) * alpha)));
+        canvas.drawRoundRect(rect, radius, radius, paint);
+        paint.clearShadowLayer();
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1f * scale);
+        paint.setColor(withAlpha(PANEL_STROKE,
+                Math.round(Color.alpha(PANEL_STROKE) * alpha)));
+        canvas.drawRoundRect(rect, radius, radius, paint);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    static int withAlpha(int color, int alpha) {
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
     }
 
     /** Start disc + destination disc, so the video reads even before the car has moved. */
@@ -739,186 +1295,30 @@ public final class TimelapseExporter {
     }
 
     /**
-     * Option A top banner, Strava/Fitness style: date and clock, optional brand pill, then a
-     * three-column hero grid for distance, speed and elapsed duration.
+     * The three video-overlay values at a playback moment: distance, live speed and battery.
+     * Duration is deliberately absent here; it stays in the app UI, not the canvas.
      */
-    static void drawHud(Canvas canvas, Paint paint, RoutedJourney journey, double momentSec,
-                        float progress, @Nullable Bitmap brandIcon, @Nullable String brandName) {
-        float left = 24f;
-        float top = HUD_CARD_TOP;
-        float right = WIDTH - 24f;
-        float bottom = top + HUD_CARD_HEIGHT;
-
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xE00D1210);
-        canvas.drawRoundRect(left, top, right, bottom, 24f, 24f, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.5f);
-        paint.setColor(0x24FFFFFF);
-        canvas.drawRoundRect(left, top, right, bottom, 24f, 24f, paint);
-
-        // Slim header row: date and clock on the left, brand badge on the right when branding is on.
-        String stamp = new java.text.SimpleDateFormat("d MMM · HH:mm", java.util.Locale.US)
-                .format(new java.util.Date((long) (momentSec * 1000d)));
-        paint.setStyle(Paint.Style.FILL);
-        paint.setFakeBoldText(false);
-        paint.setTextSize(22f);
-        paint.setColor(0xB8E1E8E3);
-        canvas.drawText(stamp, left + 22f, top + 34f, paint);
-
-        boolean showBrand = brandName != null && !brandName.trim().isEmpty();
-        if (showBrand) {
-            float badgeSize = 22f;
-            float gap = 8f;
-            paint.setFakeBoldText(true);
-            paint.setTextSize(21f);
-            float brandTextWidth = paint.measureText(brandName);
-            float brandX = right - 22f - brandTextWidth;
-            float badgeLeft = brandX - gap - badgeSize;
-            float badgeTop = top + 16f;
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF101B18);
-            canvas.drawRoundRect(badgeLeft, badgeTop, badgeLeft + badgeSize,
-                    badgeTop + badgeSize, 6f, 6f, paint);
-            if (brandIcon != null && !brandIcon.isRecycled()) {
-                canvas.drawBitmap(brandIcon, null,
-                        new android.graphics.RectF(badgeLeft, badgeTop,
-                                badgeLeft + badgeSize, badgeTop + badgeSize), paint);
-            }
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setFakeBoldText(true);
-            paint.setTextSize(21f);
-            paint.setColor(0xFFE1E8E3);
-            canvas.drawText(brandName, brandX, top + 34f, paint);
-        }
-
-        // Four-column hero stats. The exporter canvas is 720x1280; at the 1080x1920 output
-        // scale these are 1.5x. Distance gets a little more room so its unit and 4-digit
-        // values stay clear of the speed column without shrinking any type.
-        float statsLeft = left + 22f;
-        float statsRight = right - 22f;
-        float available = Math.max(0f,
-                statsRight - statsLeft - 3f * HUD_COLUMN_GAP);
-        float distanceColW = Math.min(HUD_DISTANCE_COLUMN, available);
-        float otherColW = Math.max(0f, (available - distanceColW) / 3f);
-        float col0 = statsLeft;
-        float col1 = col0 + distanceColW + HUD_COLUMN_GAP;
-        float col2 = col1 + otherColW + HUD_COLUMN_GAP;
-        float col3 = col2 + otherColW + HUD_COLUMN_GAP;
-        float valueY = top + 88f;
-        float labelY = top + 116f;
-        paint.setStyle(Paint.Style.FILL);
-
-        // Distance.
-        float colLeft = col0;
-        String distanceText = String.format(java.util.Locale.US, "%.1f",
-                journey.distanceMetersAt(momentSec) / 1000d);
-        paint.setFakeBoldText(true);
-        paint.setTextSize(44f);
-        paint.setColor(0xFF6DDBAC);
-        canvas.drawText(distanceText, colLeft, valueY, paint);
-        float distanceWidth = paint.measureText(distanceText);
-        paint.setTextSize(22f);
-        paint.setColor(0xB86DDBAC);
-        canvas.drawText(" km", colLeft + distanceWidth, valueY, paint);
-        paint.setFakeBoldText(true);
-        paint.setTextSize(17f);
-        paint.setColor(0x88E1E8E3);
-        canvas.drawText("DISTANCE", colLeft, labelY, paint);
-
-        // Speed.
-        colLeft = col1;
-        String speedText = String.valueOf(hudSpeedKmh(journey, momentSec, progress));
-        paint.setFakeBoldText(true);
-        paint.setTextSize(44f);
-        paint.setColor(0xFFE1E8E3);
-        canvas.drawText(speedText, colLeft, valueY, paint);
-        float speedWidth = paint.measureText(speedText);
-        paint.setFakeBoldText(false);
-        paint.setTextSize(20f);
-        paint.setColor(0x99E1E8E3);
-        canvas.drawText(" km/h", colLeft + speedWidth, valueY, paint);
-        paint.setFakeBoldText(true);
-        paint.setTextSize(17f);
-        paint.setColor(0x88E1E8E3);
-        canvas.drawText("SPEED", colLeft, labelY, paint);
-
-        // Duration.
-        colLeft = col2;
-        long elapsedSec = journey != null
-                ? Math.max(0L, Math.round(momentSec - journey.startTs()))
-                : 0L;
-        String duration = formatHudDuration(elapsedSec);
-        paint.setColor(0xFFE1E8E3);
-        if (duration.endsWith(" min")) {
-            String number = duration.substring(0, duration.length() - 4);
-            paint.setFakeBoldText(true);
-            paint.setTextSize(44f);
-            canvas.drawText(number, colLeft, valueY, paint);
-            float numberWidth = paint.measureText(number);
-            paint.setFakeBoldText(false);
-            paint.setTextSize(20f);
-            paint.setColor(0x99E1E8E3);
-            canvas.drawText(" min", colLeft + numberWidth, valueY, paint);
-        } else {
-            paint.setFakeBoldText(true);
-            paint.setTextSize(40f);
-            canvas.drawText(duration, colLeft, valueY, paint);
-        }
-        paint.setFakeBoldText(true);
-        paint.setTextSize(17f);
-        paint.setColor(0x88E1E8E3);
-        canvas.drawText("DURATION", colLeft, labelY, paint);
-
-        // Battery. Unknown/legacy journeys show an em dash, never a false 0%.
-        colLeft = col3;
+    static String[] summaryValues(RoutedJourney journey, double momentSec, float progress,
+                                  String distanceUnit) {
+        String unit = UnitPreferences.normalizeDistanceUnit(distanceUnit);
+        boolean miles = UnitPreferences.DIST_MI.equals(unit);
+        double km = journey.distanceMetersAt(momentSec) / 1000d;
+        double shownDistance = miles ? km * 0.621371d : km;
         Integer soc = hudSocPercent(journey, momentSec);
-        String socValue = hudSocValue(soc);
-        paint.setFakeBoldText(true);
-        paint.setTextSize(44f);
-        paint.setColor(0xFFE1E8E3);
-        canvas.drawText(socValue, colLeft, valueY, paint);
-        if (soc != null) {
-            float socWidth = paint.measureText(socValue);
-            paint.setFakeBoldText(false);
-            paint.setTextSize(20f);
-            paint.setColor(0x99E1E8E3);
-            canvas.drawText(" %", colLeft + socWidth, valueY, paint);
-        }
-        paint.setFakeBoldText(true);
-        paint.setTextSize(17f);
-        paint.setColor(0x88E1E8E3);
-        canvas.drawText("BATTERY", colLeft, labelY, paint);
-
-        paint.setFakeBoldText(false);
-        paint.setStyle(Paint.Style.FILL);
+        return new String[]{
+                String.format(java.util.Locale.US, "%.1f", shownDistance),
+                String.valueOf(hudSpeedKmh(journey, momentSec, progress)),
+                hudSocText(soc)
+        };
     }
 
-    /** Elapsed drive time as the HUD prints it: {@code "22 min"} or {@code "1h 05m"}. */
-    static String formatHudDuration(long elapsedSec) {
-        if (elapsedSec < 0L) elapsedSec = 0L;
-        if (elapsedSec < 3600L) {
-            return (elapsedSec / 60L) + " min";
-        }
-        long h = elapsedSec / 3600L;
-        long m = (elapsedSec % 3600L) / 60L;
-        return String.format(java.util.Locale.US, "%dh %02dm", h, m);
-    }
-
-    /** Thin bar along the bottom edge showing how much of the drive has played. */
-    private static void drawProgressBar(Canvas canvas, Paint paint, float progress, int height) {
-        float left = 28f;
-        float right = WIDTH - 28f;
-        float top = height - 96f;
-        float bottom = height - 88f;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x550D1210);
-        canvas.drawRoundRect(left, top, right, bottom, 4f, 4f, paint);
-        if (progress > 0f) {
-            paint.setColor(0xFF1E8E63);
-            canvas.drawRoundRect(left, top, left + (right - left) * progress, bottom, 4f, 4f, paint);
-        }
+    /** The three stat labels on the single card, with units. */
+    static String[] summaryLabels(String distanceUnit) {
+        String unit = UnitPreferences.normalizeDistanceUnit(distanceUnit);
+        return new String[]{
+                "DISTANCE · " + unit.toUpperCase(java.util.Locale.US),
+                "SPEED · KM/H",
+                "BATTERY"
+        };
     }
 }

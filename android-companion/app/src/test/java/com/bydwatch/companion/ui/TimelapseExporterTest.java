@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 
+import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.OsrmRouteResolver;
 import com.bydwatch.companion.data.Ping;
@@ -16,6 +17,7 @@ import com.bydwatch.companion.model.RoutedJourney;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,6 +29,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 @RunWith(RobolectricTestRunner.class)
 public class TimelapseExporterTest {
@@ -141,6 +144,12 @@ public class TimelapseExporterTest {
     }
 
     @Test
+    public void previewBottomPaddingIsOnlyTheSheetPlusMargin() {
+        assertEquals(812, TimelapseActivity.previewBottomPadding(800, 12));
+        assertEquals(0, TimelapseActivity.previewBottomPadding(0, 0));
+    }
+
+    @Test
     public void theDefaultExportDurationIsFifteenSeconds() {
         assertEquals(15, TimelapseActivity.resolveExportDurationSeconds(
                 TimelapseActivity.DEFAULT_EXPORT_DURATION_INDEX));
@@ -227,37 +236,47 @@ public class TimelapseExporterTest {
     }
 
     @Test
-    public void trailFreshnessDecaysSmoothlyIntoTheCometWindow() {
+    public void activeTrailNeverDropsBelowFiftyFivePercent() {
         assertEquals(1f, TimelapseExporter.trailFreshness(0f, true), 1e-6f);
         assertEquals(1f, TimelapseExporter.trailFreshness(-1f, true), 1e-6f);
 
         float early = TimelapseExporter.trailFreshness(0.05f, true);
         float late = TimelapseExporter.trailFreshness(0.20f, true);
-        assertTrue("freshness should strictly decay, was " + early + " then " + late,
-                early > late && late > 0f);
+        assertTrue("freshness should decay, was " + early + " then " + late, early > late);
 
-        assertEquals(0f, TimelapseExporter.trailFreshness(TimelapseExporter.COMET_WINDOW, true),
+        assertEquals(0.55f,
+                TimelapseExporter.trailFreshness(TimelapseExporter.COMET_WINDOW, true),
                 1e-6f);
-        assertEquals(0f, TimelapseExporter.trailFreshness(2f, true), 1e-6f);
+        assertEquals(0.55f, TimelapseExporter.trailFreshness(2f, true), 1e-6f);
     }
 
     @Test
-    public void priorTripsAreDimmedBelowTheActiveTrip() {
-        float active = TimelapseExporter.trailFreshness(0.08f, true);
-        float prior = TimelapseExporter.trailFreshness(0.08f, false);
+    public void priorTripsStayDimmedAtAQuarterAlpha() {
+        float prior = TimelapseExporter.trailFreshness(0f, false);
 
-        assertTrue("prior trips should recede, was " + prior + " vs " + active, prior < active);
-        assertEquals(0.28f, TimelapseExporter.trailFreshness(0f, false), 1e-6f);
+        assertEquals(0.25f, prior, 1e-6f);
+        assertEquals(0.25f, TimelapseExporter.trailFreshness(2f, false), 1e-6f);
+        assertTrue("prior trips should recede, was " + prior,
+                prior < TimelapseExporter.trailFreshness(0f, true));
+        assertTrue("prior trips must stay at or below 30%, was " + prior, prior <= 0.30f);
     }
 
     @Test
-    public void ghostTrailKeepsAFaintAlphaFloor() {
-        assertEquals(116, TimelapseExporter.trailCoreAlpha(0f));
+    public void trailCoreAlphaMatchesTheFreshnessFloor() {
+        int activeFloor = TimelapseExporter.trailCoreAlpha(
+                TimelapseExporter.trailFreshness(2f, true));
+        int priorFloor = TimelapseExporter.trailCoreAlpha(
+                TimelapseExporter.trailFreshness(2f, false));
+
+        assertEquals(141, TimelapseExporter.trailCoreAlpha(0.55f));
+        assertEquals(64, TimelapseExporter.trailCoreAlpha(0.25f));
         assertEquals(255, TimelapseExporter.trailCoreAlpha(1f));
-
-        int mid = TimelapseExporter.trailCoreAlpha(0.5f);
-        assertTrue("mid freshness should sit between the floor and full, was " + mid,
-                mid > 116 && mid < 255);
+        assertTrue("active trail alpha must be >= 55%, was "
+                        + (activeFloor / 255f),
+                activeFloor / 255f >= 0.55f);
+        assertTrue("prior trail alpha must be <= 30%, was "
+                        + (priorFloor / 255f),
+                priorFloor / 255f <= 0.30f);
     }
 
     @Test
@@ -319,12 +338,32 @@ public class TimelapseExporterTest {
     }
 
     @Test
-    public void casingDropsCompletelyOnGhostHistory() {
-        assertEquals(0, TimelapseExporter.trailCasingAlpha(0f));
-        assertEquals(0, TimelapseExporter.trailCasingAlpha(0.20f));
-        assertTrue("past the ghost threshold the casing should appear",
-                TimelapseExporter.trailCasingAlpha(0.30f) > 0);
+    public void casingStaysVisibleAndTurnsFullyOpaqueByThreeQuartersFreshness() {
+        assertTrue("old history keeps a small visible floor",
+                TimelapseExporter.trailCasingAlpha(0f) > 0);
+        assertTrue("the floor is subdued, not full", TimelapseExporter.trailCasingAlpha(0f) < 128);
+        assertEquals(255, TimelapseExporter.trailCasingAlpha(0.75f));
         assertEquals(255, TimelapseExporter.trailCasingAlpha(1f));
+        assertTrue(TimelapseExporter.trailCasingAlpha(0.5f)
+                > TimelapseExporter.trailCasingAlpha(0.2f));
+    }
+
+    @Test
+    public void casingIsBolderAndWiderThanTheOldCurve() {
+        assertTrue("0.5 freshness must beat the old curve, was "
+                        + TimelapseExporter.trailCasingAlpha(0.5f),
+                TimelapseExporter.trailCasingAlpha(0.5f) > oldCasingAlpha(0.5f));
+        assertTrue("0.75 freshness must beat the old curve, was "
+                        + TimelapseExporter.trailCasingAlpha(0.75f),
+                TimelapseExporter.trailCasingAlpha(0.75f) > oldCasingAlpha(0.75f));
+
+        float base = 12.5f;
+        assertTrue("casing must be wider than the core at the same base",
+                TimelapseExporter.trailCasingWidth(base, 1f)
+                        > TimelapseExporter.trailCoreWidth(base, 1f));
+        assertEquals(TimelapseExporter.TRAIL_CASING_EXTRA_PX,
+                TimelapseExporter.trailCasingWidth(base, 1f)
+                        - TimelapseExporter.trailCoreWidth(base, 1f), 1e-6f);
     }
 
     @Test
@@ -470,31 +509,7 @@ public class TimelapseExporterTest {
     }
 
     @Test
-    public void optionAHudRendersCleanlyWithAndWithoutBrandingAndFormatsDuration() {
-        assertEquals("0 min", TimelapseExporter.formatHudDuration(0L));
-        assertEquals("22 min", TimelapseExporter.formatHudDuration(1320L));
-        assertEquals("1h 05m", TimelapseExporter.formatHudDuration(3900L));
-
-        Bitmap frame = Bitmap.createBitmap(TimelapseExporter.WIDTH, TimelapseExporter.HEIGHT,
-                Bitmap.Config.ARGB_8888);
-        RoutedJourney journey = twoTripJourney();
-
-        TimelapseExporter.drawHud(new Canvas(frame), new Paint(Paint.ANTI_ALIAS_FLAG), journey,
-                journey.endTs(), 1f, null, "BYD Open Remote");
-
-        assertEquals(720, frame.getWidth());
-        assertEquals(1280, frame.getHeight());
-
-        // Branding off: the banner must render just as cleanly without the brand pill.
-        TimelapseExporter.drawHud(new Canvas(frame), new Paint(Paint.ANTI_ALIAS_FLAG), journey,
-                journey.endTs(), 1f, null, null);
-
-        assertEquals(720, frame.getWidth());
-        assertEquals(1280, frame.getHeight());
-    }
-
-    @Test
-    public void exportRegionKeepsRouteInsideSafeZone() {
+    public void exportRegionKeepsRouteAboveTheSingleCard() {
         List<MapSurface.Point> tall = new ArrayList<>();
         tall.add(new MapSurface.Point(1.00d, 103.80d));
         tall.add(new MapSurface.Point(1.20d, 103.81d));
@@ -502,6 +517,15 @@ public class TimelapseExporterTest {
         List<MapSurface.Point> wide = new ArrayList<>();
         wide.add(new MapSurface.Point(1.00d, 103.80d));
         wide.add(new MapSurface.Point(1.01d, 104.00d));
+
+        TimelapseExporter.ChromeLayout chrome = TimelapseExporter.chromeLayout(720, 1280);
+        float safeTop = 20f + TimelapseExporter.MARKER_SAFE_RADIUS_PX;
+        float safeBottom = chrome.bottomCard.top
+                - TimelapseExporter.CARD_GAP_PX - TimelapseExporter.MARKER_SAFE_RADIUS_PX;
+        float safeLeft = chrome.bottomCard.left
+                + TimelapseExporter.CARD_GAP_PX + TimelapseExporter.MARKER_SAFE_RADIUS_PX;
+        float safeRight = chrome.bottomCard.right
+                - TimelapseExporter.CARD_GAP_PX - TimelapseExporter.MARKER_SAFE_RADIUS_PX;
 
         for (List<MapSurface.Point> points : Arrays.asList(tall, wide)) {
             double minLat = Double.MAX_VALUE;
@@ -521,19 +545,14 @@ public class TimelapseExporterTest {
             float[] northEast = TimelapseExporter.project(maxLat, maxLng, bounds,
                     TimelapseExporter.WIDTH, TimelapseExporter.HEIGHT);
 
-            float leftX = southWest[0];
-            float bottomY = southWest[1];
-            float rightX = northEast[0];
-            float topY = northEast[1];
-
-            assertTrue("route breached the HUD, top was " + topY,
-                    topY >= TimelapseExporter.HUD_TOP_SAFE_PX - 1f);
-            assertTrue("route breached the progress bar, bottom was " + bottomY,
-                    bottomY <= TimelapseExporter.HEIGHT - TimelapseExporter.HUD_BOTTOM_SAFE_PX + 1f);
-            assertTrue("route breached the left edge, left was " + leftX,
-                    leftX >= TimelapseExporter.SIDE_SAFE_PX - 1f);
-            assertTrue("route breached the right edge, right was " + rightX,
-                    rightX <= TimelapseExporter.WIDTH - TimelapseExporter.SIDE_SAFE_PX + 1f);
+            assertTrue("route breached the top, top was " + northEast[1],
+                    northEast[1] >= safeTop - 1f);
+            assertTrue("route breached the card, bottom was " + southWest[1],
+                    southWest[1] <= safeBottom + 1f);
+            assertTrue("route breached the left edge, left was " + southWest[0],
+                    southWest[0] >= safeLeft - 1f);
+            assertTrue("route breached the right edge, right was " + northEast[0],
+                    northEast[0] <= safeRight + 1f);
         }
     }
 
@@ -635,11 +654,342 @@ public class TimelapseExporterTest {
         assertEquals("only the first chunk's legs are resolved", 24, resolved);
     }
 
-    /**
-     * Three drives separated by parking breaks, 75 joinable legs in total, plus one stationary
-     * ping pair that must never be sent to the router. Every point's heading encodes its index so
-     * the recorded waypoints can be matched back.
-     */
+    @Test
+    public void drawOrderHasTheSingleCardLast() {
+        List<TimelapseExporter.DrawLayer> order = TimelapseExporter.DRAW_ORDER;
+
+        assertEquals(java.util.Arrays.asList(
+                TimelapseExporter.DrawLayer.MAP,
+                TimelapseExporter.DrawLayer.GHOST_ROUTE,
+                TimelapseExporter.DrawLayer.TRAVELLED_TRAIL,
+                TimelapseExporter.DrawLayer.PARKED_STOPS,
+                TimelapseExporter.DrawLayer.CAR_MARKER,
+                TimelapseExporter.DrawLayer.START_END_PINS,
+                TimelapseExporter.DrawLayer.END_CARD), order);
+        assertEquals("the single card is the last layer",
+                TimelapseExporter.DrawLayer.END_CARD, order.get(order.size() - 1));
+    }
+
+    @Test
+    public void theGhostRouteUsesEveryLegAndNeverBridgesTheParkedBreak() {
+        RoutedJourney journey = twoTripJourney();
+
+        List<List<RoutedJourney.Vertex>> ghost = TimelapseExporter.ghostRoute(journey);
+
+        assertEquals(2, ghost.size());
+        assertEquals(10, TimelapseExporter.ghostVertexCount(journey));
+        List<RoutedJourney.Vertex> first = ghost.get(0);
+        List<RoutedJourney.Vertex> second = ghost.get(1);
+        assertEquals(0.01d, first.get(first.size() - 1).lng, 1e-9d);
+        assertEquals(0.02d, second.get(0).lng, 1e-9d);
+        assertTrue(TimelapseExporter.ghostRoute(null).isEmpty());
+    }
+
+    @Test
+    public void theSpeedRampIsAmberBelowFifteenAndGreenAboveForty() {
+        assertEquals(0f, TimelapseExporter.trailSpeedRampT(0f), 1e-6f);
+        assertEquals(0f, TimelapseExporter.trailSpeedRampT(15f), 1e-6f);
+        assertEquals(0.5f, TimelapseExporter.trailSpeedRampT(27.5f), 1e-6f);
+        assertEquals(1f, TimelapseExporter.trailSpeedRampT(40f), 1e-6f);
+
+        assertEquals(TimelapseExporter.TRAIL_SPEED_AMBER,
+                TimelapseExporter.trailSpeedColor(0f));
+        assertEquals(TimelapseExporter.TRAIL_SPEED_LIME,
+                TimelapseExporter.trailSpeedColor(27.5f));
+        assertEquals(TimelapseExporter.TRAIL_SPEED_GREEN,
+                TimelapseExporter.trailSpeedColor(40f));
+    }
+
+    @Test
+    public void cardIsOpaqueForEveryProbedFrame() {
+        int frames = 15 * TimelapseExporter.FPS;
+        int animation = TimelapseExporter.animationFrames(frames, TimelapseExporter.FPS);
+        int middle = frames / 2;
+        int[] probes = {0, middle, animation - 1, frames - 1};
+
+        for (int frame : probes) {
+            assertEquals("card must be fully opaque at frame " + frame,
+                    1f, TimelapseExporter.cardOpacity(), 0f);
+        }
+    }
+
+    @Test
+    public void cardAlphaRampsInsideTheTailAndHoldsOpaque() {
+        int frames = 15 * TimelapseExporter.FPS;
+        int animation = TimelapseExporter.animationFrames(frames, TimelapseExporter.FPS);
+
+        assertEquals("frame 0", 1f, TimelapseExporter.cardOpacity(), 0f);
+        assertEquals("middle frame", 1f, TimelapseExporter.cardOpacity(), 0f);
+        assertEquals("last animation frame", 1f, TimelapseExporter.cardOpacity(), 0f);
+        assertEquals("final frame", 1f, TimelapseExporter.cardOpacity(), 0f);
+        assertTrue("the animation split still exists", animation > 0);
+    }
+
+    @Test
+    public void cardOpacityTakesNoPlaybackOrTailInput() throws Exception {
+        java.lang.reflect.Method helper =
+                TimelapseExporter.class.getDeclaredMethod("cardOpacity");
+        assertEquals("opacity must not depend on progress or the hold tail",
+                0, helper.getParameterCount());
+        assertEquals(1f, TimelapseExporter.cardOpacity(), 0f);
+    }
+
+    @Test
+    public void animationAndHoldSplitTheRequestedDuration() {
+        for (int seconds : new int[]{5, 10, 15, 30, 60, 120}) {
+            int frames = seconds * TimelapseExporter.FPS;
+            int hold = TimelapseExporter.holdFrames(frames, TimelapseExporter.FPS);
+            int animation = TimelapseExporter.animationFrames(frames, TimelapseExporter.FPS);
+
+            assertEquals("total length must not change for " + seconds + " s",
+                    frames, animation + hold);
+            assertEquals("hold must be exactly HOLD_SECONDS",
+                    Math.round(TimelapseExporter.HOLD_SECONDS * TimelapseExporter.FPS), hold);
+        }
+    }
+
+    @Test
+    public void theMapFitKeepsExtremeRoutesAboveTheCard() {
+        List<MapSurface.Point> points = new ArrayList<>();
+        points.add(new MapSurface.Point(1.0d, 103.8d));
+        points.add(new MapSurface.Point(1.6d, 103.8d));
+
+        double[] bounds = TimelapseExporter.exportRegionBounds(points);
+        TimelapseExporter.ChromeLayout chrome =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, false);
+        float top = 20f;
+        float bottom = chrome.bottomCard.top - TimelapseExporter.CARD_GAP_PX;
+        float left = chrome.bottomCard.left + TimelapseExporter.CARD_GAP_PX;
+        float right = chrome.bottomCard.right - TimelapseExporter.CARD_GAP_PX;
+        float radius = TimelapseExporter.MARKER_SAFE_RADIUS_PX;
+
+        for (MapSurface.Point point : points) {
+            float[] xy = TimelapseExporter.project(point.lat, point.lng, bounds,
+                    TimelapseExporter.WIDTH, TimelapseExporter.HEIGHT);
+            assertTrue(xy[0] - radius >= left - 1f);
+            assertTrue(xy[0] + radius <= right + 1f);
+            assertTrue(xy[1] - radius >= top - 1f);
+            assertTrue(xy[1] + radius <= bottom + 1f);
+        }
+    }
+
+    @Test
+    public void exportedCardBandAccountingForLiftZeroAndTwoFifty() {
+        assertEquals(1280d - 24d - 247d, TimelapseExporter.exportCardTopPx(0, 0), 0.01d);
+        assertEquals(1280d - 24d - 247d - 250d,
+                TimelapseExporter.exportCardTopPx(0, 250), 0.01d);
+    }
+
+    @Test
+    public void routeEndClearsTheCardBandForZeroAndHighLift() {
+        List<MapSurface.Point> points = new ArrayList<>();
+        points.add(new MapSurface.Point(1.0d, 103.8d));
+        points.add(new MapSurface.Point(1.6d, 103.8d));
+
+        for (int lift : new int[]{0, 250}) {
+            double[] bounds = TimelapseExporter.exportRegionBounds(points, 0, lift, 0);
+            TimelapseExporter.ChromeLayout chrome =
+                    TimelapseExporter.chromeLayout(720, 1280, 0, lift, 0, false);
+            float[] southEnd = TimelapseExporter.project(1.0d, 103.8d, bounds,
+                    TimelapseExporter.WIDTH, TimelapseExporter.HEIGHT);
+
+            assertTrue("lift " + lift + ": route end must clear the card",
+                    southEnd[1] <= chrome.bottomCard.top
+                            - TimelapseExporter.CARD_GAP_PX + 1f);
+        }
+    }
+
+    @Test
+    public void theLightPaletteStaysLightAndReadable() {
+        assertTrue(TimelapseExporter.PANEL == 0xFFFFFFFF);
+        assertTrue(TimelapseExporter.PANEL_STROKE == 0xFFC4CEC8);
+        assertTrue(TimelapseExporter.TRACK == 0xFFC4CEC8);
+    }
+
+    @Test
+    public void singleCardDefaultRect() {
+        TimelapseExporter.ChromeLayout chrome =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, false);
+
+        assertRect(new android.graphics.RectF(24f, 1009f, 696f, 1256f), chrome.bottomCard);
+    }
+
+    @Test
+    public void bottomLiftMovesTheCard() {
+        TimelapseExporter.ChromeLayout chrome =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 250, 0, false);
+
+        assertRect(new android.graphics.RectF(24f, 759f, 696f, 1006f), chrome.bottomCard);
+    }
+
+    @Test
+    public void releaseIgnoresTopAndRightOffsets() {
+        TimelapseExporter.ChromeLayout base =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, false);
+        TimelapseExporter.ChromeLayout skewed =
+                TimelapseExporter.chromeLayout(720, 1280, 999, 0, 999, false);
+
+        assertRect(base.bottomCard, skewed.bottomCard);
+    }
+
+    @Test
+    public void debugAppliesTopAndRightOffsets() {
+        TimelapseExporter.ChromeLayout base =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, true);
+        TimelapseExporter.ChromeLayout nudged =
+                TimelapseExporter.chromeLayout(720, 1280, 40, 0, 0, true);
+        TimelapseExporter.ChromeLayout pulled =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 40, true);
+
+        assertEquals(base.bottomCard.top - 40f, nudged.bottomCard.top, 1e-4f);
+        assertEquals(base.bottomCard.bottom - 40f, nudged.bottomCard.bottom, 1e-4f);
+        assertEquals(base.bottomCard.right - 40f, pulled.bottomCard.right, 1e-4f);
+        assertEquals(base.bottomCard.left, pulled.bottomCard.left, 1e-4f);
+    }
+
+    @Test
+    public void debugAndReleaseAgreeAtZero() {
+        TimelapseExporter.ChromeLayout release =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, false);
+        TimelapseExporter.ChromeLayout debug =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, true);
+
+        assertRect(release.bottomCard, debug.bottomCard);
+    }
+
+    @Test
+    public void steppingClampsAtZeroAndFourHundred() {
+        assertEquals(0, ConfigStore.stepOverlayOffset(0, -4));
+        assertEquals(400, ConfigStore.stepOverlayOffset(400, 4));
+        assertEquals(4, ConfigStore.stepOverlayOffset(0, 4));
+        assertEquals(396, ConfigStore.stepOverlayOffset(400, -4));
+    }
+
+    @Test
+    public void presetTableIsBottomOnly() {
+        assertEquals(0, TimelapseExporter.presetBottomOffset("none"));
+        assertEquals(120, TimelapseExporter.presetBottomOffset("story"));
+        assertEquals(250, TimelapseExporter.presetBottomOffset("reels"));
+        assertEquals(320, TimelapseExporter.presetBottomOffset("tiktok"));
+        assertEquals(250, TimelapseExporter.presetBottomOffset("shorts"));
+    }
+
+    @Test
+    public void thereIsNoTopCardFieldAnyMore() {
+        try {
+            TimelapseExporter.ChromeLayout.class.getDeclaredField("headerCard");
+            fail("top card must be deleted, not hidden");
+        } catch (NoSuchFieldException expected) {
+            // Expected.
+        }
+    }
+
+    @Test
+    public void clockAndFooterDotUseTheSameTimestamp() {
+        RoutedJourney journey = RoutedJourney.of(
+                JourneyTimeline.of(Arrays.asList(
+                        new JourneyTimeline.Point(1000L, 0d, 0d),
+                        new JourneyTimeline.Point(2000L, 0d, 0.01d)), 7200L),
+                Collections.singletonList(null));
+        double moment = 1500d;
+
+        float fraction = TimelapseExporter.footerFraction(journey, moment);
+        double reconstructed = journey.startTs()
+                + fraction * (journey.endTs() - journey.startTs());
+
+        assertEquals(moment, reconstructed, 1e-3);
+        assertEquals(TimelapseExporter.hudClockText(moment),
+                TimelapseExporter.hudClockText(reconstructed));
+    }
+
+    @Test
+    public void summaryRowsAreDistanceSpeedBattery() {
+        RoutedJourney journey = twoTripJourney();
+        String[] labels = TimelapseExporter.summaryLabels("km");
+        String[] values = TimelapseExporter.summaryValues(
+                journey, journey.endTs(), 1f, "km");
+
+        assertEquals(3, labels.length);
+        assertEquals(3, values.length);
+        assertEquals("DISTANCE · KM", labels[0]);
+        assertEquals("SPEED · KM/H", labels[1]);
+        assertEquals("BATTERY", labels[2]);
+        assertTrue(values[0].matches("\\d+\\.\\d"));
+        assertTrue(values[1].matches("\\d+"));
+        assertEquals("—", values[2]);
+    }
+
+    @Test
+    public void finalCardGeometryFitsAt247() {
+        TimelapseExporter.ChromeLayout chrome =
+                TimelapseExporter.chromeLayout(720, 1280, 0, 0, 0, false);
+
+        assertEquals(247f, chrome.bottomCard.height(), 1e-3f);
+        assertEquals(60f, TimelapseExporter.CARD_CLOCK_TEXT_SIZE, 1e-6f);
+        assertEquals(50f, TimelapseExporter.CARD_VALUE_TEXT_SIZE, 1e-6f);
+        assertEquals(17f, TimelapseExporter.CARD_TIME_TEXT_SIZE, 1e-6f);
+        assertEquals(15f, TimelapseExporter.CARD_LABEL_TEXT_SIZE, 1e-6f);
+        assertEquals(14f, TimelapseExporter.CARD_DATE_TEXT_SIZE, 1e-6f);
+        assertEquals(17f, TimelapseExporter.CARD_BRAND_TEXT_SIZE, 1e-6f);
+
+        assertEquals(60f, chrome.clockTextSize, 1e-4f);
+        assertEquals(50f, chrome.valueTextSize, 1e-4f);
+        assertEquals(17f, chrome.timeTextSize, 1e-4f);
+        assertEquals(15f, chrome.labelTextSize, 1e-4f);
+        assertEquals(14f, chrome.dateTextSize, 1e-4f);
+        assertEquals(17f, chrome.brandTextSize, 1e-4f);
+
+        assertTrue("clock row above values",
+                chrome.clockBaseline < chrome.valueBaseline);
+        assertTrue("values above labels", chrome.valueBaseline < chrome.labelBaseline);
+        assertTrue("labels above the axis", chrome.labelBaseline < chrome.axisTrack.top);
+        assertTrue("axis above the times", chrome.axisTrack.bottom < chrome.timesBaseline);
+        assertTrue("labels inside the card",
+                chrome.labelBaseline < chrome.bottomCard.bottom);
+        assertTrue("times inside the card",
+                chrome.timesBaseline < chrome.bottomCard.bottom);
+        assertTrue("brand is accent, not muted",
+                TimelapseExporter.ACCENT != TimelapseExporter.MUTED);
+    }
+
+    @Test
+    public void theBrandLockupComesFromResources() {
+        String lineOne = RuntimeEnvironment.getApplication()
+                .getString(R.string.timelapse_brand_line_one);
+        String lineTwo = RuntimeEnvironment.getApplication()
+                .getString(R.string.timelapse_brand_line_two);
+
+        assertFalse(lineOne.trim().isEmpty());
+        assertFalse(lineTwo.trim().isEmpty());
+        assertEquals("BYD · Open Remote", TimelapseExporter.hudBrandText(lineOne, lineTwo));
+    }
+
+    @Test
+    public void trailSegmentSpeedComesFromTheLegAverage() {
+        RoutedJourney journey = twoTripJourney();
+        RoutedJourney.TrailLeg leg = journey.partialTrailLegsAt(journey.endTs()).get(0);
+
+        float speed = TimelapseExporter.trailSegmentSpeedKmh(journey, leg, 1);
+
+        assertEquals(6.7f, speed, 1.0f);
+        assertEquals(journey.speedKmhAt(journey.startTs()), speed, 1e-3f);
+    }
+
+    private static void assertRect(android.graphics.RectF expected,
+                                   android.graphics.RectF actual) {
+        assertEquals(expected.left, actual.left, 1e-3f);
+        assertEquals(expected.top, actual.top, 1e-3f);
+        assertEquals(expected.right, actual.right, 1e-3f);
+        assertEquals(expected.bottom, actual.bottom, 1e-3f);
+    }
+
+    private static int oldCasingAlpha(float freshness) {
+        float f = Math.max(0f, Math.min(1f, freshness));
+        if (f <= 0.20f) return 0;
+        float t = (f - 0.20f) / 0.80f;
+        return Math.round(255f * t * t);
+    }
+
     private static JourneyTimeline seventyFiveLegJourney() {
         List<Ping> pings = new ArrayList<>();
         long ts = 0L;

@@ -72,6 +72,11 @@
             android:label="@string/journeys_title" />
 
         <activity
+            android:name=".ui.ChargingActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
             android:name=".ui.TimelapseActivity"
             android:exported="false"
             android:label="@string/timelapse_title" />

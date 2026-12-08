@@ -9,7 +9,6 @@ import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
 import com.bydwatch.companion.lab.CarWebActivity;
-import com.bydwatch.companion.lab.CarWebPrefs;
 import com.google.android.material.navigation.NavigationView;
 
 import org.junit.After;
@@ -41,12 +40,17 @@ public class AdvancedEntryTest {
     }
 
     private static void seedRepository() {
+        seedRepository(false);
+    }
+
+    private static void seedRepository(boolean showOverdriveMenu) {
         BydRepositoryTest.InMemoryConfigStore store = new BydRepositoryTest.InMemoryConfigStore();
         store.setUsername("test@byd.id");
         store.setPassword("ValidPass123");
         store.setPin("123456");
         store.setRegion("id");
         store.setVin("VIN_TEST");
+        store.setShowOverdriveMenu(showOverdriveMenu);
         BydRepositoryTest.FakeBydGateway gateway = new BydRepositoryTest.FakeBydGateway();
         BydRepository repository = new BydRepository(gateway, store);
         BydWatchApp.setTestDependencies(store, gateway, repository);
@@ -54,9 +58,7 @@ public class AdvancedEntryTest {
 
     @Test
     public void drawerShowsOverdriveAndOpensActivity() {
-        CarWebPrefs.reset(context());
-        CarWebPrefs.setShowOverdrive(context(), true);
-        seedRepository();
+        seedRepository(true);
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         NavigationView nav = activity.findViewById(R.id.navView);
@@ -74,7 +76,6 @@ public class AdvancedEntryTest {
 
     @Test
     public void freshInstallHidesOverdriveButShowsAdvanced() {
-        CarWebPrefs.reset(context());
         seedRepository();
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
@@ -86,9 +87,7 @@ public class AdvancedEntryTest {
 
     @Test
     public void enablingOverdriveShowsIt() {
-        CarWebPrefs.reset(context());
-        CarWebPrefs.setShowOverdrive(context(), true);
-        seedRepository();
+        seedRepository(true);
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         NavigationView nav = activity.findViewById(R.id.navView);

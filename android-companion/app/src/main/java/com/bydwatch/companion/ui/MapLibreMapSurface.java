@@ -20,6 +20,7 @@ import org.maplibre.android.annotations.MarkerOptions;
 import org.maplibre.android.annotations.Polyline;
 import org.maplibre.android.annotations.PolylineOptions;
 import org.maplibre.android.camera.CameraPosition;
+import org.maplibre.android.camera.CameraUpdate;
 import org.maplibre.android.camera.CameraUpdateFactory;
 import org.maplibre.android.geometry.LatLng;
 import org.maplibre.android.geometry.LatLngBounds;
@@ -124,6 +125,12 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
     private int padTop;
     private int padRight;
     private int padBottom;
+    private int appliedPadLeft = -1;
+    private int appliedPadTop = -1;
+    private int appliedPadRight = -1;
+    private int appliedPadBottom = -1;
+    private boolean paddingReady;
+    private boolean hasCompletedFirstFit;
 
     public MapLibreMapSurface(MapView view) {
         this.view = view;
@@ -159,6 +166,15 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     @Override
     public void init() {
+        view.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                        oldLeft, oldTop, oldRight, oldBottom) -> {
+            applyPadding();
+            retryPendingFit();
+        });
+        view.addOnDidFinishRenderingFrameListener((fully, frameTime, frameRate) -> {
+            applyPadding();
+            retryPendingFit();
+        });
         view.getMapAsync(this::onMapReady);
     }
 
@@ -170,16 +186,13 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
         // The app supplies its own double-tap-drag gesture (MapGestures); the built-in one would fight it.
         ready.getUiSettings().setDoubleTapGesturesEnabled(false);
         applyNonInteractiveUi();
+        applyPadding();
         ready.setStyle(new Style.Builder().fromUri(STYLE_URL), style -> {
             initTrailLayers(style);
             styleLoaded = true;
+            applyPadding();
             redraw();
-            if (pendingFit != null) {
-                List<Point> points = pendingFit;
-                double zoom = pendingFitZoom;
-                pendingFit = null;
-                fitInternal(points, zoom);
-            }
+            retryPendingFit();
         });
     }
 
@@ -480,20 +493,17 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     private void fitInternal(List<Point> points, double singlePointZoom) {
         if (points == null || points.isEmpty()) return;
-        if (map == null || !styleLoaded) {
+        if (!fitReady()) {
             pendingFit = new ArrayList<>(points);
             pendingFitZoom = singlePointZoom;
             return;
         }
+        pendingFit = null;
+
         if (points.size() == 1) {
             Point only = points.get(0);
-            map.animateCamera(CameraUpdateFactory.newCameraPosition(new CameraPosition.Builder()
-                    .target(new LatLng(only.lat, only.lng))
-                    .zoom(Math.max(0d, singlePointZoom))
-                    .padding(0d, 0d, 0d, 0d)
-                    .bearing(0d)
-                    .tilt(0d)
-                    .build()));
+            applyCamera(CameraUpdateFactory.newLatLngZoom(
+                    new LatLng(only.lat, only.lng), Math.max(0d, singlePointZoom)));
             return;
         }
         LatLngBounds.Builder bounds = new LatLngBounds.Builder();
@@ -502,24 +512,61 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
         }
         LatLngBounds built = bounds.build();
         int[] safePad = clampPadding(padLeft, padTop, padRight, padBottom,
-                view.getWidth(), view.getHeight(), Math.round(dp(64f)));
-        if (view.getWidth() > 0 && view.getHeight() > 0) {
-            CameraPosition fitted = map.getCameraForLatLngBounds(built, safePad);
-            if (fitted != null) {
-                double targetZoom = capRouteZoom(fitted.zoom,
-                        view.getResources().getDisplayMetrics().density);
-                map.animateCamera(CameraUpdateFactory.newCameraPosition(
-                        new CameraPosition.Builder(fitted)
-                                .zoom(targetZoom)
-                                .padding(0d, 0d, 0d, 0d)
-                                .bearing(0d)
-                                .tilt(0d)
-                                .build()));
-                return;
-            }
+                effectiveWidthPx(), effectiveHeightPx(), Math.round(dp(64f)));
+        CameraPosition fitted = map.getCameraForLatLngBounds(built, safePad);
+        if (fitted != null) {
+            double targetZoom = capRouteZoom(fitted.zoom,
+                    view.getResources().getDisplayMetrics().density);
+            applyCamera(CameraUpdateFactory.newCameraPosition(
+                    new CameraPosition.Builder(fitted)
+                            .zoom(targetZoom)
+                            .bearing(0d)
+                            .tilt(0d)
+                            .build()));
+            return;
         }
-        map.animateCamera(CameraUpdateFactory.newLatLngBounds(built,
+        applyCamera(CameraUpdateFactory.newLatLngBounds(built,
                 safePad[0], safePad[1], safePad[2], safePad[3]));
+    }
+
+    private void applyCamera(CameraUpdate update) {
+        if (!hasCompletedFirstFit) {
+            map.moveCamera(update);
+            hasCompletedFirstFit = true;
+        } else {
+            map.animateCamera(update);
+        }
+    }
+
+    private boolean fitReady() {
+        return fitReady(map != null, styleLoaded, paddingReady,
+                effectiveWidthPx(), effectiveHeightPx());
+    }
+
+    static boolean fitReady(boolean hasMap, boolean styleLoaded, boolean paddingReady,
+                            int effectiveWidthPx, int effectiveHeightPx) {
+        return hasMap && styleLoaded && paddingReady
+                && effectiveWidthPx > 0 && effectiveHeightPx > 0;
+    }
+
+    private int effectiveWidthPx() {
+        int viewWidth = view.getWidth();
+        float mapWidth = map != null ? map.getWidth() : viewWidth;
+        return Math.min(viewWidth, Math.round(mapWidth));
+    }
+
+    private int effectiveHeightPx() {
+        int viewHeight = view.getHeight();
+        float mapHeight = map != null ? map.getHeight() : viewHeight;
+        return Math.min(viewHeight, Math.round(mapHeight));
+    }
+
+    private void retryPendingFit() {
+        if (pendingFit == null || !fitReady()) return;
+        List<Point> points = pendingFit;
+        double zoom = pendingFitZoom;
+        pendingFit = null;
+        fitInternal(points, zoom);
     }
 
     /**
@@ -557,8 +604,10 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
     public void centerOn(double lat, double lng) {
         if (map == null || !styleLoaded) return;
         try {
-            map.setCameraPosition(new CameraPosition.Builder(map.getCameraPosition())
+            CameraPosition current = map.getCameraPosition();
+            map.setCameraPosition(new CameraPosition.Builder(current)
                     .target(new LatLng(lat, lng))
+                    .zoom(locateZoom(current.zoom))
                     .build());
         } catch (RuntimeException notReady) {
             LocationStore.diag("[map] centerOn failed: " + notReady);
@@ -567,22 +616,60 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     @Override
     public void setViewportPadding(int left, int top, int right, int bottom) {
-        padLeft = Math.max(0, left);
-        padTop = Math.max(0, top);
-        padRight = Math.max(0, right);
-        padBottom = Math.max(0, bottom);
+        int l = Math.max(0, left);
+        int t = Math.max(0, top);
+        int r = Math.max(0, right);
+        int b = Math.max(0, bottom);
+        if (paddingReady && l == padLeft && t == padTop && r == padRight && b == padBottom) {
+            return;
+        }
+        padLeft = l;
+        padTop = t;
+        padRight = r;
+        padBottom = b;
+        applyPadding();
+    }
+
+    /** Applies the stored padding to the map so every later camera move keeps the strip. */
+    private void applyPadding() {
+        if (map == null) return;
+        int width = effectiveWidthPx();
+        int height = effectiveHeightPx();
+        if (width <= 0 || height <= 0) return;
+        if (paddingReady
+                && padLeft == appliedPadLeft && padTop == appliedPadTop
+                && padRight == appliedPadRight && padBottom == appliedPadBottom) {
+            return;
+        }
+        try {
+            map.setPadding(padLeft, padTop, padRight, padBottom);
+        } catch (RuntimeException notReady) {
+            LocationStore.diag("[map] setPadding failed: " + notReady);
+            return;
+        }
+        appliedPadLeft = padLeft;
+        appliedPadTop = padTop;
+        appliedPadRight = padRight;
+        appliedPadBottom = padBottom;
+        paddingReady = true;
+        retryPendingFit();
     }
 
     @Override
     public void animateTo(double lat, double lng) {
         if (map == null || !styleLoaded) return;
         try {
-            // Never zoom *out* to find the car: keep whatever the user had if it is already close.
-            double target = Math.max(map.getCameraPosition().zoom, 15.5d);
+            // Locate is a pan: keep a zoomed-out view, but never tighten closer than 15.
+            double target = locateZoom(map.getCameraPosition().zoom);
             map.animateCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(lat, lng), target), 900);
         } catch (RuntimeException notReady) {
             LocationStore.diag("[map] animateTo failed: " + notReady);
         }
+    }
+
+    static double locateZoom(double currentZoom) {
+        if (currentZoom <= 0d) return MapSurface.LOCATE_ZOOM;
+        return Math.min(currentZoom, MapSurface.LOCATE_ZOOM);
     }
 
     /**

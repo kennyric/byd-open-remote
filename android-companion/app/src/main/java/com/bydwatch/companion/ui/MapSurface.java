@@ -25,6 +25,9 @@ public interface MapSurface {
     /** Area-identifying zoom for the full map when it opens on a single point. */
     double CONTEXT_ZOOM = 14.5d;
 
+    /** Locate/refresh zoom ceiling: pan to the car without tightening closer than this. */
+    double LOCATE_ZOOM = 15.0d;
+
     /** Debug zoom strip bounds and step. */
     float DEBUG_ZOOM_MIN = 10.0f;
     float DEBUG_ZOOM_MAX = 19.0f;
@@ -101,10 +104,10 @@ public interface MapSurface {
      */
     void fitFocus(List<Point> points, double zoom);
 
-    /** Glides the camera to a point at street zoom, however far the user has panned away. */
+    /** Glides the camera to a point, clamping zoom to at most {@link #LOCATE_ZOOM}. */
     void animateTo(double lat, double lng);
 
-    /** Puts the point under the camera immediately, keeping the current zoom — the follow-cam. */
+    /** Puts the point under the camera immediately, clamping zoom to at most {@link #LOCATE_ZOOM}. */
     void centerOn(double lat, double lng);
 
     /**

@@ -29,7 +29,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="@dimen/screen_padding">
 
             <!-- App bar: page identity only; the car lives in the vehicle carousel below -->
             <LinearLayout
@@ -147,49 +147,12 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Swipeable vehicle card: one page per car, peek + dots for multi-car -->
-        <LinearLayout
+        <!-- Shared swipeable vehicle carousel: one page per car, peek + dots for multi-car -->
+        <com.bydwatch.companion.ui.VehicleCarouselView
             android:id="@+id/layoutVehicleCarousel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:orientation="vertical">
-
-            <HorizontalScrollView
-                android:id="@+id/scrollVehicle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fillViewport="true"
-                android:overScrollMode="never"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/layoutVehicleCards"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
-
-            <LinearLayout
-                android:id="@+id/layoutVehicleDots"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/tvVehicleSwipeHint"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center"
-                android:text="@string/vehicle_swipe_hint"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:textSize="10sp"
-                android:visibility="gone" />
-        </LinearLayout>
+            android:layout_marginBottom="@dimen/card_gap_compact" />
 
         <!-- Card 1: Vehicle Status & Remote Controls -->
         <com.google.android.material.card.MaterialCardView
@@ -197,7 +160,7 @@
             style="@style/Widget.BydWatch.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp">
+            android:layout_marginBottom="@dimen/card_gap">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -379,6 +342,43 @@
                                 android:textStyle="bold"
                                 android:visibility="gone" />
                         </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/rowChargingSchedule"
+                    style="@style/Widget.Material3.CardView.Filled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                    app:cardCornerRadius="18dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/charging_schedule_row"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="›"
+                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textSize="22sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -1171,7 +1171,7 @@
             style="@style/Widget.BydWatch.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="@dimen/card_gap"
             android:visibility="gone">
 
             <LinearLayout
@@ -1285,7 +1285,7 @@
             style="@style/Widget.BydWatch.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="@dimen/card_gap"
             android:visibility="gone">
 
             <LinearLayout
@@ -1690,7 +1690,7 @@
             style="@style/Widget.BydWatch.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="@dimen/card_gap"
             android:visibility="gone">
 
             <LinearLayout
@@ -1774,7 +1774,7 @@
             style="@style/Widget.BydWatch.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="@dimen/card_gap"
             android:visibility="gone">
 
             <LinearLayout

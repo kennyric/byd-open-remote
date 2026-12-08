@@ -1,6 +1,7 @@
 package com.bydwatch.companion.ui;
 
 import android.Manifest;
+import android.app.Dialog;
 import android.content.ContentValues;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -18,8 +19,11 @@ import android.provider.MediaStore;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -33,6 +37,7 @@ import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.content.FileProvider;
 
 import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.LocationStore;
@@ -42,9 +47,12 @@ import com.bydwatch.companion.data.RouteResolver;
 import com.bydwatch.companion.model.JourneyTimeline;
 import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.RoutedJourney;
+import com.bydwatch.companion.model.UnitPreferences;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import org.maplibre.android.maps.MapView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -150,6 +158,11 @@ public class TimelapseActivity extends AppCompatActivity {
                 baseMarginPx + extraX, baseMarginPx};
     }
 
+    /** Preview bottom inset: the control sheet plus a small margin. No card term. */
+    static int previewBottomPadding(int sheetHeightPx, int marginPx) {
+        return Math.max(0, sheetHeightPx) + Math.max(0, marginPx);
+    }
+
     private MapSurface surface;
     private MapView mapView;
     private JourneyTimeline timeline;
@@ -160,6 +173,7 @@ public class TimelapseActivity extends AppCompatActivity {
 
     private long sinceTs;
     private long untilTs;
+    private String vin;
     private final AtomicInteger loadGeneration = new AtomicInteger();
 
     private RouteResolver routeResolver;
@@ -197,10 +211,23 @@ public class TimelapseActivity extends AppCompatActivity {
         surface.onCreate(savedInstanceState);
         surface.init();
         mapView.setOnTouchListener(new MapGestures(mapView, surface));
+        View sheet = findViewById(R.id.timelapseSheet);
+        if (sheet != null) {
+            sheet.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                             oldLeft, oldTop, oldRight, oldBottom) ->
+                    applyViewportPadding());
+        }
+        mapView.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                           oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                applyViewportPadding();
+            }
+        });
 
         findViewById(R.id.btnTimelapseBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnTimelapsePlay).setOnClickListener(v -> togglePlay());
         findViewById(R.id.btnTimelapseExport).setOnClickListener(v -> export());
+        findViewById(R.id.btnTimelapseMenu).setOnClickListener(this::showTimelapseMenu);
         bindPreviewSpeedRow();
 
         long now = System.currentTimeMillis() / 1000L;
@@ -243,8 +270,8 @@ public class TimelapseActivity extends AppCompatActivity {
         if (sheet == null || topBar == null) return;
         sheet.post(() -> {
             if (isFinishing() || isDestroyed()) return;
-            surface.setViewportPadding(dp(20), topBar.getHeight() + dp(26), dp(20),
-                    sheet.getHeight() + dp(12));
+            int bottom = previewBottomPadding(sheet.getHeight(), dp(12));
+            surface.setViewportPadding(dp(20), topBar.getHeight() + dp(26), dp(20), bottom);
             if (routePoints != null) surface.fit(routePoints);
         });
     }
@@ -263,6 +290,7 @@ public class TimelapseActivity extends AppCompatActivity {
         } catch (Throwable ignored) {
             // No keystore yet: nothing to play.
         }
+        this.vin = vin;
         final String vehicle = vin;
         final LocationStore store = LocationStore.get(this);
         final long since = sinceTs;
@@ -444,11 +472,16 @@ public class TimelapseActivity extends AppCompatActivity {
     }
 
     private void showStats(JourneyTimeline built) {
-        ((TextView) findViewById(R.id.tvTimelapseStats)).setText(getString(
-                R.string.timelapse_stats_fmt,
+        ((TextView) findViewById(R.id.tvTimelapseStats)).setText(formatStats(this,
                 Math.round(built.distanceMeters() / 1000d),
                 Math.round(built.activeDurationSeconds() / 60d),
                 built.legCount()));
+    }
+
+    static String formatStats(Context context, long km, long minutes, int legs) {
+        String legText = context.getResources().getQuantityString(
+                R.plurals.timelapse_legs, legs, legs);
+        return context.getString(R.string.timelapse_stats_fmt, km, minutes, legText);
     }
 
     private void bindJourney(JourneyTimeline built, RoutedJourney routed) {
@@ -470,8 +503,7 @@ public class TimelapseActivity extends AppCompatActivity {
         routePoints = polyline;
         surface.fit(polyline);
 
-        ((TextView) findViewById(R.id.tvTimelapseStats)).setText(getString(
-                R.string.timelapse_stats_fmt,
+        ((TextView) findViewById(R.id.tvTimelapseStats)).setText(formatStats(this,
                 Math.round(routed.distanceMeters() / 1000d),
                 Math.round(routed.activeDurationSeconds() / 60d),
                 built.legCount()));
@@ -677,6 +709,223 @@ public class TimelapseActivity extends AppCompatActivity {
         });
     }
 
+    private void showTimelapseMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        android.view.MenuItem tripItem =
+                popup.getMenu().add(R.string.timelapse_export_trip_data);
+        android.view.MenuItem offsetsItem = BuildConfig.DEBUG
+                ? popup.getMenu().add(R.string.timelapse_overlay_offsets)
+                : null;
+        popup.setOnMenuItemClickListener(item -> {
+            if (offsetsItem != null && item == offsetsItem) {
+                showOverlayOffsetsDialog();
+            } else {
+                exportTripData();
+            }
+            return true;
+        });
+        popup.show();
+    }
+
+    /** Debug-only measuring sheet for the video overlay offsets. */
+    private void showOverlayOffsetsDialog() {
+        ConfigStore store = configStoreOrNull();
+        if (store == null) return;
+
+        Dialog dialog = new Dialog(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.overlay_offsets_title);
+        title.setTextSize(20f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        root.addView(title);
+
+        final int[] values = {
+                store.getOverlayOffsetTop(),
+                store.getOverlayOffsetBottom(),
+                store.getOverlayOffsetRight()};
+        final TextView[] valueViews = new TextView[3];
+
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        String[] presets = {
+                ConfigStore.OVERLAY_PRESET_NONE, ConfigStore.OVERLAY_PRESET_STORY,
+                ConfigStore.OVERLAY_PRESET_REELS, ConfigStore.OVERLAY_PRESET_TIKTOK,
+                ConfigStore.OVERLAY_PRESET_SHORTS, ConfigStore.OVERLAY_PRESET_CUSTOM};
+        int[] chipLabels = {
+                R.string.overlay_offsets_none, R.string.overlay_offsets_story,
+                R.string.overlay_offsets_reels, R.string.overlay_offsets_tiktok,
+                R.string.overlay_offsets_shorts, R.string.overlay_offsets_custom};
+        for (int i = 0; i < presets.length; i++) {
+            final String preset = presets[i];
+            Button chip = new Button(this);
+            chip.setText(chipLabels[i]);
+            chip.setAllCaps(false);
+            chip.setOnClickListener(v -> {
+                if (ConfigStore.OVERLAY_PRESET_CUSTOM.equals(preset)) {
+                    store.setOverlayOffsetPreset(ConfigStore.OVERLAY_PRESET_CUSTOM);
+                } else {
+                    TimelapseExporter.applyOverlayPreset(store, preset);
+                }
+                syncOffsetViews(store, values, valueViews);
+            });
+            chips.addView(chip);
+        }
+        scroller.addView(chips);
+        root.addView(scroller);
+
+        addOffsetStepper(root, R.string.overlay_offsets_lift, 1, store, values, valueViews,
+                0);
+        if (BuildConfig.DEBUG) {
+            addOffsetStepper(root, R.string.overlay_offsets_nudge_up, 0, store, values,
+                    valueViews, R.string.overlay_offsets_debug_only);
+            addOffsetStepper(root, R.string.overlay_offsets_pull_in_right, 2, store, values,
+                    valueViews, R.string.overlay_offsets_debug_only);
+        }
+
+        Button reset = new Button(this);
+        reset.setText(R.string.overlay_offsets_reset);
+        reset.setOnClickListener(v -> {
+            String preset = store.getOverlayOffsetPreset();
+            if (ConfigStore.OVERLAY_PRESET_CUSTOM.equals(preset)) {
+                preset = ConfigStore.OVERLAY_PRESET_NONE;
+            }
+            TimelapseExporter.applyOverlayPreset(store, preset);
+            syncOffsetViews(store, values, valueViews);
+        });
+        root.addView(reset);
+
+        dialog.setContentView(root);
+        dialog.show();
+    }
+
+    private void addOffsetStepper(LinearLayout parent, int labelRes, int index,
+                                  ConfigStore store, int[] values, TextView[] valueViews,
+                                  int captionRes) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+
+        TextView label = new TextView(this);
+        label.setText(labelRes);
+        label.setTextSize(14f);
+        label.setTypeface(null, android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(label);
+
+        Button minus = new Button(this);
+        minus.setText("−");
+        minus.setOnClickListener(v -> stepOffset(store, values, valueViews, index, -4));
+        row.addView(minus);
+
+        TextView value = new TextView(this);
+        value.setText(String.valueOf(values[index]));
+        value.setTextSize(18f);
+        value.setPadding(dp(12), 0, dp(12), 0);
+        valueViews[index] = value;
+        row.addView(value);
+
+        Button plus = new Button(this);
+        plus.setText("+");
+        plus.setOnClickListener(v -> stepOffset(store, values, valueViews, index, 4));
+        row.addView(plus);
+
+        parent.addView(row);
+        if (captionRes != 0) {
+            TextView caption = new TextView(this);
+            caption.setText(captionRes);
+            caption.setTextSize(11f);
+            caption.setPadding(dp(2), 0, 0, dp(4));
+            parent.addView(caption);
+        }
+    }
+
+    private void stepOffset(ConfigStore store, int[] values, TextView[] valueViews,
+                            int index, int delta) {
+        values[index] = ConfigStore.stepOverlayOffset(values[index], delta);
+        if (index == 0) {
+            store.setOverlayOffsetTop(values[0]);
+            store.setOverlayOffsetPreset(ConfigStore.OVERLAY_PRESET_CUSTOM);
+        } else if (index == 2) {
+            store.setOverlayOffsetRight(values[2]);
+            store.setOverlayOffsetPreset(ConfigStore.OVERLAY_PRESET_CUSTOM);
+        } else {
+            TimelapseExporter.setOverlayBottomOffset(store, values[1]);
+        }
+        if (valueViews[index] != null) {
+            valueViews[index].setText(String.valueOf(values[index]));
+        }
+    }
+
+    private void syncOffsetViews(ConfigStore store, int[] values, TextView[] valueViews) {
+        values[0] = store.getOverlayOffsetTop();
+        values[1] = store.getOverlayOffsetBottom();
+        values[2] = store.getOverlayOffsetRight();
+        for (int i = 0; i < valueViews.length; i++) {
+            if (valueViews[i] != null) valueViews[i].setText(String.valueOf(values[i]));
+        }
+    }
+
+    /** Diagnostic JSON for the current trip: raw rows, derived points/legs, HUD SOC samples. */
+    private void exportTripData() {
+        if (timeline == null || timeline.size() < 2) {
+            Toast.makeText(this, R.string.timelapse_empty_title, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        RoutedJourney routed = journey != null ? journey : RoutedJourney.of(timeline, null);
+        if (routed.isEmpty()) {
+            Toast.makeText(this, R.string.timelapse_empty_title, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final JourneyTimeline exportTimeline = timeline;
+        final RoutedJourney exportJourney = routed;
+        final String exportVin = vin;
+        final long since = sinceTs;
+        final long until = untilTs;
+        final int duration = exportSeconds;
+        new Thread(() -> {
+            try {
+                LocationStore store = LocationStore.get(this);
+                JSONArray raw = store != null
+                        ? store.exportTripPingsJson(exportVin, since, until)
+                        : new JSONArray();
+                JSONObject json = TripDataExporter.build(exportVin, since, until, duration,
+                        exportTimeline, exportJourney, raw);
+                File file = TripDataExporter.write(this, json, exportJourney.startTs());
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    shareTripFile(file);
+                });
+            } catch (Throwable failure) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(this, R.string.timelapse_export_trip_failed,
+                            Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "byd-trip-export").start();
+    }
+
+    private void shareTripFile(File file) {
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND)
+                    .setType("application/json")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send,
+                    getString(R.string.timelapse_export_trip_data)));
+        } catch (Throwable failure) {
+            Toast.makeText(this, R.string.timelapse_export_trip_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
     /** Typed export length, or null when it is blank, unparsable, or outside 5..120 seconds. */
     @Nullable
     static Integer parseCustomExportSeconds(@Nullable String raw) {
@@ -741,7 +990,11 @@ public class TimelapseActivity extends AppCompatActivity {
             return;
         }
 
-        double[] region = TimelapseExporter.exportRegionBounds(points);
+        ConfigStore overlayStore = configStoreOrNull();
+        double[] region = TimelapseExporter.exportRegionBounds(points,
+                overlayStore != null ? overlayStore.getOverlayOffsetTop() : 0,
+                overlayStore != null ? overlayStore.getOverlayOffsetBottom() : 0,
+                overlayStore != null ? overlayStore.getOverlayOffsetRight() : 0);
         surface.setOverlaysVisible(false);
 
         // Exactly one of the snapshot callback and the timeout may win.
@@ -807,8 +1060,12 @@ public class TimelapseActivity extends AppCompatActivity {
                 RoutedJourney forVideo = journey != null
                         ? journey
                         : RoutedJourney.of(timeline, null);
+                ConfigStore store = configStoreOrNull();
+                String distanceUnit = store != null
+                        ? store.getDistanceUnit()
+                        : UnitPreferences.DIST_KM;
                 TimelapseExporter.export(this, bitmap, bounds, forVideo, durationSeconds, out,
-                        showBranding, exportProgress);
+                        showBranding, distanceUnit, store, exportProgress);
                 runOnUiThread(() -> {
                     finishExport(true);
                     showExportResult(out);

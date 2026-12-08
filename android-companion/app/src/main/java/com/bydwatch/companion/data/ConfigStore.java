@@ -151,6 +151,48 @@ public interface ConfigStore {
     default String getPressureUnit() { return UnitPreferences.PRES_KPA; }
     default void setPressureUnit(String unit) {}
 
+    // Journey-video overlay offsets, in 720x1280 base pixels.
+    int MAX_OVERLAY_OFFSET = 400;
+    int DEFAULT_OVERLAY_OFFSET_TOP = 0;
+    int OVERLAY_OFFSET_STEP = 4;
+    String OVERLAY_PRESET_NONE = "none";
+    String OVERLAY_PRESET_STORY = "story";
+    String OVERLAY_PRESET_REELS = "reels";
+    String OVERLAY_PRESET_TIKTOK = "tiktok";
+    String OVERLAY_PRESET_SHORTS = "shorts";
+    String OVERLAY_PRESET_CUSTOM = "custom";
+
+    default int getOverlayOffsetTop() { return DEFAULT_OVERLAY_OFFSET_TOP; }
+    default void setOverlayOffsetTop(int px) {}
+    default int getOverlayOffsetBottom() { return 0; }
+    default void setOverlayOffsetBottom(int px) {}
+    default int getOverlayOffsetRight() { return 0; }
+    default void setOverlayOffsetRight(int px) {}
+    default String getOverlayOffsetPreset() { return OVERLAY_PRESET_NONE; }
+    default void setOverlayOffsetPreset(String preset) {}
+
+    static int clampOverlayOffset(int px) {
+        return Math.max(0, Math.min(MAX_OVERLAY_OFFSET, px));
+    }
+
+    static int stepOverlayOffset(int current, int delta) {
+        return clampOverlayOffset(current + delta);
+    }
+
+    static String normalizeOverlayPreset(String preset) {
+        if (preset == null) return OVERLAY_PRESET_NONE;
+        String clean = preset.trim();
+        if (OVERLAY_PRESET_STORY.equals(clean)
+                || OVERLAY_PRESET_REELS.equals(clean)
+                || OVERLAY_PRESET_TIKTOK.equals(clean)
+                || OVERLAY_PRESET_SHORTS.equals(clean)
+                || OVERLAY_PRESET_CUSTOM.equals(clean)
+                || OVERLAY_PRESET_NONE.equals(clean)) {
+            return clean;
+        }
+        return OVERLAY_PRESET_CUSTOM;
+    }
+
     default String getWatchTarget() { return "dev"; }
     default void setWatchTarget(String target) {}
 
@@ -224,6 +266,12 @@ public interface ConfigStore {
     /** Mini map preview on the Controls page; on by default. */
     default boolean isMiniMapEnabled() { return true; }
     default void setMiniMapEnabled(boolean enabled) {}
+
+    /** Drawer shortcuts are hidden by default so the menu stays short. */
+    default boolean isShowWatchBridgeMenu() { return false; }
+    default void setShowWatchBridgeMenu(boolean show) {}
+    default boolean isShowOverdriveMenu() { return false; }
+    default void setShowOverdriveMenu(boolean show) {}
 
     /** Debug-only preview zoom override; 0 means use the shipped constant. Inert in release. */
     default float getDebugPreviewZoom() { return 0f; }

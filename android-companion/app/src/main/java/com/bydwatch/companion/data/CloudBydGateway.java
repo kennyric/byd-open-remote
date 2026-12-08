@@ -133,6 +133,19 @@ public class CloudBydGateway implements BydGateway {
         return client;
     }
 
+    @Override
+    public JSONObject fetchSmartChargingStatus(String vin) throws Exception {
+        return getClient().fetchSmartChargingStatus(vin);
+    }
+
+    @Override
+    public boolean saveChargingSchedule(String vin, String startChargeTime,
+                                        String endChargeTime, String chargeWay,
+                                        boolean enabled) throws Exception {
+        return getClient().saveChargingSchedule(vin, startChargeTime, endChargeTime,
+                chargeWay, enabled);
+    }
+
     public synchronized BydCloudConfig getConfig() {
         return config;
     }
