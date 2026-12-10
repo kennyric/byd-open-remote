@@ -265,17 +265,11 @@ Android Auto only lists media apps it believes were installed through Play. A si
 may hide the climate panel because of it — the app shows a notice on the main screen and under
 **Advanced settings → Android Auto** whenever it detects a non-Play install.
 
-- **Why it happens:** the host asks the package manager for the installer. If it is not
-  `com.android.vending`, Android Auto treats the app as not coming from Play and may keep it out of
-  the media source list.
-- **Install with KingInstaller:** KingInstaller attributes the install to Play, so the host sees a
-  Play installer package.
-- **Verify the APK:** compare the downloaded APK's SHA-256 with the checksum in the release notes
-  before installing.
-- **Caveat:** KingInstaller needs install privileges, which makes it a third-party tool you must
-  trust. Only use a copy you obtained from a source you trust.
-- **No workaround needed with Play:** distributing through Play internal testing (or any Play track)
-  removes the problem entirely, because the installer is Play itself.
+Step-by-step instructions (KingInstaller, SHA-256 verification, and the trust caveat) live in one
+authoritative place: **[Android Auto install guide](https://gist.github.com/kennyric/0a31fa9f94f4872b69f6fa17c511715e)**.
+
+Distributing through Play internal testing (or any Play track) removes the problem entirely,
+because the installer is Play itself.
 
 ---
 

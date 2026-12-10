@@ -22,7 +22,7 @@ import com.bydwatch.companion.data.InstallAttribution;
 public final class AndroidAutoAttributionView extends FrameLayout {
 
     static final String GUIDE_URL =
-            "https://github.com/kennyric/byd-open-remote/blob/main/README.md#android-auto";
+            "https://gist.github.com/kennyric/0a31fa9f94f4872b69f6fa17c511715e";
 
     private TextView stateView;
     private TextView shortView;
