@@ -36,6 +36,7 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.protocol.WatchResponse;
 import com.bydwatch.companion.ui.MainActivity;
@@ -153,6 +154,11 @@ public final class ClimateMediaService extends MediaBrowserServiceCompat {
                 Log.i(TAG, "play: manual apply");
                 // A play during the debounce window sends now and must not send twice.
                 autoApply.cancel();
+                if (driving()) {
+                    showDrivingBlocked();
+                    publishPlaybackState();
+                    return;
+                }
                 long run = applyGuard.begin();
                 if (!promoteToForeground()) {
                     enqueueWorkFallback();
@@ -239,6 +245,19 @@ public final class ClimateMediaService extends MediaBrowserServiceCompat {
         result.sendResult(Collections.emptyList());
     }
 
+    /** The last location fixes say the car is moving; the cloud would reject OPENAIR with 6042. */
+    private boolean driving() {
+        LocationStore store = LocationStore.get(this);
+        String vin = configStore != null ? configStore.getVin() : null;
+        return store != null && store.isDriving(vin);
+    }
+
+    private void showDrivingBlocked() {
+        Log.i(TAG, "apply blocked: vehicle is driving");
+        applyError = getString(R.string.climate_unavailable_driving);
+        refreshMetadata();
+    }
+
     /** A user skip: update the draft/metadata, promote to foreground, then post the debounce. */
     private void userStep(ClimateTransport.Transport transport) {
         resumeGuard.onUserTransport();
@@ -249,6 +268,12 @@ public final class ClimateMediaService extends MediaBrowserServiceCompat {
         Log.i(TAG, "skip " + transport + ": fan " + before + " -> " + draft.fanLevel());
         if (draft.fanLevel() == before) return;
 
+        autoApply.cancel();
+        if (driving()) {
+            // Keep the draft dirty; the cloud refuses OPENAIR while READY or moving.
+            showDrivingBlocked();
+            return;
+        }
         long run = applyGuard.begin();
         int delayMs = configStore.getMediaApplyDelayMs();
         if (delayMs <= 0) {
@@ -292,6 +317,12 @@ public final class ClimateMediaService extends MediaBrowserServiceCompat {
             return;
         }
         Log.i(TAG, "apply runnable enter (run=" + run + ")");
+        if (driving()) {
+            // The car started moving during the debounce: do not send, drop the foreground.
+            showDrivingBlocked();
+            finishRun(run);
+            return;
+        }
         applyGuard.armWatchdog(run);
 
         ClimateCommand command = ClimateCommand.forApply(draft, repository.getCachedStatus(),
@@ -326,7 +357,10 @@ public final class ClimateMediaService extends MediaBrowserServiceCompat {
             applyError = null;
             Log.i(TAG, "cloud result OK: " + (response.msg.isEmpty() ? "Success" : response.msg));
         } else {
-            applyError = realErrorText(response);
+            String raw = realErrorText(response);
+            applyError = ClimateApplyGate.isDrivingRejection(raw)
+                    ? getString(R.string.climate_unavailable_driving)
+                    : raw;
             Log.w(TAG, "cloud result FAILED: " + applyError);
         }
         refreshMetadata();

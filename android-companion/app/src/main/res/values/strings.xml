@@ -860,4 +860,5 @@
     <string name="car_climate_error_title">Climate command failed</string>
     <string name="car_climate_error_fallback">The car did not confirm the climate command.</string>
     <string name="car_climate_dismiss">OK</string>
+    <string name="climate_unavailable_driving">A/C control unavailable while driving</string>
 </resources>

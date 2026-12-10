@@ -860,4 +860,5 @@
     <string name="car_climate_error_title">Perintah iklim gagal</string>
     <string name="car_climate_error_fallback">Mobil tidak mengonfirmasi perintah iklim.</string>
     <string name="car_climate_dismiss">OK</string>
+    <string name="climate_unavailable_driving">Kontrol AC tidak tersedia saat berkendara</string>
 </resources>
