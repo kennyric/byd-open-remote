@@ -21,6 +21,7 @@ import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.data.InstallAttribution;
 import com.bydwatch.companion.data.VehicleStatusBroadcaster;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
@@ -54,6 +55,8 @@ public class AdvancedActivity extends AppCompatActivity {
     private EditText etSessionTtl;
     private EditText etBatteryCapacity;
     private EditText etMediaApplyDelay;
+    private TextView tvAdvAndroidAutoState;
+    private TextView tvAdvAndroidAutoGuidance;
     private ConfigStore configStore;
     private int statusGeneration;
 
@@ -117,11 +120,14 @@ public class AdvancedActivity extends AppCompatActivity {
         etSessionTtl = findViewById(R.id.etAdvSessionTtl);
         etBatteryCapacity = findViewById(R.id.etAdvBatteryCapacity);
         etMediaApplyDelay = findViewById(R.id.etAdvMediaApplyDelay);
+        tvAdvAndroidAutoState = findViewById(R.id.tvAdvAndroidAutoState);
+        tvAdvAndroidAutoGuidance = findViewById(R.id.tvAdvAndroidAutoGuidance);
         configStore = resolveConfigStore();
 
         populateMorePages();
         bindListeners();
         loadFromPrefs();
+        updateAndroidAutoSection();
         updatePreview();
     }
 
@@ -129,6 +135,23 @@ public class AdvancedActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         refreshOverdriveStatus();
+    }
+
+    /** The install attribution section is always visible; guidance only when unattributed. */
+    private void updateAndroidAutoSection() {
+        if (tvAdvAndroidAutoState == null) return;
+        InstallAttribution.State state = InstallAttribution.read(this);
+        if (state == InstallAttribution.State.ATTRIBUTED) {
+            tvAdvAndroidAutoState.setText(R.string.advanced_aa_state_attributed);
+        } else if (state == InstallAttribution.State.NOT_ATTRIBUTED) {
+            tvAdvAndroidAutoState.setText(R.string.advanced_aa_state_not_attributed);
+        } else {
+            tvAdvAndroidAutoState.setText(R.string.advanced_aa_state_unknown);
+        }
+        if (tvAdvAndroidAutoGuidance != null) {
+            tvAdvAndroidAutoGuidance.setVisibility(
+                    state == InstallAttribution.State.ATTRIBUTED ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void refreshOverdriveStatus() {

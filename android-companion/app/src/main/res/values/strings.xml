@@ -844,6 +844,17 @@
     <string name="car_climate_fan_label">FAN</string>
     <string name="car_climate_apply">Apply</string>
     <string name="car_media_title">Fan %1$d</string>
+
+    <!-- Android Auto install attribution -->
+    <string name="aa_notice_title">Android Auto may not list this app</string>
+    <string name="aa_notice_body">Android Auto only lists apps it believes came from Play. Reinstall with KingInstaller to attribute this install to Play.</string>
+    <string name="aa_notice_dismiss">Dismiss</string>
+    <string name="aa_notice_advanced">Open advanced settings</string>
+    <string name="advanced_aa_section">Android Auto</string>
+    <string name="advanced_aa_state_attributed">Installed from Play. Android Auto can list this app.</string>
+    <string name="advanced_aa_state_not_attributed">Not installed from Play. Android Auto may not list this app.</string>
+    <string name="advanced_aa_state_unknown">Install source unknown. Android Auto may not list this app.</string>
+    <string name="advanced_aa_guidance">Android Auto only lists apps it believes came from Play.\nKingInstaller attributes the install to Play.\nVerify the SHA-256 from the release notes.\nKingInstaller needs install privileges, so it is a third-party tool you must trust.</string>
     <string name="car_climate_error_title">Climate command failed</string>
     <string name="car_climate_error_fallback">The car did not confirm the climate command.</string>
     <string name="car_climate_dismiss">OK</string>

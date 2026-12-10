@@ -844,6 +844,17 @@
     <string name="car_climate_fan_label">KIPAS</string>
     <string name="car_climate_apply">Terapkan</string>
     <string name="car_media_title">Kipas %1$d</string>
+
+    <!-- Android Auto install attribution -->
+    <string name="aa_notice_title">Android Auto mungkin tidak menampilkan aplikasi ini</string>
+    <string name="aa_notice_body">Android Auto hanya menampilkan aplikasi yang dianggap berasal dari Play. Pasang ulang dengan KingInstaller agar instalasi ini diatribusikan ke Play.</string>
+    <string name="aa_notice_dismiss">Tutup</string>
+    <string name="aa_notice_advanced">Buka pengaturan lanjutan</string>
+    <string name="advanced_aa_section">Android Auto</string>
+    <string name="advanced_aa_state_attributed">Terpasang dari Play. Android Auto dapat menampilkan aplikasi ini.</string>
+    <string name="advanced_aa_state_not_attributed">Tidak terpasang dari Play. Android Auto mungkin tidak menampilkan aplikasi ini.</string>
+    <string name="advanced_aa_state_unknown">Sumber instalasi tidak diketahui. Android Auto mungkin tidak menampilkan aplikasi ini.</string>
+    <string name="advanced_aa_guidance">Android Auto hanya menampilkan aplikasi yang dianggap berasal dari Play.\nKingInstaller mengatribusikan instalasi ke Play.\nVerifikasi SHA-256 dari catatan rilis.\nKingInstaller memerlukan izin pemasangan, jadi ini alat pihak ketiga yang harus Anda percayai.</string>
     <string name="car_climate_error_title">Perintah iklim gagal</string>
     <string name="car_climate_error_fallback">Mobil tidak mengonfirmasi perintah iklim.</string>
     <string name="car_climate_dismiss">OK</string>

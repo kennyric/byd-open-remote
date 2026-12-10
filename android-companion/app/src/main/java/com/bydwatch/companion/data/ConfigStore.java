@@ -77,6 +77,11 @@ public interface ConfigStore {
 
     default void setMediaApplyDelayMs(int delayMs) {}
 
+    /** The one-time Android Auto install attribution card has been closed. */
+    default boolean isAndroidAutoNoticeDismissed() { return false; }
+
+    default void setAndroidAutoNoticeDismissed(boolean dismissed) {}
+
     static int normalizeMediaApplyDelayMs(int delayMs) {
         return Math.max(MIN_MEDIA_APPLY_DELAY_MS,
                 Math.min(MAX_MEDIA_APPLY_DELAY_MS, delayMs));

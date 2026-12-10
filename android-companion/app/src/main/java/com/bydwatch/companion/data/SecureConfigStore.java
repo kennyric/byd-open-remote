@@ -69,6 +69,7 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_DISCLAIMER_ACCEPTED = "byd_disclaimer_accepted";
     private static final String PREF_WIDGET_SYNC_MINUTES = "byd_widget_sync_minutes";
     private static final String PREF_MEDIA_APPLY_DELAY_MS = "byd_media_apply_delay_ms";
+    private static final String PREF_AA_NOTICE_DISMISSED = "byd_aa_notice_dismissed";
     private static final String PREF_DRIVE_TRACKING = "byd_drive_tracking";
     private static final String PREF_DRIVE_INTERVAL = "byd_drive_interval_minutes";
     private static final String PREF_LAST_VEHICLE_ON = "byd_last_vehicle_on";
@@ -759,6 +760,16 @@ public class SecureConfigStore implements ConfigStore {
         prefs.edit()
                 .putInt(PREF_MEDIA_APPLY_DELAY_MS, ConfigStore.normalizeMediaApplyDelayMs(delayMs))
                 .apply();
+    }
+
+    @Override
+    public boolean isAndroidAutoNoticeDismissed() {
+        return prefs.getBoolean(PREF_AA_NOTICE_DISMISSED, false);
+    }
+
+    @Override
+    public void setAndroidAutoNoticeDismissed(boolean dismissed) {
+        prefs.edit().putBoolean(PREF_AA_NOTICE_DISMISSED, dismissed).apply();
     }
 
     @Override

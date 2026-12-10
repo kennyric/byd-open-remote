@@ -64,6 +64,7 @@ import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.DebugLogStore;
 import com.bydwatch.companion.data.DebugStatusInjection;
+import com.bydwatch.companion.data.InstallAttribution;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.lab.AdvancedActivity;
@@ -379,6 +380,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvAboutVersion;
     private TextView tvAppUpdateStatus;
     private View bannerAppUpdate;
+    private View aaAttributionNotice;
     private TextView tvUpdateBannerTitle;
     private Button btnUpdateBannerAction;
     private AppUpdateUiHelper updateUiHelper;
@@ -968,6 +970,22 @@ public class MainActivity extends AppCompatActivity {
         bannerAppUpdate = findViewById(R.id.bannerAppUpdate);
         tvUpdateBannerTitle = findViewById(R.id.tvUpdateBannerTitle);
         btnUpdateBannerAction = findViewById(R.id.btnUpdateBannerAction);
+        aaAttributionNotice = findViewById(R.id.aaAttributionNotice);
+        if (aaAttributionNotice != null) {
+            View aadDismiss = findViewById(R.id.btnAaNoticeDismiss);
+            if (aadDismiss != null) {
+                aadDismiss.setOnClickListener(v -> {
+                    if (configStore != null) configStore.setAndroidAutoNoticeDismissed(true);
+                    aaAttributionNotice.setVisibility(View.GONE);
+                });
+            }
+            View aaAdvanced = findViewById(R.id.btnAaNoticeAdvanced);
+            if (aaAdvanced != null) {
+                aaAdvanced.setOnClickListener(v ->
+                        startActivity(new android.content.Intent(this, AdvancedActivity.class)));
+            }
+            updateAndroidAutoNotice();
+        }
         scrollStatusLog = findViewById(R.id.scrollStatusLog);
         tvStatusLog = findViewById(R.id.tvStatusLog);
         if (BuildConfig.DEBUG) {
@@ -2505,6 +2523,13 @@ public class MainActivity extends AppCompatActivity {
             updateClimateControlsUi();
             scheduleDebouncedClimateUpdateIfAcOn();
         }
+    }
+
+    private void updateAndroidAutoNotice() {
+        if (aaAttributionNotice == null) return;
+        boolean dismissed = configStore != null && configStore.isAndroidAutoNoticeDismissed();
+        boolean attributed = InstallAttribution.read(this) == InstallAttribution.State.ATTRIBUTED;
+        aaAttributionNotice.setVisibility(!dismissed && !attributed ? View.VISIBLE : View.GONE);
     }
 
     /** Android Auto auto-apply delay is local only, so it never sends a climate command. */
