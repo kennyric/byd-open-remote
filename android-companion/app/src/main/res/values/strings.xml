@@ -854,7 +854,9 @@
     <string name="advanced_aa_state_attributed">Installed from Play. Android Auto can list this app.</string>
     <string name="advanced_aa_state_not_attributed">Not installed from Play. Android Auto may not list this app.</string>
     <string name="advanced_aa_state_unknown">Install source unknown. Android Auto may not list this app.</string>
-    <string name="advanced_aa_guidance">Android Auto only lists apps it believes came from Play.\nKingInstaller attributes the install to Play.\nVerify the SHA-256 from the release notes.\nKingInstaller needs install privileges, so it is a third-party tool you must trust.</string>
+    <string name="advanced_aa_guidance_short">Android Auto may hide this app because it was not installed through Play.</string>
+    <string name="advanced_aa_link">How to fix this</string>
+    <string name="advanced_aa_link_failed">No app available to open the guide</string>
     <string name="car_climate_error_title">Climate command failed</string>
     <string name="car_climate_error_fallback">The car did not confirm the climate command.</string>
     <string name="car_climate_dismiss">OK</string>

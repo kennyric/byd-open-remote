@@ -1076,8 +1076,15 @@ public class MainActivityTest {
 
         navView.getMenu().performIdentifierAction(R.id.nav_watch_bridge, 0);
         ShadowLooper.idleMainLooper();
-        assertEquals(View.VISIBLE, cardBridge.getVisibility());
-        assertEquals(View.GONE, cardPreferences.getVisibility());
+        if (com.bydwatch.companion.FeatureFlags.WATCH_BRIDGE_ENABLED) {
+            assertEquals(View.VISIBLE, cardBridge.getVisibility());
+            assertEquals(View.GONE, cardPreferences.getVisibility());
+        } else {
+            assertEquals("the bridge page is hidden while the flag is off",
+                    View.GONE, cardBridge.getVisibility());
+            assertEquals("the hidden page falls back to controls",
+                    View.VISIBLE, cardControls.getVisibility());
+        }
 
         Button btnCopyLog = activity.findViewById(R.id.btnCopyLog);
         TextView tvLog = activity.findViewById(R.id.tvStatusLog);

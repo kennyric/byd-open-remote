@@ -1881,6 +1881,12 @@
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
+                <!-- Android Auto install attribution: shared with Advanced, never dismissible -->
+                <com.bydwatch.companion.ui.AndroidAutoAttributionView
+                    android:id="@+id/prefAndroidAutoAttribution"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
                 <!-- Category: General -->
                 <com.google.android.material.card.MaterialCardView
                     style="@style/Widget.Material3.CardView.Filled"

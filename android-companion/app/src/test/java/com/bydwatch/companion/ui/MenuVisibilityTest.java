@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 
+import com.bydwatch.companion.FeatureFlags;
 import com.bydwatch.companion.data.SecureConfigStore;
 
 import org.junit.Before;
@@ -38,12 +39,17 @@ public class MenuVisibilityTest {
     }
 
     @Test
-    public void watchBridgeVisibilityFollowsThePref() {
+    public void watchBridgeVisibilityIsGatedByTheFeatureFlag() {
+        assertFalse("the watch bridge UI is off for now",
+                FeatureFlags.WATCH_BRIDGE_ENABLED);
         assertFalse(MainActivity.showWatchBridgeMenuItem(store));
 
         store.setShowWatchBridgeMenu(true);
 
-        assertTrue(MainActivity.showWatchBridgeMenuItem(store));
+        assertEquals("the pref alone cannot reveal it while the flag is off",
+                FeatureFlags.WATCH_BRIDGE_ENABLED,
+                MainActivity.showWatchBridgeMenuItem(store));
+        assertFalse(MainActivity.showWatchBridgeMenuItem(store));
     }
 
     @Test

@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 
@@ -11,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.FeatureFlags;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.ConfigStore;
 
@@ -42,6 +44,12 @@ public class SplashActivity extends AppCompatActivity {
             }
         }
         setContentView(R.layout.activity_splash);
+
+        View splashWatchNotice = findViewById(R.id.tvSplashWatchNotice);
+        if (splashWatchNotice != null && !FeatureFlags.WATCH_BRIDGE_ENABLED) {
+            // No Huawei / Watch Bridge wording while the bridge UI is hidden.
+            splashWatchNotice.setVisibility(View.GONE);
+        }
 
         TextView tvVersion = findViewById(R.id.tvSplashVersion);
         if (tvVersion != null) {

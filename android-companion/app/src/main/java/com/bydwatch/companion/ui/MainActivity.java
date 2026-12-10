@@ -58,6 +58,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.FeatureFlags;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
@@ -535,7 +536,8 @@ public class MainActivity extends AppCompatActivity {
 
     /** Drawer visibility helpers, kept pure so the gating is testable. */
     static boolean showWatchBridgeMenuItem(@Nullable ConfigStore store) {
-        return store != null && store.isShowWatchBridgeMenu();
+        // The feature flag hides the whole bridge UI while it is off.
+        return FeatureFlags.WATCH_BRIDGE_ENABLED && store != null && store.isShowWatchBridgeMenu();
     }
 
     static boolean showOverdriveMenuItem(@Nullable ConfigStore store) {
@@ -1524,6 +1526,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void showPage(int navItemId) {
+        if (navItemId == R.id.nav_watch_bridge && !FeatureFlags.WATCH_BRIDGE_ENABLED) {
+            // The bridge surfaces are hidden: never land on the watch page.
+            navItemId = R.id.nav_controls;
+        }
         currentPageId = navItemId;
         if (cardControls != null) {
             cardControls.setVisibility(navItemId == R.id.nav_controls ? View.VISIBLE : View.GONE);
@@ -1543,7 +1549,8 @@ public class MainActivity extends AppCompatActivity {
             cardPreferences.setVisibility(navItemId == R.id.nav_preferences ? View.VISIBLE : View.GONE);
         }
         if (cardBridge != null) {
-            cardBridge.setVisibility(navItemId == R.id.nav_watch_bridge ? View.VISIBLE : View.GONE);
+            cardBridge.setVisibility(navItemId == R.id.nav_watch_bridge
+                    && FeatureFlags.WATCH_BRIDGE_ENABLED ? View.VISIBLE : View.GONE);
         }
         updateAppBannerVisibility();
         if (navView != null) {
@@ -1573,7 +1580,7 @@ public class MainActivity extends AppCompatActivity {
             tvHeaderSubtitle.setText(getString(R.string.card_account_title));
         } else if (navItemId == R.id.nav_preferences) {
             tvHeaderSubtitle.setText(getString(R.string.card_preferences_title));
-        } else if (navItemId == R.id.nav_watch_bridge) {
+        } else if (navItemId == R.id.nav_watch_bridge && FeatureFlags.WATCH_BRIDGE_ENABLED) {
             tvHeaderSubtitle.setText(getString(R.string.nav_watch_bridge));
         } else {
             tvHeaderSubtitle.setText(getString(R.string.nav_controls));
