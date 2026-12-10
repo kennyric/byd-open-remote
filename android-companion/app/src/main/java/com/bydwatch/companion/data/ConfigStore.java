@@ -45,6 +45,12 @@ public interface ConfigStore {
     int DEFAULT_AC_DURATION_MINUTES = 20;
     int[] AC_DURATION_OPTIONS = {10, 15, 20, 25, 30};
 
+    /** Android Auto: wait this long after a fan skip before sending; 0 disables auto-apply. */
+    int DEFAULT_MEDIA_APPLY_DELAY_MS = 1_000;
+    int MIN_MEDIA_APPLY_DELAY_MS = 0;
+    int MAX_MEDIA_APPLY_DELAY_MS = 5_000;
+    int MEDIA_APPLY_DELAY_STEP_MS = 100;
+
     default int getDefaultTempGear() { return DEFAULT_TEMP_GEAR; }
     default void setDefaultTempGear(int gear) {}
 
@@ -64,6 +70,16 @@ public interface ConfigStore {
             }
         }
         return DEFAULT_AC_DURATION_MINUTES;
+    }
+
+    /** Android Auto auto-apply delay; 0 keeps auto-apply off. */
+    default int getMediaApplyDelayMs() { return DEFAULT_MEDIA_APPLY_DELAY_MS; }
+
+    default void setMediaApplyDelayMs(int delayMs) {}
+
+    static int normalizeMediaApplyDelayMs(int delayMs) {
+        return Math.max(MIN_MEDIA_APPLY_DELAY_MS,
+                Math.min(MAX_MEDIA_APPLY_DELAY_MS, delayMs));
     }
 
     default boolean isManualAcMode() { return false; }

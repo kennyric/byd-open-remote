@@ -54,6 +54,8 @@ public final class BackupManager {
     private static final Set<String> EXCLUDED_SECURE_KEYS = new HashSet<>();
 
     static {
+        EXCLUDED_SECURE_KEYS.add("byd_password");
+        EXCLUDED_SECURE_KEYS.add("byd_pin");
         EXCLUDED_SECURE_KEYS.add("byd_overdrive_jwt");
         EXCLUDED_SECURE_KEYS.add("byd_overdrive_jwt_expiry");
         EXCLUDED_SECURE_KEYS.add("byd_overdrive_device_id");
@@ -89,6 +91,14 @@ public final class BackupManager {
         public int pingsInserted;
         public int pingsSkipped;
         public int photosRestored;
+        public boolean credentialsCleared;
+    }
+
+    /** Test seam: Robolectric cannot create the hardware-backed default store. */
+    static SecureConfigStore testSecureStore;
+
+    private static SecureConfigStore secureStore(Context context) {
+        return testSecureStore != null ? testSecureStore : new SecureConfigStore(context);
     }
 
     private BackupManager() {
@@ -168,13 +178,17 @@ public final class BackupManager {
         RestoreResult result = new RestoreResult();
 
         JSONObject secure = payload.optJSONObject(SECURE_PREFS);
+        SecureConfigStore securePrefsStore = secureStore(app);
         if (secure != null) {
             Map<String, Object> prefs = decodePrefs(secure);
             for (String excluded : EXCLUDED_SECURE_KEYS) {
                 prefs.remove(excluded);
             }
-            result.settingsRestored = new SecureConfigStore(app).restoreAllPrefs(prefs);
+            result.settingsRestored = securePrefsStore.restoreAllPrefs(prefs);
         }
+        // Credentials never travel; a restore always leaves the device signed out.
+        securePrefsStore.clearRestoredCredentials();
+        result.credentialsCleared = true;
 
         JSONObject widget = payload.optJSONObject(WIDGET_PREFS);
         if (widget != null) {
@@ -206,7 +220,7 @@ public final class BackupManager {
         payload.put("appVersionName", BuildConfig.VERSION_NAME);
         payload.put("dbVersion", BACKUP_DB_VERSION);
 
-        Map<String, ?> securePrefs = new SecureConfigStore(context).dumpAllPrefs();
+        Map<String, ?> securePrefs = secureStore(context).dumpAllPrefs();
         Map<String, Object> exportSecure = new HashMap<>();
         for (Map.Entry<String, ?> entry : securePrefs.entrySet()) {
             if (entry.getKey() == null || EXCLUDED_SECURE_KEYS.contains(entry.getKey())) continue;

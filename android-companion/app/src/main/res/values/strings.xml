@@ -67,6 +67,14 @@
     <string name="default_target_temp">17°C</string>
     <string name="label_temp">Temp</string>
     <string name="label_fan_speed">Fan</string>
+    <string name="label_media_apply_delay">Auto-apply delay</string>
+    <string name="media_apply_delay_default">1000 ms</string>
+    <string name="media_apply_delay_value">%1$d ms</string>
+    <string name="media_apply_delay_help">0 turns auto-apply off</string>
+    <string name="notif_climate_channel">Climate commands</string>
+    <string name="notif_climate_channel_desc">Shown while a fan change is being sent to the car.</string>
+    <string name="notif_climate_title">Climate panel</string>
+    <string name="notif_climate_text">Sending fan level %1$d</string>
     <string name="default_fan_level">Lvl 4</string>
     <string name="label_vent">Vent</string>
     <string name="vent_body">Body</string>
@@ -183,7 +191,7 @@
     <string name="backup_restore_confirm_title">Restore this backup?</string>
     <string name="backup_restore_confirm_message">Created %1$s · app %2$s\n%3$d settings keys · %4$d vehicles · %5$d journey pings · %6$d photos.\n\nMatching settings on this device will be overwritten. Continue?</string>
     <string name="backup_restore_done_title">Restore complete</string>
-    <string name="backup_restore_done_message">Settings restored: %1$d\nJourney pings added: %2$d (skipped %3$d duplicates)\nPhotos restored: %4$d\n\nThe app is restarting now to reload everything.</string>
+    <string name="backup_restore_done_message">Settings restored: %1$d\nJourney pings added: %2$d (skipped %3$d duplicates)\nPhotos restored: %4$d\n\nYou\'ll need to sign in again with your BYD password and PIN.\n\nThe app is restarting now to reload everything.</string>
     <string name="backup_restore_failed_title">Restore failed</string>
     <string name="backup_wrong_passphrase">Wrong passphrase or corrupted file</string>
     <string name="backup_bad_format">This file is not a supported BYD Open Remote backup</string>
@@ -532,7 +540,7 @@
     <string name="car_web_title">Car Web</string>
     <string name="car_web_back">Back</string>
     <string name="car_web_reload">Reload</string>
-    <string name="car_web_url_hint">http://&lt;car-ip&gt;:8080</string>
+    <string name="car_web_url_hint">https://&lt;car-ip&gt;:8080</string>
     <string name="car_web_load">Open</string>
     <string name="car_web_no_url">Enter the car IP or hotspot URL.</string>
     <string name="car_web_error">Could not reach the car. Check the IP and that Overdrive is running on the head unit.</string>
@@ -623,8 +631,8 @@
     <string name="charging_schedule_row">Charging schedule</string>
     <string name="advanced_hide_url_bar">Hide URL bar</string>
     <string name="advanced_car_address">Car address</string>
-    <string name="advanced_car_address_hint">http://192.168.1.50:8080</string>
-    <string name="advanced_car_address_help">Optional. Leave blank to keep Overdrive closed until an address is configured.</string>
+    <string name="advanced_car_address_hint">https://192.168.1.50:8080</string>
+    <string name="advanced_car_address_help">Optional. HTTPS is required in release builds; plain HTTP only works in debug builds. Leave blank to keep Overdrive closed until an address is configured.</string>
     <string name="advanced_invalid_address">Enter a valid http:// or https:// address.</string>
     <string name="advanced_default_page">Default page</string>
     <string name="advanced_load_all">Load all pages</string>
@@ -671,6 +679,10 @@
     <string name="advanced_session_help">How long the app reuses a login before fetching new tokens from BYD Cloud. Longer means fewer logins.</string>
     <string name="advanced_session_ttl_hint">Minutes (5–1440)</string>
     <string name="advanced_session_ttl_helper">Default 120 minutes. Applies to the next BYD Cloud request.</string>
+    <string name="advanced_media_apply_delay">Android Auto auto-apply delay (ms)</string>
+    <string name="advanced_media_apply_delay_hint">1000</string>
+    <string name="advanced_media_apply_delay_helper">0 turns auto-apply off. Otherwise 0–5000 ms after a fan change.</string>
+    <string name="advanced_media_apply_delay_invalid">Enter a delay between 0 and 5000 ms</string>
     <string name="advanced_session_ttl_invalid">Token refresh must be between 5 and 1440 minutes</string>
     <string name="advanced_maps_section">Google Maps integration</string>
     <string name="advanced_maps_microg">microG-RE build</string>
@@ -820,4 +832,19 @@
     <string name="timelapse_share_note">Sharing hands the file to the app you pick. Nothing is uploaded from here.</string>
     <string name="timelapse_export_trip_data">Export trip data</string>
     <string name="timelapse_export_trip_failed">Could not export trip data</string>
+
+    <!-- Android Auto fan panel -->
+    <string name="car_climate_header">%1$s · %2$s</string>
+    <string name="car_climate_temp">%1$d°C</string>
+    <string name="car_climate_temp_unknown">—</string>
+    <string name="car_climate_ac_on">AC on</string>
+    <string name="car_climate_ac_off">AC off</string>
+    <string name="car_climate_fan_down">Fan -</string>
+    <string name="car_climate_fan_up">Fan +</string>
+    <string name="car_climate_fan_label">FAN</string>
+    <string name="car_climate_apply">Apply</string>
+    <string name="car_media_title">Fan %1$d</string>
+    <string name="car_climate_error_title">Climate command failed</string>
+    <string name="car_climate_error_fallback">The car did not confirm the climate command.</string>
+    <string name="car_climate_dismiss">OK</string>
 </resources>

@@ -219,6 +219,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvPopupTargetTemp;
     private View layoutPopupFanControl;
     private TextView tvPopupFanLevel;
+    private TextView tvPopupMediaApplyDelay;
     private View layoutPopupVentControl;
     private View layoutPopupSeatVentControl;
     private MaterialButton btnPopupVentBody;
@@ -2318,6 +2319,7 @@ public class MainActivity extends AppCompatActivity {
         tvPopupTargetTemp = popupView.findViewById(R.id.tvTargetTemp);
         layoutPopupFanControl = popupView.findViewById(R.id.layoutFanControl);
         tvPopupFanLevel = popupView.findViewById(R.id.tvFanLevel);
+        tvPopupMediaApplyDelay = popupView.findViewById(R.id.tvMediaApplyDelay);
         layoutPopupVentControl = popupView.findViewById(R.id.layoutVentControl);
         layoutPopupSeatVentControl = popupView.findViewById(R.id.layoutSeatVentControl);
         btnPopupVentBody = popupView.findViewById(R.id.btnVentBody);
@@ -2343,6 +2345,8 @@ public class MainActivity extends AppCompatActivity {
         Button btnPlus = popupView.findViewById(R.id.btnTempPlus);
         Button btnFanMinus = popupView.findViewById(R.id.btnFanMinus);
         Button btnFanPlus = popupView.findViewById(R.id.btnFanPlus);
+        Button btnMediaDelayMinus = popupView.findViewById(R.id.btnMediaDelayMinus);
+        Button btnMediaDelayPlus = popupView.findViewById(R.id.btnMediaDelayPlus);
         ImageButton btnClose = popupView.findViewById(R.id.btnClimateClose);
         Button btnDone = popupView.findViewById(R.id.btnClimateDone);
 
@@ -2357,6 +2361,14 @@ public class MainActivity extends AppCompatActivity {
         }
         if (btnFanPlus != null) {
             btnFanPlus.setOnClickListener(v -> adjustFanLevel(1));
+        }
+        if (btnMediaDelayMinus != null) {
+            btnMediaDelayMinus.setOnClickListener(v ->
+                    adjustMediaApplyDelay(-ConfigStore.MEDIA_APPLY_DELAY_STEP_MS));
+        }
+        if (btnMediaDelayPlus != null) {
+            btnMediaDelayPlus.setOnClickListener(v ->
+                    adjustMediaApplyDelay(ConfigStore.MEDIA_APPLY_DELAY_STEP_MS));
         }
         if (btnPopupVentBody != null) {
             btnPopupVentBody.setOnClickListener(v -> selectWindMode(ConfigStore.WIND_MODE_BODY));
@@ -2437,6 +2449,7 @@ public class MainActivity extends AppCompatActivity {
         tvPopupTargetTemp = null;
         layoutPopupFanControl = null;
         tvPopupFanLevel = null;
+        tvPopupMediaApplyDelay = null;
         layoutPopupVentControl = null;
         layoutPopupSeatVentControl = null;
         btnPopupVentBody = null;
@@ -2491,6 +2504,17 @@ public class MainActivity extends AppCompatActivity {
             }
             updateClimateControlsUi();
             scheduleDebouncedClimateUpdateIfAcOn();
+        }
+    }
+
+    /** Android Auto auto-apply delay is local only, so it never sends a climate command. */
+    private void adjustMediaApplyDelay(int deltaMs) {
+        if (configStore == null) return;
+        int next = ConfigStore.normalizeMediaApplyDelayMs(
+                configStore.getMediaApplyDelayMs() + deltaMs);
+        configStore.setMediaApplyDelayMs(next);
+        if (tvPopupMediaApplyDelay != null) {
+            tvPopupMediaApplyDelay.setText(getString(R.string.media_apply_delay_value, next));
         }
     }
 
@@ -3332,6 +3356,10 @@ public class MainActivity extends AppCompatActivity {
         }
         if (tvPopupFanLevel != null) {
             tvPopupFanLevel.setText(getString(R.string.climate_level_fmt, targetFanLevel));
+        }
+        if (tvPopupMediaApplyDelay != null && configStore != null) {
+            tvPopupMediaApplyDelay.setText(getString(R.string.media_apply_delay_value,
+                    configStore.getMediaApplyDelayMs()));
         }
         if (tvPopupTargetTemp != null) {
             if (manual) {

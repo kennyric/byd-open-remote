@@ -68,6 +68,7 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_ALERTS_ENABLED = "byd_alerts_enabled";
     private static final String PREF_DISCLAIMER_ACCEPTED = "byd_disclaimer_accepted";
     private static final String PREF_WIDGET_SYNC_MINUTES = "byd_widget_sync_minutes";
+    private static final String PREF_MEDIA_APPLY_DELAY_MS = "byd_media_apply_delay_ms";
     private static final String PREF_DRIVE_TRACKING = "byd_drive_tracking";
     private static final String PREF_DRIVE_INTERVAL = "byd_drive_interval_minutes";
     private static final String PREF_LAST_VEHICLE_ON = "byd_last_vehicle_on";
@@ -748,6 +749,19 @@ public class SecureConfigStore implements ConfigStore {
     }
 
     @Override
+    public int getMediaApplyDelayMs() {
+        int raw = prefs.getInt(PREF_MEDIA_APPLY_DELAY_MS, DEFAULT_MEDIA_APPLY_DELAY_MS);
+        return ConfigStore.normalizeMediaApplyDelayMs(raw);
+    }
+
+    @Override
+    public void setMediaApplyDelayMs(int delayMs) {
+        prefs.edit()
+                .putInt(PREF_MEDIA_APPLY_DELAY_MS, ConfigStore.normalizeMediaApplyDelayMs(delayMs))
+                .apply();
+    }
+
+    @Override
     public boolean isDriveTrackingEnabled() {
         return prefs.getBoolean(PREF_DRIVE_TRACKING, false);
     }
@@ -1160,6 +1174,11 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void clear() {
         prefs.edit().clear().apply();
+    }
+
+    /** A restore must not inherit a previous session's password/PIN; force sign-in again. */
+    public void clearRestoredCredentials() {
+        prefs.edit().remove(PREF_PASSWORD).remove(PREF_PIN).commit();
     }
 
     /** Plaintext snapshot of every stored key/value, used by the backup export. */

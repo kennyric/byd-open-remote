@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.model.VehicleStatus;
+import com.bydwatch.companion.R;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -33,6 +34,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -46,6 +48,7 @@ public class BackupRoundTripTest {
 
     private static final String PASSPHRASE = "correct horse battery staple";
     private static final String PREFS_NAME = "backup_round_trip_prefs";
+    private SecureConfigStore secureStore;
 
     @Before
     public void setUp() throws Exception {
@@ -53,6 +56,9 @@ public class BackupRoundTripTest {
         Context context = RuntimeEnvironment.getApplication();
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().clear().commit();
+        secureStore = new SecureConfigStore(
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+        BackupManager.testSecureStore = secureStore;
         deleteRecursively(new File(context.getFilesDir(), "vehicle_icons"));
     }
 
@@ -61,6 +67,7 @@ public class BackupRoundTripTest {
         Context context = RuntimeEnvironment.getApplication();
         deleteRecursively(new File(context.getFilesDir(), "vehicle_icons"));
         resetLocationStoreSingleton();
+        BackupManager.testSecureStore = null;
     }
 
     // 1. seal -> open survives with byte equality.
@@ -217,6 +224,61 @@ public class BackupRoundTripTest {
                 "writeIcons", new Class<?>[]{Context.class, JSONArray.class}, app, icons);
         assertEquals(1, restored);
         assertArrayEquals(png, readBytes(original));
+    }
+
+    // 8. Credentials never enter the payload; a restore forces a fresh sign-in.
+    @Test
+    public void backupPayloadOmitsPasswordAndPin() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        SecureConfigStore store = secureStore;
+        store.clear();
+        store.setUsername("driver@example.com");
+        store.setPassword("SecretPass123");
+        store.setPin("123456");
+        store.setVin("LC0TESTVIN1234567");
+
+        JSONObject payload = (JSONObject) invokeBackupManager(
+                "buildPayload",
+                new Class<?>[]{Context.class, BackupManager.ExportSummary.class,
+                        BackupManager.ProgressListener.class},
+                app, new BackupManager.ExportSummary(), null);
+        JSONObject secure = payload.getJSONObject("securePrefs");
+
+        assertFalse("password must never travel", secure.has("byd_password"));
+        assertFalse("PIN must never travel", secure.has("byd_pin"));
+    }
+
+    @Test
+    public void restoreClearsCredentialsAndRequiresSignIn() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        SecureConfigStore store = secureStore;
+        store.clear();
+        store.setUsername("old@example.com");
+        store.setPassword("OldPass123");
+        store.setPin("654321");
+        store.setVin("LC0OLDVIN1234567");
+
+        JSONObject payload = new JSONObject();
+        JSONObject secure = new JSONObject();
+        secure.put("byd_username", tagged("driver@example.com"));
+        secure.put("byd_vin", tagged("LC0TESTVIN1234567"));
+        payload.put("securePrefs", secure);
+
+        BackupManager.RestoreResult result = BackupManager.apply(app, payload);
+
+        assertTrue(result.credentialsCleared);
+        assertNull("restored password must stay absent", store.getPassword());
+        assertNull("restored PIN must stay absent", store.getPin());
+        assertFalse("restored device must require sign-in", store.isConfigured());
+        assertTrue(app.getString(R.string.backup_restore_done_message)
+                .toLowerCase(java.util.Locale.US).contains("sign in again"));
+    }
+
+    private static JSONObject tagged(String value) throws Exception {
+        JSONObject tagged = new JSONObject();
+        tagged.put("t", "s");
+        tagged.put("v", value);
+        return tagged;
     }
 
     // ---------------------------------------------------------------- helpers

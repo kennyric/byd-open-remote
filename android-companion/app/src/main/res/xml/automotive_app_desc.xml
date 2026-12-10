@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Legacy Android Auto descriptor: media only. A non-SETTINGS CarAppService would filter the
+     package out of the media source list, so no template entry is declared. -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

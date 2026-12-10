@@ -975,6 +975,35 @@ public class TimelapseExporterTest {
         assertEquals(journey.speedKmhAt(journey.startTs()), speed, 1e-3f);
     }
 
+    @Test
+    public void everyRequestedSecondGetsOneFrameSlotOnTheContainerTimeline() {
+        int fps = TimelapseExporter.FPS;
+        long frameUs = Math.round(1_000_000d / fps);
+        for (int seconds : new int[]{5, 10, 15, 30, 60, 120}) {
+            int samples = seconds * fps;
+            long previous = -1L;
+            for (int i = 0; i < samples; i++) {
+                long pts = TimelapseExporter.samplePresentationTimeUs(i, fps);
+                assertTrue(seconds + " s: sample " + i + " does not advance (" + pts + ")",
+                        pts > previous);
+                previous = pts;
+            }
+            assertEquals(0L, TimelapseExporter.samplePresentationTimeUs(0, fps));
+
+            long requestedUs = seconds * 1_000_000L;
+            assertTrue(seconds + " s: last timestamp " + previous + " is not within one frame"
+                            + " of " + requestedUs,
+                    Math.abs(requestedUs - previous) <= frameUs);
+        }
+    }
+
+    @Test
+    public void aNonPositiveFrameRateYieldsNoTimelineAndNeverDivides() {
+        assertEquals(0L, TimelapseExporter.samplePresentationTimeUs(0, 0));
+        assertEquals(0L, TimelapseExporter.samplePresentationTimeUs(90, 0));
+        assertEquals(0L, TimelapseExporter.samplePresentationTimeUs(90, -30));
+    }
+
     private static void assertRect(android.graphics.RectF expected,
                                    android.graphics.RectF actual) {
         assertEquals(expected.left, actual.left, 1e-3f);

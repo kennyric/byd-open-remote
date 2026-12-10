@@ -177,6 +177,16 @@ dependencies {
     implementation 'androidx.viewpager2:viewpager2:1.1.0'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.biometric:biometric:1.1.0'
+    // Android Auto fan panel. 1.4.0 is the last release built against compileSdk 34.
+    implementation 'androidx.car.app:app:1.4.0'
+    // Media pane entry beside maps (MediaBrowserServiceCompat, media session callbacks).
+    implementation 'androidx.media:media:1.7.0'
+    // Expedited fallback when a foreground service start is refused.
+    implementation 'androidx.work:work-runtime:2.9.0'
+    // WorkManager's API references ListenableFuture; Guava is already on the runtime classpath,
+    // so compile against it without packaging a second copy.
+    compileOnly 'com.google.guava:guava:31.1-android'
+    testCompileOnly 'com.google.guava:guava:31.1-android'
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
     implementation 'com.huawei.hms:wearengine:5.0.3.304'
 

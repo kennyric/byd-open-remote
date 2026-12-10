@@ -36,8 +36,8 @@ import java.util.Map;
  * Turns a journey into a vertical MP4 without screen recording.
  *
  * <p>One map snapshot is captured up front and reused as the background; only the trail and the car
- * move. Frames are drawn onto the encoder's input surface and paced at 30 fps, so the encoder's
- * wall-clock timestamps produce a correctly timed video.
+ * move. Frames are drawn onto the encoder's input surface and paced at 30 fps; the muxer's
+ * timestamps are rewritten onto a fixed frame timeline so the export lasts as long as requested.
  */
 public final class TimelapseExporter {
 
@@ -389,6 +389,15 @@ public final class TimelapseExporter {
     /** Outer radius of the endpoint discs, kept large enough to read on a zoomed-out city route. */
     static float endpointRadius(float scale) {
         return Math.max(14f, 24f * scale);
+    }
+
+    /**
+     * Timestamp for one sample on the container timeline, at {@code fps}. The container timeline,
+     * not the wall clock, now defines duration.
+     */
+    static long samplePresentationTimeUs(int sampleIndex, int fps) {
+        if (fps <= 0) return 0L;
+        return Math.round(sampleIndex * 1_000_000.0 / fps);
     }
 
     /** Reserved static tail length in frames. */
@@ -822,6 +831,8 @@ public final class TimelapseExporter {
         boolean muxerStarted = false;
         int trackIndex = -1;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        // Counts only samples actually muxed, so the timeline follows frames, not wall clock.
+        int[] samplesWritten = {0};
 
         String brandLineOne = showBranding
                 ? resolveBrandString(context, R.string.timelapse_brand_line_one) : null;
@@ -858,7 +869,7 @@ public final class TimelapseExporter {
                         listener.onProgress(percent, left);
                     }
                 }
-                trackIndex = drain(codec, muxer, trackIndex, muxerStarted, info);
+                trackIndex = drain(codec, muxer, trackIndex, muxerStarted, info, samplesWritten);
                 muxerStarted = muxerStarted || trackIndex >= 0;
 
                 nextFrameAt += frameNanos;
@@ -870,7 +881,7 @@ public final class TimelapseExporter {
 
             codec.signalEndOfInputStream();
             for (int i = 0; i < 200; i++) {
-                trackIndex = drain(codec, muxer, trackIndex, muxerStarted, info);
+                trackIndex = drain(codec, muxer, trackIndex, muxerStarted, info, samplesWritten);
                 muxerStarted = muxerStarted || trackIndex >= 0;
                 Thread.sleep(5L);
             }
@@ -892,7 +903,8 @@ public final class TimelapseExporter {
 
     /** Returns the track index once known, else the previous value. */
     private static int drain(MediaCodec codec, MediaMuxer muxer, int trackIndex,
-                             boolean muxerStarted, MediaCodec.BufferInfo info) {
+                             boolean muxerStarted, MediaCodec.BufferInfo info,
+                             int[] samplesWritten) {
         int returned = trackIndex;
         while (true) {
             int status = codec.dequeueOutputBuffer(info, 0);
@@ -905,9 +917,11 @@ public final class TimelapseExporter {
                 ByteBuffer buffer = codec.getOutputBuffer(status);
                 boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
                 if (buffer != null && info.size > 0 && !config && returned >= 0) {
+                    info.presentationTimeUs = samplePresentationTimeUs(samplesWritten[0], FPS);
                     buffer.position(info.offset);
                     buffer.limit(info.offset + info.size);
                     muxer.writeSampleData(returned, buffer, info);
+                    samplesWritten[0]++;
                 }
                 codec.releaseOutputBuffer(status, false);
                 if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {

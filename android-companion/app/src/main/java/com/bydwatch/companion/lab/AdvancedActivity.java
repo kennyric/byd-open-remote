@@ -53,6 +53,7 @@ public class AdvancedActivity extends AppCompatActivity {
     private MaterialButton btnAccessDisconnect;
     private EditText etSessionTtl;
     private EditText etBatteryCapacity;
+    private EditText etMediaApplyDelay;
     private ConfigStore configStore;
     private int statusGeneration;
 
@@ -115,6 +116,7 @@ public class AdvancedActivity extends AppCompatActivity {
 
         etSessionTtl = findViewById(R.id.etAdvSessionTtl);
         etBatteryCapacity = findViewById(R.id.etAdvBatteryCapacity);
+        etMediaApplyDelay = findViewById(R.id.etAdvMediaApplyDelay);
         configStore = resolveConfigStore();
 
         populateMorePages();
@@ -352,6 +354,11 @@ public class AdvancedActivity extends AppCompatActivity {
             etBatteryCapacity.setText(formatBatteryCapacity(
                     configStore != null ? configStore.getBatteryCapacityKwh() : 0f));
         }
+        if (etMediaApplyDelay != null) {
+            etMediaApplyDelay.setText(String.valueOf(configStore != null
+                    ? configStore.getMediaApplyDelayMs()
+                    : ConfigStore.DEFAULT_MEDIA_APPLY_DELAY_MS));
+        }
         etBase.setText(CarWebPrefs.entryUrl(this));
         rgTop.clearCheck();
         rgMore.clearCheck();
@@ -429,11 +436,27 @@ public class AdvancedActivity extends AppCompatActivity {
                 return;
             }
         }
+        int mediaApplyDelayMs;
+        try {
+            mediaApplyDelayMs = Integer.parseInt(etMediaApplyDelay != null
+                    ? etMediaApplyDelay.getText().toString().trim() : "0");
+        } catch (NumberFormatException invalid) {
+            mediaApplyDelayMs = -1;
+        }
+        if (mediaApplyDelayMs < 0
+                || (mediaApplyDelayMs != 0
+                && (mediaApplyDelayMs < ConfigStore.MIN_MEDIA_APPLY_DELAY_MS
+                || mediaApplyDelayMs > ConfigStore.MAX_MEDIA_APPLY_DELAY_MS))) {
+            Toast.makeText(this, R.string.advanced_media_apply_delay_invalid,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         CarWebPrefs.setHideUrlBar(this, switchHideUrl.isChecked());
         CarWebPrefs.setOverdriveControlsVisibility(this, selectedControlsVisibility());
         if (configStore != null) {
             configStore.setSessionTtlMinutes(ttlMinutes);
             configStore.setBatteryCapacityKwh(capacityKwh);
+            configStore.setMediaApplyDelayMs(mediaApplyDelayMs);
             configStore.setShowWatchBridgeMenu(switchShowWatchBridgeMenu != null
                     && switchShowWatchBridgeMenu.isChecked());
             configStore.setShowOverdriveMenu(switchShowOverdriveMenu != null

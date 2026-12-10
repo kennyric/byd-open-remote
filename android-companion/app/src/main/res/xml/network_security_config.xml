@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    BYD Cloud (and the self-updater) are HTTPS-only. The experimental Overdrive feature talks to a
-    user-supplied car address on the local network or through Tailscale, which serves plain HTTP,
-    so cleartext has to stay allowed for that feature to work in a release build. Trust anchors are
-    the system store only; nothing here weakens TLS verification.
+    Release/main builds are strict: HTTPS only, with the system trust store as the only anchor.
+    The debug source set overlays this file to allow plain HTTP for the local Overdrive lab.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

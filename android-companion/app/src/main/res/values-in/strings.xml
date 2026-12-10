@@ -66,6 +66,14 @@
     <string name="default_target_temp">17°C</string>
     <string name="label_temp">Suhu</string>
     <string name="label_fan_speed">Kipas</string>
+    <string name="label_media_apply_delay">Jeda terapkan otomatis</string>
+    <string name="media_apply_delay_default">1000 ms</string>
+    <string name="media_apply_delay_value">%1$d ms</string>
+    <string name="media_apply_delay_help">0 menonaktifkan terapkan otomatis</string>
+    <string name="notif_climate_channel">Perintah iklim</string>
+    <string name="notif_climate_channel_desc">Ditampilkan saat perubahan kipas sedang dikirim ke mobil.</string>
+    <string name="notif_climate_title">Panel iklim</string>
+    <string name="notif_climate_text">Mengirim level kipas %1$d</string>
     <string name="default_fan_level">Lvl 4</string>
     <string name="label_vent">Arah</string>
     <string name="vent_body">Badan</string>
@@ -182,7 +190,7 @@
     <string name="backup_restore_confirm_title">Pulihkan cadangan ini?</string>
     <string name="backup_restore_confirm_message">Dibuat %1$s · aplikasi %2$s\n%3$d kunci pengaturan · %4$d kendaraan · %5$d titik perjalanan · %6$d foto.\n\nPengaturan yang cocok di perangkat ini akan ditimpa. Lanjutkan?</string>
     <string name="backup_restore_done_title">Pemulihan selesai</string>
-    <string name="backup_restore_done_message">Pengaturan dipulihkan: %1$d\nTitik perjalanan ditambahkan: %2$d (dilewati %3$d duplikat)\nFoto dipulihkan: %4$d\n\nAplikasi akan dimulai ulang sekarang untuk memuat ulang semuanya.</string>
+    <string name="backup_restore_done_message">Pengaturan dipulihkan: %1$d\nTitik perjalanan ditambahkan: %2$d (dilewati %3$d duplikat)\nFoto dipulihkan: %4$d\n\nAnda perlu masuk lagi dengan kata sandi dan PIN BYD.\n\nAplikasi akan dimulai ulang sekarang untuk memuat ulang semuanya.</string>
     <string name="backup_restore_failed_title">Pemulihan gagal</string>
     <string name="backup_wrong_passphrase">Frasa sandi salah atau file rusak</string>
     <string name="backup_bad_format">File ini bukan cadangan BYD Open Remote yang didukung</string>
@@ -449,7 +457,7 @@
     <string name="car_web_title">Web Mobil</string>
     <string name="car_web_back">Kembali</string>
     <string name="car_web_reload">Muat ulang</string>
-    <string name="car_web_url_hint">http://&lt;ip-mobil&gt;:8080</string>
+    <string name="car_web_url_hint">https://&lt;ip-mobil&gt;:8080</string>
     <string name="car_web_load">Buka</string>
     <string name="car_web_no_url">Masukkan IP mobil atau URL hotspot.</string>
     <string name="car_web_error">Tidak dapat menjangkau mobil. Periksa IP dan pastikan Overdrive berjalan di head unit.</string>
@@ -540,8 +548,8 @@
     <string name="charging_schedule_row">Jadwal pengisian</string>
     <string name="advanced_hide_url_bar">Sembunyikan bilah URL</string>
     <string name="advanced_car_address">Alamat mobil</string>
-    <string name="advanced_car_address_hint">http://192.168.1.50:8080</string>
-    <string name="advanced_car_address_help">Opsional. Biarkan kosong agar Overdrive tetap tertutup sampai alamat diisi.</string>
+    <string name="advanced_car_address_hint">https://192.168.1.50:8080</string>
+    <string name="advanced_car_address_help">Opsional. HTTPS wajib di build rilis; HTTP biasa hanya berfungsi di build debug. Biarkan kosong agar Overdrive tetap tertutup sampai alamat diisi.</string>
     <string name="advanced_invalid_address">Masukkan alamat http:// atau https:// yang valid.</string>
     <string name="advanced_default_page">Halaman default</string>
     <string name="advanced_load_all">Muat semua halaman</string>
@@ -581,6 +589,10 @@
     <string name="advanced_session_help">Berapa lama aplikasi memakai ulang login sebelum mengambil token baru dari BYD Cloud. Lebih lama berarti lebih sedikit login.</string>
     <string name="advanced_session_ttl_hint">Menit (5–1440)</string>
     <string name="advanced_session_ttl_helper">Default 120 menit. Berlaku pada permintaan BYD Cloud berikutnya.</string>
+    <string name="advanced_media_apply_delay">Jeda terapkan otomatis Android Auto (ms)</string>
+    <string name="advanced_media_apply_delay_hint">1000</string>
+    <string name="advanced_media_apply_delay_helper">0 menonaktifkan terapkan otomatis. Selain itu 0–5000 ms setelah perubahan kipas.</string>
+    <string name="advanced_media_apply_delay_invalid">Masukkan jeda antara 0 dan 5000 ms</string>
     <string name="advanced_session_ttl_invalid">Interval token harus antara 5 dan 1440 menit</string>
     <string name="advanced_maps_section">Integrasi Google Maps</string>
     <string name="advanced_maps_microg">Build microG-RE</string>
@@ -820,4 +832,19 @@
     <string name="timelapse_share_note">Berbagi menyerahkan file ke aplikasi yang Anda pilih. Tidak ada yang diunggah.</string>
     <string name="timelapse_export_trip_data">Ekspor data perjalanan</string>
     <string name="timelapse_export_trip_failed">Tidak dapat mengekspor data perjalanan</string>
+
+    <!-- Android Auto fan panel -->
+    <string name="car_climate_header">%1$s · %2$s</string>
+    <string name="car_climate_temp">%1$d°C</string>
+    <string name="car_climate_temp_unknown">—</string>
+    <string name="car_climate_ac_on">AC menyala</string>
+    <string name="car_climate_ac_off">AC mati</string>
+    <string name="car_climate_fan_down">Kipas -</string>
+    <string name="car_climate_fan_up">Kipas +</string>
+    <string name="car_climate_fan_label">KIPAS</string>
+    <string name="car_climate_apply">Terapkan</string>
+    <string name="car_media_title">Kipas %1$d</string>
+    <string name="car_climate_error_title">Perintah iklim gagal</string>
+    <string name="car_climate_error_fallback">Mobil tidak mengonfirmasi perintah iklim.</string>
+    <string name="car_climate_dismiss">OK</string>
 </resources>
