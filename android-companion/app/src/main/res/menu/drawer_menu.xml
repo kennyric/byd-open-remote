@@ -26,6 +26,10 @@
             android:icon="@drawable/ic_slot_sync"
             android:title="@string/nav_charging" />
         <item
+            android:id="@+id/nav_battery"
+            android:icon="@drawable/ic_slot_bolt"
+            android:title="@string/nav_battery" />
+        <item
             android:id="@+id/nav_advanced"
             android:icon="@drawable/ic_nav_tune"
             android:title="@string/nav_advanced" />

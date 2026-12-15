@@ -5,4 +5,5 @@
     <cache-path name="shared_trips" path="shared-trips/" />
     <files-path name="debug_logs" path="debug-logs/" />
     <cache-path name="shared_logs" path="shared-logs/" />
+    <cache-path name="battery_exports" path="battery-exports/" />
 </paths>

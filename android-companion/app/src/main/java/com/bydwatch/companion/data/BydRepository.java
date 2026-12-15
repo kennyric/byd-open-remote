@@ -207,8 +207,12 @@ public class BydRepository {
             if (app != null) {
                 LocationStore.recordStatus(app, status, historySource);
                 VehicleStatusBroadcaster.notifyChanged(app);
-                if (configStore != null && configStore.isDriveTrackingEnabled()
-                        && (status.vehicleOn || previous == null || previous.vehicleOn != status.vehicleOn)) {
+                boolean driveTransition = configStore != null && configStore.isDriveTrackingEnabled()
+                        && (status.vehicleOn || previous == null || previous.vehicleOn != status.vehicleOn);
+                boolean chargingTransition = status.isCharging()
+                        || (previous != null && previous.isCharging())
+                        || (previous != null && previous.chargingState != status.chargingState);
+                if (driveTransition || chargingTransition) {
                     WidgetSyncJobService.rescheduleIfIntervalChanged(app);
                 }
             }

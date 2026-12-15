@@ -16,6 +16,7 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.DebugLogStore;
 import com.bydwatch.companion.data.LocationStore;
+import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.protocol.WatchProtocol;
 
 /**
@@ -28,6 +29,7 @@ public class WidgetSyncJobService extends JobService {
     public static final int JOB_ID_PERIODIC_SYNC = 4101;
     public static final int ALARM_REQ_AUTO_SYNC = 4102;
     public static final int MIN_JOB_SCHEDULER_MINUTES = 15;
+    public static final int CHARGING_INTERVAL_MINUTES = 5;
     public static final long PERIOD_MS = ConfigStore.DEFAULT_WIDGET_SYNC_MINUTES * 60L * 1000L;
     static final long RECENT_VEHICLE_ON_MAX_AGE_MS = 45L * 60L * 1000L;
 
@@ -56,9 +58,12 @@ public class WidgetSyncJobService extends JobService {
         }
         int minutes = Math.max(ConfigStore.MIN_WIDGET_SYNC_MINUTES,
                 Math.min(ConfigStore.MAX_WIDGET_SYNC_MINUTES, cfg.getWidgetSyncIntervalMinutes()));
+        if (isCharging(context)) {
+            minutes = Math.min(minutes, CHARGING_INTERVAL_MINUTES);
+        }
         if (driveCadenceActive(cfg.isDriveTrackingEnabled(), isDriving(context),
                 cfg.getDriveBurstUntilMs(), System.currentTimeMillis())) {
-            return Math.min(minutes, cfg.getDriveIntervalMinutes());
+            minutes = Math.min(minutes, cfg.getDriveIntervalMinutes());
         }
         return minutes;
     }
@@ -81,12 +86,28 @@ public class WidgetSyncJobService extends JobService {
         return nowMs + DRIVE_BURST_CYCLES * minutes * 60_000L;
     }
 
-    /** The periodic job is needed for widgets, and for history when drive tracking is on. */
+    /** The periodic job is needed for widgets, charging, and history while drive tracking is on. */
     public static boolean isSchedulerNeeded(Context context) {
         if (hasAnyActiveWidgets(context)) return true;
+        if (isCharging(context)) return true;
         BydWatchApp app = resolveApp(context);
         ConfigStore cfg = app != null ? app.getConfigStore() : null;
         return cfg != null && cfg.isDriveTrackingEnabled();
+    }
+
+    /** True while the cached status reports an actively charging battery. */
+    private static boolean isCharging(Context context) {
+        BydWatchApp app = resolveApp(context);
+        if (app == null) return false;
+        try {
+            if (app.getRepository() != null && app.getRepository().getCachedStatus() != null) {
+                return app.getRepository().getCachedStatus().chargingState
+                        == VehicleStatus.CHARGING_ACTIVE;
+            }
+        } catch (Throwable unavailable) {
+            // Fall through: no cached telemetry means no charging cadence.
+        }
+        return false;
     }
 
     /** True when the car is moving: a recent breadcrumb pair that moved, or the ignition is on. */

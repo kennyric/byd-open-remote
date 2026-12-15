@@ -105,6 +105,18 @@ public class SecureConfigStoreTest {
     }
 
     @Test
+    public void batteryTariffsDefaultAndPersist() {
+        assertEquals(2050f, store.getAcTariffPerKwh(), 0.001f);
+        assertEquals(2466f, store.getDcTariffPerKwh(), 0.001f);
+
+        store.setAcTariffPerKwh(1500f);
+        store.setDcTariffPerKwh(3200f);
+
+        assertEquals(1500f, store.getAcTariffPerKwh(), 0.001f);
+        assertEquals(3200f, store.getDcTariffPerKwh(), 0.001f);
+    }
+
+    @Test
     public void theUnlockBurstStartsEmptyAndIsClearedByZero() {
         assertEquals(0L, store.getDriveBurstUntilMs());
 

@@ -10,6 +10,8 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
+import com.bydwatch.companion.battery.BatteryPoint;
+import com.bydwatch.companion.battery.BatterySample;
 import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.VehicleStatus;
 
@@ -35,7 +37,7 @@ public final class LocationStore {
     public static final String TAG = "BydLoc";
 
     private static final String DB_NAME = "location_history.db";
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
     /** How long a resolved OSRM road polyline stays usable before it is re-fetched. */
     public static final long ROUTE_CACHE_TTL_SECONDS = 7L * 24L * 3600L;
     /** Fixes closer than this are the same place. */
@@ -121,22 +123,24 @@ public final class LocationStore {
     }
 
     private void recordNow(VehicleStatus status, String source) {
-        if (!status.hasLocation()) {
-            diag("[store] skip no-location ts=" + status.gpsTs);
-            return;
-        }
         String vin = status.vin;
-        if (vin == null || vin.trim().isEmpty()) {
-            diag("[store] skip no-vin lat=" + fmt(status.latitude) + " lng=" + fmt(status.longitude));
-            return;
-        }
-
         long nowSec = System.currentTimeMillis() / 1000L;
         long ts = status.gpsTs != null && status.gpsTs > 0 ? status.gpsTs : nowSec;
         String tsSource = status.gpsTs != null && status.gpsTs > 0 ? "car" : "device";
         if (ts > nowSec + 600L) {
             ts = nowSec;
             tsSource = "device-clamped";
+        }
+        if (vin != null && !vin.trim().isEmpty()) {
+            appendBatterySample(vin, ts, status);
+        }
+        if (!status.hasLocation()) {
+            diag("[store] skip no-location ts=" + status.gpsTs);
+            return;
+        }
+        if (vin == null || vin.trim().isEmpty()) {
+            diag("[store] skip no-vin lat=" + fmt(status.latitude) + " lng=" + fmt(status.longitude));
+            return;
         }
 
         double lat = status.latitude;
@@ -212,10 +216,85 @@ public final class LocationStore {
                 lastId == null ? 1 : samples + 1));
     }
 
+    private void appendBatterySample(String vin, long ts, VehicleStatus status) {
+        try {
+            ContentValues values = new ContentValues();
+            values.put("vin", vin);
+            values.put("ts", ts);
+            if (status.soc > 0) {
+                values.put("soc", status.soc);
+            } else {
+                values.putNull("soc");
+            }
+            values.put("charging", status.chargingState);
+            if (status.hasChargePowerKw()) {
+                values.put("charge_kw", status.chargePowerKw);
+            }
+            if (status.chargeRemainingMinutes != null) {
+                values.put("remaining_min", status.chargeRemainingMinutes);
+            }
+            if (status.totalMileageKm != null) {
+                values.put("odo_km", status.totalMileageKm);
+            }
+            values.put("range_km", status.rangeKm);
+            db().insertWithOnConflict("battery_sample", null, values,
+                    SQLiteDatabase.CONFLICT_IGNORE);
+        } catch (Throwable failed) {
+            diag("[store] battery write failed: " + failed);
+        }
+    }
+
+    /** Battery samples for one car inside a window, oldest first. */
+    public List<BatteryPoint> batteryPoints(String vin, long sinceTs, long untilTs) {
+        List<BatteryPoint> out = new ArrayList<>();
+        if (vin == null || vin.trim().isEmpty()) return out;
+        try (Cursor c = db().rawQuery(
+                "SELECT ts, soc, charging, charge_kw, remaining_min, odo_km, range_km "
+                        + "FROM battery_sample WHERE vin = ? AND ts >= ? AND ts <= ? ORDER BY ts ASC",
+                new String[]{vin, String.valueOf(sinceTs), String.valueOf(untilTs)})) {
+            while (c.moveToNext()) {
+                out.add(new BatteryPoint(
+                        c.getLong(0),
+                        c.isNull(1) ? null : c.getInt(1),
+                        c.isNull(2) ? null : c.getInt(2),
+                        c.isNull(3) ? null : c.getDouble(3),
+                        c.isNull(4) ? null : c.getInt(4),
+                        c.isNull(5) ? null : c.getInt(5),
+                        c.isNull(6) ? null : c.getInt(6)));
+            }
+        } catch (Throwable unavailable) {
+            diag("[store] battery points read failed: " + unavailable);
+        }
+        return out;
+    }
+
     /**
      * Breadcrumbs for one car inside a window, oldest first. Reads happen on the caller's thread:
      * the timelapse screen loads them once, off the UI thread, before it starts playing.
      */
+    /** SOC history for the battery page, oldest first; rows without a SOC are kept as gaps. */
+    public List<BatterySample> batterySamples(String vin, long sinceTs) {
+        List<BatterySample> out = new ArrayList<>();
+        if (vin == null || vin.trim().isEmpty()) return out;
+        try (Cursor c = db().rawQuery(
+                "SELECT last_ts, soc, soc_first, odo_km, charging, source "
+                        + "FROM loc_ping WHERE vin = ? AND last_ts >= ? ORDER BY last_ts ASC",
+                new String[]{vin, String.valueOf(sinceTs)})) {
+            while (c.moveToNext()) {
+                out.add(new BatterySample(
+                        c.getLong(0),
+                        c.isNull(1) ? null : c.getInt(1),
+                        c.isNull(2) ? null : c.getInt(2),
+                        c.isNull(3) ? null : c.getInt(3),
+                        c.isNull(4) ? 0 : c.getInt(4),
+                        c.isNull(5) ? "" : c.getString(5)));
+            }
+        } catch (Throwable unavailable) {
+            diag("[store] battery read failed: " + unavailable);
+        }
+        return out;
+    }
+
     public List<Ping> pingsFor(String vin, long sinceTs, long untilTs) {
         List<Ping> pings = new ArrayList<>();
         if (vin == null || vin.trim().isEmpty()) return pings;
@@ -573,6 +652,7 @@ public final class LocationStore {
         try {
             db().delete("loc_ping", null, null);
             db().delete("route_cache", null, null);
+            db().delete("battery_sample", null, null);
         } catch (Throwable ignored) {
         }
     }
@@ -650,6 +730,7 @@ public final class LocationStore {
             db.execSQL("CREATE UNIQUE INDEX idx_ping_uniq ON loc_ping(vin, first_ts)");
             db.execSQL("CREATE INDEX idx_ping_time ON loc_ping(vin, last_ts DESC)");
             createRouteCacheTable(db);
+            createBatterySampleTable(db);
         }
 
         private static void createRouteCacheTable(SQLiteDatabase db) {
@@ -657,6 +738,21 @@ public final class LocationStore {
                     + "cache_key TEXT PRIMARY KEY,"
                     + "points_blob TEXT NOT NULL,"
                     + "cached_at_sec INTEGER NOT NULL)");
+        }
+
+        private static void createBatterySampleTable(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS battery_sample ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "vin TEXT NOT NULL,"
+                    + "ts INTEGER NOT NULL,"
+                    + "soc INTEGER,"
+                    + "charging INTEGER,"
+                    + "charge_kw REAL,"
+                    + "remaining_min INTEGER,"
+                    + "odo_km INTEGER,"
+                    + "range_km INTEGER)");
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_batt_uniq ON battery_sample(vin, ts)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_batt_time ON battery_sample(vin, ts DESC)");
         }
 
         @Override
@@ -669,6 +765,9 @@ public final class LocationStore {
             }
             if (oldVersion < 4 && !hasColumn(db, "loc_ping", "soc_first")) {
                 db.execSQL("ALTER TABLE loc_ping ADD COLUMN soc_first INTEGER");
+            }
+            if (oldVersion < 5) {
+                createBatterySampleTable(db);
             }
         }
 

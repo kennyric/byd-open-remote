@@ -1,5 +1,6 @@
 package com.bydwatch.companion.ui;
 
+import android.app.AlarmManager;
 import android.app.Application;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
@@ -10,6 +11,7 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepositoryTest;
 import com.bydwatch.companion.data.BydRepository;
+import com.bydwatch.companion.model.VehicleStatus;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -18,12 +20,14 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowAlarmManager;
 import org.robolectric.shadows.ShadowAppWidgetManager;
 import org.robolectric.shadows.ShadowJobService;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -38,6 +42,7 @@ public class WidgetSyncJobServiceTest {
 
     private Application app;
     private BydRepositoryTest.InMemoryConfigStore configStore;
+    private BydRepository repository;
 
     @Before
     public void setUp() {
@@ -48,8 +53,16 @@ public class WidgetSyncJobServiceTest {
         configStore = new BydRepositoryTest.InMemoryConfigStore();
         configStore.setWidgetSyncIntervalMinutes(30);
         configStore.setDriveTrackingEnabled(false);
-        BydWatchApp.setTestDependencies(configStore, new BydRepositoryTest.FakeBydGateway(),
-                new BydRepository(new BydRepositoryTest.FakeBydGateway(), configStore));
+        repository = new BydRepository(new BydRepositoryTest.FakeBydGateway(), configStore);
+        BydWatchApp.setTestDependencies(configStore, repository);
+    }
+
+    private void cachedChargingStatus() {
+        repository.setCachedStatus(new VehicleStatus.Builder(60, 250, true, false, null, 22, 1_700_000_000L)
+                .vin("VINCHARGING")
+                .chargingState(VehicleStatus.CHARGING_ACTIVE)
+                .chargePowerKw(7.2)
+                .build());
     }
 
     private static JobScheduler scheduler(Context context) {
@@ -60,6 +73,43 @@ public class WidgetSyncJobServiceTest {
         AppWidgetManager mgr = AppWidgetManager.getInstance(context);
         ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
         shadowMgr.createWidget(VehicleWidgetProvider.class, R.layout.widget_vehicle_2x2);
+    }
+
+    @Test
+    public void chargingCapsTheCadenceAtFiveMinutes() {
+        assertEquals(5, WidgetSyncJobService.CHARGING_INTERVAL_MINUTES);
+        cachedChargingStatus();
+
+        assertEquals(5, WidgetSyncJobService.getConfiguredIntervalMinutes(app));
+    }
+
+    @Test
+    public void aConnectedButNotChargingCarKeepsTheIdleCadence() {
+        repository.setCachedStatus(new VehicleStatus.Builder(60, 250, true, false, null, 22, 1_700_000_000L)
+                .vin("VINCONNECTED")
+                .chargingState(VehicleStatus.CHARGING_CONNECTED)
+                .build());
+
+        assertEquals(30, WidgetSyncJobService.getConfiguredIntervalMinutes(app));
+    }
+
+    @Test
+    public void chargingKeepsTheSchedulerNeededAndArmsTheShortAlarm() {
+        createActiveWidget(app);
+        WidgetSyncJobService.rescheduleIfIntervalChanged(app);
+        assertEquals(30 * MINUTE,
+                scheduler(app).getPendingJob(WidgetSyncJobService.JOB_ID_PERIODIC_SYNC).getIntervalMillis());
+
+        cachedChargingStatus();
+
+        assertTrue(WidgetSyncJobService.isSchedulerNeeded(app));
+        assertNull("Charging cadence (<15m) must not stay on JobScheduler",
+                scheduler(app).getPendingJob(WidgetSyncJobService.JOB_ID_PERIODIC_SYNC));
+        AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+        ShadowAlarmManager shadowAlarm = Shadows.shadowOf(am);
+        assertFalse("Charging cadence should arm the short AlarmManager wakeup",
+                shadowAlarm.getScheduledAlarms().isEmpty());
+        assertEquals(5, WidgetSyncJobService.getConfiguredIntervalMinutes(app));
     }
 
     @Test

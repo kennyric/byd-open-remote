@@ -1597,6 +1597,13 @@ public class MainActivity extends AppCompatActivity {
                     startActivity(new android.content.Intent(this, ChargingActivity.class));
                     return false;
                 }
+                if (item.getItemId() == R.id.nav_battery) {
+                    if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                        drawerLayout.closeDrawer(GravityCompat.START);
+                    }
+                    startActivity(com.bydwatch.companion.battery.BatteryActivity.intent(this));
+                    return false;
+                }
                 if (item.getItemId() == R.id.nav_advanced) {
                     if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
                         drawerLayout.closeDrawer(GravityCompat.START);

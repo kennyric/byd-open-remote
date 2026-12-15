@@ -77,6 +77,12 @@
             android:parentActivityName=".ui.MainActivity" />
 
         <activity
+            android:name=".battery.BatteryActivity"
+            android:exported="false"
+            android:label="@string/battery_title"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
             android:name=".ui.TimelapseActivity"
             android:exported="false"
             android:label="@string/timelapse_title" />

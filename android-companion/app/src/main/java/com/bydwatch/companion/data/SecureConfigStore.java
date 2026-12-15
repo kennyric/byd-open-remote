@@ -74,6 +74,8 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_LAST_VEHICLE_ON_TS = "byd_last_vehicle_on_ts";
     private static final String PREF_SESSION_TTL_MINUTES = "byd_session_ttl_minutes";
     private static final String PREF_BATTERY_CAPACITY_KWH = "byd_battery_capacity_kwh";
+    private static final String PREF_AC_TARIFF_PER_KWH = "byd_ac_tariff_per_kwh";
+    private static final String PREF_DC_TARIFF_PER_KWH = "byd_dc_tariff_per_kwh";
     private static final String PREF_WIDGET_STYLE = "byd_widget_style";
     private static final String PREF_HIDE_EXTRA_CONTROLS = "byd_hide_extra_controls";
     private static final String PREF_HIDE_SEAT_VENTILATION = "hide_seat_ventilation";
@@ -253,6 +255,26 @@ public class SecureConfigStore implements ConfigStore {
         } else {
             prefs.edit().remove(PREF_BATTERY_CAPACITY_KWH).apply();
         }
+    }
+
+    @Override
+    public float getAcTariffPerKwh() {
+        return prefs.getFloat(PREF_AC_TARIFF_PER_KWH, DEFAULT_AC_TARIFF_PER_KWH);
+    }
+
+    @Override
+    public void setAcTariffPerKwh(float tariff) {
+        prefs.edit().putFloat(PREF_AC_TARIFF_PER_KWH, tariff).apply();
+    }
+
+    @Override
+    public float getDcTariffPerKwh() {
+        return prefs.getFloat(PREF_DC_TARIFF_PER_KWH, DEFAULT_DC_TARIFF_PER_KWH);
+    }
+
+    @Override
+    public void setDcTariffPerKwh(float tariff) {
+        prefs.edit().putFloat(PREF_DC_TARIFF_PER_KWH, tariff).apply();
     }
 
     @Override

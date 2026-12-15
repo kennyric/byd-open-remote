@@ -136,6 +136,14 @@ public interface ConfigStore {
 
     void setBatteryCapacityKwh(float kwh);
 
+    float DEFAULT_AC_TARIFF_PER_KWH = 2050f;
+    float DEFAULT_DC_TARIFF_PER_KWH = 2466f;
+
+    default float getAcTariffPerKwh() { return DEFAULT_AC_TARIFF_PER_KWH; }
+    default void setAcTariffPerKwh(float tariff) {}
+    default float getDcTariffPerKwh() { return DEFAULT_DC_TARIFF_PER_KWH; }
+    default void setDcTariffPerKwh(float tariff) {}
+
     default List<VehicleSummary> getVehicles() { return Collections.emptyList(); }
     default void setVehicles(List<VehicleSummary> vehicles) {}
     /** Epoch millis of the last successful vehicle-list fetch (0 when never fetched). */
