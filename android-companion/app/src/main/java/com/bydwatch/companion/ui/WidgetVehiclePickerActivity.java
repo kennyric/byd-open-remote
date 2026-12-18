@@ -16,6 +16,7 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.model.VehicleMeta;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
 
@@ -78,14 +79,17 @@ public class WidgetVehiclePickerActivity extends AppCompatActivity {
         if (cars != null) {
             for (VehicleSummary car : cars) {
                 if (car == null || car.vin == null || car.vin.trim().isEmpty()) continue;
-                String meta = maskVin(car.vin) + " · " + car.watchShortLabel();
+                String identity = VehicleMeta.displayIdentity(car,
+                        configStore != null && configStore.isVehicleShowPlate(car.vin),
+                        configStore != null ? configStore.getVehiclePlate(car.vin) : "");
+                String meta = identity + " · " + car.watchShortLabel();
                 VehicleStatus st = repository != null ? repository.getStatusForVin(car.vin) : null;
                 if (st != null) {
-                    meta = maskVin(car.vin) + " · " + st.soc + "% · " + st.rangeKm + " km";
+                    meta = identity + " · " + st.soc + "% · " + st.rangeKm + " km";
                 } else if (car.vin.equals(activeVin)) {
                     VehicleStatus live = repository != null ? repository.getCachedStatus() : null;
                     if (live != null) {
-                        meta = maskVin(car.vin) + " · " + live.soc + "% · " + live.rangeKm + " km";
+                        meta = identity + " · " + live.soc + "% · " + live.rangeKm + " km";
                     }
                 }
                 container.addView(buildRow(container, car.vin, car.watchShortLabel(), meta, bound));
@@ -115,10 +119,5 @@ public class WidgetVehiclePickerActivity extends AppCompatActivity {
             }
         });
         return row;
-    }
-
-    private static String maskVin(String vin) {
-        if (vin == null || vin.length() <= 4) return "••••";
-        return "••••" + vin.substring(vin.length() - 4);
     }
 }

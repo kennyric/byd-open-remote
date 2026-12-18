@@ -12,6 +12,15 @@
     "deviceType": [
       "liteWearable"
     ],
+    "metaData": {
+      "customizeData": [
+        {
+          "name": "supportLists",
+          "value": "com.bydopenremote.app:D1670D073C1A8542B780802ADFCC41DE58875BC598ADCC7644D8CC8F155CB899",
+          "extra": ""
+        }
+      ]
+    },
     "distro": {
       "deliveryWithInstall": true,
       "moduleName": "entry",

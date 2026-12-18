@@ -2,10 +2,12 @@ package com.bydwatch.companion.battery;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -14,10 +16,12 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.LocationStore;
 import com.bydwatch.companion.model.VehicleStatus;
@@ -51,6 +55,7 @@ public final class BatteryActivity extends AppCompatActivity {
     private static final String RANGE_ALL = "all";
 
     private ConfigStore configStore;
+    private BydRepository repository;
     private LocationStore store;
     private SocChartView chart;
     private BatteryIconView batteryIcon;
@@ -66,8 +71,9 @@ public final class BatteryActivity extends AppCompatActivity {
     private TextView cyclesValue;
     private TextView cyclesCaption;
     private TextView lastFullValue;
-    private TextView noSessions;
-    private LinearLayout sessionContainer;
+    private TextView lastFullCaption;
+    private TextView noActivity;
+    private LinearLayout activityContainer;
 
     private long rangeSeconds = 24 * HOUR;
     private String rangeKey = RANGE_24H;
@@ -89,6 +95,7 @@ public final class BatteryActivity extends AppCompatActivity {
 
         BydWatchApp app = getApplication() instanceof BydWatchApp ? (BydWatchApp) getApplication() : null;
         configStore = app != null ? app.getConfigStore() : null;
+        repository = app != null ? app.getRepository() : null;
         store = LocationStore.get(this);
 
         chart = findViewById(R.id.socChart);
@@ -105,8 +112,9 @@ public final class BatteryActivity extends AppCompatActivity {
         cyclesValue = findViewById(R.id.tvBatteryCyclesValue);
         cyclesCaption = findViewById(R.id.tvBatteryCyclesCaption);
         lastFullValue = findViewById(R.id.tvBatteryLastFullValue);
-        noSessions = findViewById(R.id.tvBatteryNoSessions);
-        sessionContainer = findViewById(R.id.containerBatterySessions);
+        lastFullCaption = findViewById(R.id.tvBatteryLastFullCaption);
+        noActivity = findViewById(R.id.tvBatteryNoActivity);
+        activityContainer = findViewById(R.id.containerBatteryActivity);
 
         View back = findViewById(R.id.btnBatteryBack);
         if (back != null) back.setOnClickListener(v -> finish());
@@ -180,7 +188,7 @@ public final class BatteryActivity extends AppCompatActivity {
         updateHero(summary, capacity);
         updateChartLabel();
         updateTiles(summary, capacity);
-        updateSessions();
+        updateActivity(summary.sessions, summary.discharges);
 
         if (empty != null) {
             empty.setVisibility(hasValidSoc(points) ? View.GONE : View.VISIBLE);
@@ -237,71 +245,187 @@ public final class BatteryActivity extends AppCompatActivity {
 
     private void updateTiles(BatteryStats.Summary summary, float capacity) {
         String dash = getString(R.string.battery_no_value);
-        if (capacity <= 0f) {
-            String setCapacity = getString(R.string.battery_set_capacity_caption);
-            healthValue.setText(dash);
-            healthCaption.setText(setCapacity);
-            consumptionValue.setText(dash);
-            consumptionCaption.setText(setCapacity);
-            cyclesValue.setText(dash);
-            cyclesCaption.setText(setCapacity);
-        } else {
-            if (summary.healthPercent != null) {
-                healthValue.setText(formatOne(summary.healthPercent) + "%");
-                double implied = summary.healthPercent / 100.0 * capacity;
-                healthCaption.setText(getString(R.string.battery_health_caption_fmt,
-                        formatOne(implied), formatOne(capacity)));
-            } else {
-                healthValue.setText(dash);
-                healthCaption.setText(dash);
-            }
+        boolean hasSessions = summary.sessions != null && !summary.sessions.isEmpty();
 
+        if (hasSessions) {
+            healthValue.setText(formatEnergyValue(summary.totalKwh));
+            healthCaption.setText(formatEnergyCaption(this, summary));
+        } else {
+            healthValue.setText(dash);
+            healthCaption.setText(R.string.battery_no_charges_in_range);
+        }
+
+        if (capacity <= 0f) {
+            consumptionValue.setText(dash);
+            consumptionCaption.setText(R.string.battery_set_capacity_caption);
+        } else {
             consumptionValue.setText(summary.consumption != null
                     ? formatOne(summary.consumption) : dash);
             consumptionCaption.setText(getString(R.string.battery_consumption_caption_fmt,
                     getString(rangeCaptionRes())));
-
-            if (summary.cycles != null) {
-                cyclesValue.setText(formatOne(summary.cycles));
-                cyclesCaption.setText(getString(R.string.battery_cycles_caption_fmt,
-                        formatThousands(summary.totalKwh)));
-            } else {
-                cyclesValue.setText(dash);
-                cyclesCaption.setText(dash);
-            }
         }
 
-        if (summary.lastFullChargeTs != null) {
-            lastFullValue.setText(new SimpleDateFormat("d MMM", Locale.getDefault())
-                    .format(new Date(summary.lastFullChargeTs * 1000L)));
-        } else {
-            lastFullValue.setText(dash);
-        }
+        cyclesValue.setText(formatLastChargeValue(this, summary));
+        cyclesCaption.setText(formatLastChargeCaption(this, summary));
+        lastFullValue.setText(formatLastFullValue(this, summary.lastFullChargeTs));
+        lastFullCaption.setText(formatLastFullCaption(this, summary.lastFullChargeTs));
     }
 
-    private void updateSessions() {
-        if (sessionContainer == null) return;
-        sessionContainer.removeAllViews();
-        boolean isEmpty = sessions == null || sessions.isEmpty();
-        if (noSessions != null) {
-            noSessions.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
+    static String formatEnergyValue(double totalKwh) {
+        return formatOne(totalKwh);
+    }
+
+    static String formatEnergyCaption(Context context, BatteryStats.Summary summary) {
+        if (summary.sessions == null || summary.sessions.isEmpty()) {
+            return context.getString(R.string.battery_no_charges_in_range);
+        }
+        double cost = 0.0;
+        for (BatteryStats.ChargeSession session : summary.sessions) {
+            if (session != null) cost += session.costRp;
+        }
+        int count = summary.sessions.size();
+        String countText = context.getResources().getQuantityString(
+                R.plurals.battery_charge_count, count, count);
+        if (cost > 0.0) {
+            return context.getString(R.string.battery_energy_caption_fmt,
+                    countText, formatRupiahText(context, cost));
+        }
+        return context.getString(R.string.battery_energy_caption_no_cost_fmt, countText);
+    }
+
+    static String formatLastChargeValue(Context context, BatteryStats.Summary summary) {
+        if (summary.sessions == null || summary.sessions.isEmpty()) {
+            return context.getString(R.string.battery_no_value);
+        }
+        return formatDurationText(context, summary.sessions.get(0).durationMin);
+    }
+
+    static String formatLastChargeCaption(Context context, BatteryStats.Summary summary) {
+        if (summary.sessions == null || summary.sessions.isEmpty()) {
+            return context.getString(R.string.battery_no_charges_in_range);
+        }
+        BatteryStats.ChargeSession session = summary.sessions.get(0);
+        String type = context.getString(session.dc
+                ? R.string.battery_dc_fast
+                : R.string.battery_charge_type_ac);
+        return context.getString(R.string.battery_last_charge_caption_fmt,
+                type, session.startSoc, session.endSoc, formatOne(session.kwh));
+    }
+
+    static String formatLastFullValue(Context context, Long lastFullTs) {
+        if (lastFullTs == null) {
+            return context.getString(R.string.battery_no_value);
+        }
+        return new SimpleDateFormat("d MMM", Locale.getDefault())
+                .format(new Date(lastFullTs * 1000L));
+    }
+
+    static String formatLastFullCaption(Context context, Long lastFullTs) {
+        if (lastFullTs == null) {
+            return context.getString(R.string.battery_last_full_none);
+        }
+        return new SimpleDateFormat("HH:mm", Locale.getDefault())
+                .format(new Date(lastFullTs * 1000L));
+    }
+
+    private void updateActivity(List<BatteryStats.ChargeSession> chargeSessions,
+                                List<BatteryStats.DischargeSession> dischargeSessions) {
+        if (activityContainer == null) return;
+        activityContainer.removeAllViews();
+        List<BatteryHistoryList.Row> rows =
+                BatteryHistoryList.merge(chargeSessions, dischargeSessions);
+        boolean isEmpty = rows.isEmpty();
+        if (noActivity != null) {
+            noActivity.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
         }
         if (isEmpty) return;
 
+        Locale locale = Locale.getDefault();
+        List<BatteryHistoryList.DaySection> sections = BatteryHistoryList.groupByDay(
+                rows, System.currentTimeMillis(), locale,
+                getString(R.string.battery_day_today_fmt),
+                getString(R.string.battery_day_yesterday_fmt));
         LayoutInflater inflater = LayoutInflater.from(this);
-        for (BatteryStats.ChargeSession session : sessions) {
-            View row = inflater.inflate(R.layout.item_battery_session, sessionContainer, false);
-            TextView title = row.findViewById(R.id.tvSessionTitle);
-            TextView sub = row.findViewById(R.id.tvSessionSub);
-            TextView kwh = row.findViewById(R.id.tvSessionKwh);
-            TextView cost = row.findViewById(R.id.tvSessionCost);
-            title.setText(session.dc ? R.string.battery_dc_fast : R.string.battery_ac_charge);
-            sub.setText(formatSessionSub(session));
-            kwh.setText(getString(R.string.battery_session_kwh_fmt, formatOne(session.kwh)));
-            cost.setText(formatRupiah(session.costRp));
-            row.setOnClickListener(v -> showSessionDialog(session));
-            sessionContainer.addView(row);
+        for (BatteryHistoryList.DaySection section : sections) {
+            TextView header = (TextView) inflater.inflate(
+                    R.layout.item_battery_day_header, activityContainer, false);
+            header.setText(section.label);
+            activityContainer.addView(header);
+            for (BatteryHistoryList.Row item : section.rows) {
+                View row = inflater.inflate(
+                        R.layout.item_battery_session, activityContainer, false);
+                bindActivityRow(row, item);
+                activityContainer.addView(row);
+            }
         }
+    }
+
+    private void bindActivityRow(View row, BatteryHistoryList.Row item) {
+        ImageView icon = row.findViewById(R.id.ivSessionIcon);
+        TextView title = row.findViewById(R.id.tvSessionTitle);
+        TextView sub = row.findViewById(R.id.tvSessionSub);
+        TextView soc = row.findViewById(R.id.tvSessionSoc);
+        TextView delta = row.findViewById(R.id.tvSessionDelta);
+        TextView kwh = row.findViewById(R.id.tvSessionKwh);
+        TextView cost = row.findViewById(R.id.tvSessionCost);
+
+        if (item.isCharge()) {
+            BatteryStats.ChargeSession session = item.charge;
+            title.setText(getString(session.dc
+                            ? R.string.battery_dc_fast_title_fmt
+                            : R.string.battery_ac_charge_title_fmt,
+                    formatDuration(session.durationMin)));
+            sub.setText(formatRowTimeRange(session.startTs, session.endTs, session.endEstimated));
+            soc.setText(getString(R.string.battery_row_soc_fmt,
+                    session.startSoc, session.endSoc));
+            int change = session.endSoc - session.startSoc;
+            delta.setText(change >= 0
+                    ? getString(R.string.battery_row_delta_pos_fmt, change)
+                    : getString(R.string.battery_discharge_soc_fmt, -change));
+            kwh.setText(getString(R.string.battery_session_kwh_fmt, formatOne(session.kwh)));
+            cost.setVisibility(View.VISIBLE);
+            cost.setText(formatRupiah(session.costRp));
+
+            int accent = ContextCompat.getColor(this, R.color.accent_emerald);
+            icon.setImageResource(R.drawable.ic_slot_bolt);
+            icon.setImageTintList(ColorStateList.valueOf(accent));
+            icon.setBackgroundTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(this, R.color.surface_inner)));
+            delta.setTextColor(accent);
+            kwh.setTextColor(accent);
+            row.setOnClickListener(v -> showSessionDialog(session));
+        } else {
+            BatteryStats.DischargeSession session = item.discharge;
+            title.setText(getString(R.string.battery_discharge_title_fmt,
+                    formatDuration(session.durationMin)));
+            sub.setText(formatRowTimeRange(session.startTs, session.endTs, false));
+            soc.setText(getString(R.string.battery_row_soc_fmt,
+                    session.startSoc, session.endSoc));
+            delta.setText(getString(R.string.battery_discharge_soc_fmt, session.socDrop));
+            kwh.setText(getString(R.string.battery_discharge_kwh_fmt, formatOne(session.kwh)));
+            cost.setVisibility(View.GONE);
+            cost.setText("");
+
+            int amber = ContextCompat.getColor(this, R.color.accent_amber);
+            icon.setImageResource(R.drawable.ic_trending_down);
+            icon.setImageTintList(ColorStateList.valueOf(amber));
+            icon.setBackgroundTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(this, R.color.accent_amber_bg)));
+            delta.setTextColor(amber);
+            kwh.setTextColor(amber);
+            row.setClickable(false);
+            row.setFocusable(false);
+            row.setOnClickListener(null);
+        }
+    }
+
+    private String formatRowTimeRange(long startTs, long endTs, boolean estimated) {
+        return BatteryHistoryList.formatTimeRange(startTs, endTs, estimated,
+                Locale.getDefault(),
+                getString(R.string.battery_row_time_same_fmt),
+                getString(R.string.battery_row_time_same_estimated_fmt),
+                getString(R.string.battery_row_time_cross_fmt),
+                getString(R.string.battery_row_time_cross_estimated_fmt));
     }
 
     private String formatSessionSub(BatteryStats.ChargeSession session) {
@@ -310,6 +434,11 @@ public final class BatteryActivity extends AppCompatActivity {
         String day = new SimpleDateFormat("EEE", Locale.getDefault()).format(start);
         String startTime = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(start);
         String endTime = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(end);
+        if (session.endEstimated) {
+            String endDay = new SimpleDateFormat("EEE", Locale.getDefault()).format(end);
+            return getString(R.string.battery_session_time_estimated_fmt, day, startTime,
+                    endDay, endTime, session.startSoc, session.endSoc);
+        }
         return getString(R.string.battery_session_time_fmt, day, startTime, endTime,
                 session.startSoc, session.endSoc);
     }
@@ -333,8 +462,15 @@ public final class BatteryActivity extends AppCompatActivity {
         dialogChart.setData(sessionPoints, Collections.emptyList());
 
         chips.removeAllViews();
-        addChip(chips, formatDuration(session.durationMin));
-        addChip(chips, getString(R.string.battery_chip_avg_kw_fmt, formatOne(session.avgKw)));
+        String duration = formatDuration(session.durationMin);
+        String avgKw = getString(R.string.battery_chip_avg_kw_fmt, formatOne(session.avgKw));
+        if (session.endEstimated) {
+            addChip(chips, getString(R.string.battery_chip_estimated_fmt, duration));
+            addChip(chips, getString(R.string.battery_chip_estimated_fmt, avgKw));
+        } else {
+            addChip(chips, duration);
+            addChip(chips, avgKw);
+        }
         addChip(chips, formatRupiah(session.costRp));
         if (session.impliedCapacityKwh != null) {
             addChip(chips, getString(R.string.battery_chip_implied_fmt,
@@ -357,11 +493,16 @@ public final class BatteryActivity extends AppCompatActivity {
     }
 
     private String formatDuration(double minutes) {
+        return formatDurationText(this, minutes);
+    }
+
+    static String formatDurationText(Context context, double minutes) {
         int total = Math.max(0, (int) Math.round(minutes));
         if (total >= 60) {
-            return getString(R.string.battery_chip_duration_hm_fmt, total / 60, total % 60);
+            return context.getString(R.string.battery_chip_duration_hm_fmt,
+                    total / 60, total % 60);
         }
-        return getString(R.string.battery_chip_duration_min_fmt, total);
+        return context.getString(R.string.battery_chip_duration_min_fmt, total);
     }
 
     private void showSettingsDialog() {
@@ -443,10 +584,14 @@ public final class BatteryActivity extends AppCompatActivity {
     }
 
     private String formatRupiah(double value) {
+        return formatRupiahText(this, value);
+    }
+
+    static String formatRupiahText(Context context, double value) {
         NumberFormat format = NumberFormat.getNumberInstance(new Locale("id", "ID"));
         format.setMinimumFractionDigits(0);
         format.setMaximumFractionDigits(0);
-        return getString(R.string.battery_rp_fmt, format.format(value));
+        return context.getString(R.string.battery_rp_fmt, format.format(value));
     }
 
     private void shareCsv() {

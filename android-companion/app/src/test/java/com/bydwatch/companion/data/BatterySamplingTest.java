@@ -39,7 +39,7 @@ public class BatterySamplingTest {
 
     @Test
     public void eachPollAppendsAFullBatterySample() {
-        long ts = System.currentTimeMillis() / 1000L - 100L;
+        long ts = System.currentTimeMillis() / 1000L - 3600L;
         VehicleStatus status = new VehicleStatus.Builder(64, 155, true, false, null, 22, ts)
                 .vin("VINBATT")
                 .location(-5.420587, 105.269643, ts)
@@ -49,12 +49,15 @@ public class BatterySamplingTest {
                 .totalMileageKm(12345)
                 .build();
 
+        long before = System.currentTimeMillis() / 1000L;
         store.recordNowForTesting(status, "test");
+        long after = System.currentTimeMillis() / 1000L;
 
         List<BatteryPoint> points = store.batteryPoints("VINBATT", 0L, Long.MAX_VALUE);
         assertEquals(1, points.size());
         BatteryPoint point = points.get(0);
-        assertEquals(ts, point.ts);
+        assertTrue(point.ts >= before && point.ts <= after);
+        assertEquals(ts, store.lastTimestampForTesting());
         assertEquals(Integer.valueOf(64), point.soc);
         assertEquals(Integer.valueOf(VehicleStatus.CHARGING_ACTIVE), point.charging);
         assertEquals(Double.valueOf(7.2), point.chargeKw);
@@ -105,20 +108,28 @@ public class BatterySamplingTest {
     }
 
     @Test
-    public void duplicatePollAtTheSameTimestampIsIgnored() {
-        long ts = System.currentTimeMillis() / 1000L - 80L;
-        VehicleStatus first = new VehicleStatus.Builder(64, 155, true, false, null, 22, ts)
+    public void repeatedPollsSharingOneGpsFixKeepDistinctBatterySamples() {
+        long gpsTs = System.currentTimeMillis() / 1000L - 120L;
+        long before = System.currentTimeMillis() / 1000L;
+        VehicleStatus first = new VehicleStatus.Builder(64, 155, true, false, null, 22, gpsTs)
                 .vin("VINBATT")
-                .location(-5.420587, 105.269643, ts)
+                .location(-5.420587, 105.269643, gpsTs)
                 .build();
         VehicleStatus second = first.toBuilder().soc(60).build();
 
         store.recordNowForTesting(first, "test");
         store.recordNowForTesting(second, "test");
+        long after = System.currentTimeMillis() / 1000L;
 
         List<BatteryPoint> points = store.batteryPoints("VINBATT", 0L, Long.MAX_VALUE);
-        assertEquals(1, points.size());
+        assertEquals(2, points.size());
         assertEquals(Integer.valueOf(64), points.get(0).soc);
+        assertEquals(Integer.valueOf(60), points.get(1).soc);
+        assertTrue(points.get(0).ts >= before && points.get(0).ts <= after + 2);
+        assertTrue(points.get(1).ts > points.get(0).ts);
+        assertTrue(points.get(1).ts <= after + 2);
+        assertEquals(1, store.rowCountForTesting());
+        assertEquals(gpsTs, store.lastTimestampForTesting());
     }
 
     @Test
@@ -141,16 +152,24 @@ public class BatterySamplingTest {
                 .location(-5.420587, 105.269643, now - 150L)
                 .build();
 
+        store.recordNowForTesting(early, "test");
         store.recordNowForTesting(middle, "test");
         store.recordNowForTesting(late, "test");
-        store.recordNowForTesting(early, "test");
         store.recordNowForTesting(otherCar, "test");
 
-        List<BatteryPoint> points = store.batteryPoints("VIN_A", now - 250L, now - 100L);
-        assertEquals(2, points.size());
-        assertEquals(now - 200L, points.get(0).ts);
-        assertEquals(now - 100L, points.get(1).ts);
-        assertEquals(Integer.valueOf(50), points.get(0).soc);
-        assertEquals(Integer.valueOf(60), points.get(1).soc);
+        List<BatteryPoint> points = store.batteryPoints("VIN_A", 0L, Long.MAX_VALUE);
+        assertEquals(3, points.size());
+        assertEquals(Integer.valueOf(40), points.get(0).soc);
+        assertEquals(Integer.valueOf(50), points.get(1).soc);
+        assertEquals(Integer.valueOf(60), points.get(2).soc);
+        assertTrue(points.get(0).ts < points.get(1).ts);
+        assertTrue(points.get(1).ts < points.get(2).ts);
+
+        long middleTs = points.get(1).ts;
+        List<BatteryPoint> windowed = store.batteryPoints("VIN_A", middleTs, middleTs);
+        assertEquals(1, windowed.size());
+        assertEquals(Integer.valueOf(50), windowed.get(0).soc);
+        assertEquals(1, store.batteryPoints("VIN_B", 0L, Long.MAX_VALUE).size());
+        assertTrue(store.batteryPoints("VIN_C", 0L, Long.MAX_VALUE).isEmpty());
     }
 }

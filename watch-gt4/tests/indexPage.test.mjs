@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   COMPANION_PKG,
@@ -386,5 +387,19 @@ describe('Watch GT 4 index page controller', () => {
     assert.equal(client.sentPayloads[1].acDurationMin, 25);
 
     page.onDestroy();
+  });
+
+  it('declares supportLists metadata and binds the real wearengine module', () => {
+    const cfg = fs.readFileSync(new URL('../entry/src/main/config.json', import.meta.url), 'utf8');
+    const parsed = JSON.parse(cfg);
+    const entries = parsed.module.metaData.customizeData;
+    const support = entries.find((entry) => entry.name === 'supportLists');
+    assert.ok(support);
+    assert.ok(support.value.includes('com.bydopenremote.app'));
+    assert.ok(support.value.includes('D1670D073C1A8542B780802ADFCC41DE58875BC598ADCC7644D8CC8F155CB899'));
+
+    const wear = fs.readFileSync(new URL('../entry/src/main/js/default/wearengine/wearengine.js', import.meta.url), 'utf8');
+    assert.ok(wear.includes('@system.wearengine'));
+    assert.ok(!wear.includes("'@system.wear'"));
   });
 });

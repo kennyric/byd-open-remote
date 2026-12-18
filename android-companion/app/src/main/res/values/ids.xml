@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Declared in main so Java can reference them in both debug and release builds. -->
+    <item name="debugZoomStrip" type="id" />
+    <item name="tvDebugZoomLabel" type="id" />
+    <item name="btnDebugZoomMinus" type="id" />
+    <item name="btnDebugZoomPlus" type="id" />
+    <item name="debugMapZoomStrip" type="id" />
+    <item name="tvDebugMapZoomLabel" type="id" />
+    <item name="btnDebugMapZoomMinus" type="id" />
+    <item name="btnDebugMapZoomPlus" type="id" />
+</resources>

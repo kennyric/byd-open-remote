@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Edit one car: display name plus its icon (emoji or photo). -->
+<!-- Edit one car: display name, icon (emoji or photo) and identity badge. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -40,13 +40,16 @@
         android:orientation="horizontal">
 
         <FrameLayout
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:background="@drawable/bg_panel_inner"
-            android:backgroundTint="?attr/colorPrimaryContainer">
+            android:id="@+id/flEditIconPreview"
+            android:layout_width="104dp"
+            android:layout_height="104dp"
+            android:background="@drawable/bg_circle"
+            android:backgroundTint="?attr/colorPrimaryContainer"
+            android:clipChildren="true"
+            android:clipToOutline="true">
 
-            <ImageView
-                android:id="@+id/ivEditIconPreview"
+            <com.bydwatch.companion.ui.CropImageView
+                android:id="@+id/ivEditCropPreview"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:contentDescription="@string/garage_icon_desc"
@@ -59,14 +62,14 @@
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:text="🚗"
-                android:textSize="24sp" />
+                android:textSize="44sp" />
         </FrameLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.BydWatch.TextInputLayout"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="14dp"
             android:layout_weight="1">
 
             <com.google.android.material.textfield.TextInputEditText
@@ -153,6 +156,67 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="10sp" />
     </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:text="@string/edit_meta_label"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="10sp" />
+
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/toggleVehicleMeta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnMetaVin"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="@string/edit_meta_vin"
+            android:textAllCaps="false"
+            android:textSize="11sp"
+            app:cornerRadius="12dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnMetaPlate"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="@string/edit_meta_plate"
+            android:textAllCaps="false"
+            android:textSize="11sp"
+            app:cornerRadius="12dp" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.BydWatch.TextInputLayout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/etVehiclePlate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/edit_plate_hint"
+            android:importantForAutofill="no"
+            android:inputType="textCapCharacters"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textSize="14sp" />
+    </com.google.android.material.textfield.TextInputLayout>
 
     <LinearLayout
         android:layout_width="match_parent"

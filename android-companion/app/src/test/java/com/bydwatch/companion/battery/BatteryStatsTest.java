@@ -38,9 +38,9 @@ public class BatteryStatsTest {
                 charge(30L * 60L, 30, 7.0),
                 // Exactly 30 min from the previous sample: still the same session.
                 charge(60L * 60L, 40, 7.0),
-                // 30 min + 1 s later: a new session starts.
-                charge(90L * 60L + 1L, 50, 7.0),
-                charge(120L * 60L + 1L, 60, 7.0));
+                // 30 min + 1 s later, but SOC did not rise: a new session starts.
+                charge(90L * 60L + 1L, 40, 7.0),
+                charge(120L * 60L + 1L, 50, 7.0));
 
         List<BatteryStats.ChargeSession> sessions =
                 BatteryStats.sessions(points, 60f, 2f, 5f);
@@ -70,10 +70,11 @@ public class BatteryStatsTest {
     }
 
     @Test
-    public void acVersusDcTariffIsChosenFromPeakPower() {
+    public void acVersusDcTariffIsChosenFromAveragePower() {
         List<BatteryPoint> acPoints = Arrays.asList(
                 charge(0L, 20, 7.0),
-                charge(1800L, 30, 10.0));
+                // One 13 kW spike: peak > 11 kW, but average is (7+13)/2 = 10 kW.
+                charge(1800L, 30, 13.0));
         List<BatteryPoint> dcPoints = Arrays.asList(
                 charge(0L, 20, 50.0),
                 charge(1800L, 40, 60.0));
@@ -85,10 +86,12 @@ public class BatteryStatsTest {
 
         assertFalse(ac.dc);
         assertTrue(dc.dc);
-        assertEquals(10.0, ac.peakKw, 1e-9);
+        assertEquals(13.0, ac.peakKw, 1e-9);
         assertEquals(60.0, dc.peakKw, 1e-9);
-        // Trapezoid: (7+10)/2 kW * 0.5 h = 4.25 kWh; (50+60)/2 * 0.5 h = 27.5 kWh.
-        assertEquals(4.25 * 2.0, ac.costRp, 1e-9);
+        assertEquals(10.0, ac.avgKw, 1e-9);
+        assertEquals(55.0, dc.avgKw, 1e-9);
+        // Trapezoid: (7+13)/2 kW * 0.5 h = 5 kWh; (50+60)/2 * 0.5 h = 27.5 kWh.
+        assertEquals(5.0 * 2.0, ac.costRp, 1e-9);
         assertEquals(27.5 * 5.0, dc.costRp, 1e-9);
     }
 
@@ -126,18 +129,99 @@ public class BatteryStatsTest {
     }
 
     @Test
-    public void consumptionIgnoresChargingSamples() {
+    public void consumptionDoesNotPairAcrossChargingSamples() {
         List<BatteryPoint> points = Arrays.asList(
                 drive(0L, 80, 1000),
-                // Charging in the middle must not contribute its SOC gain or be paired.
+                // Charging resets the baseline, so the pre-charge sample is never paired
+                // with a post-charge sample.
                 charge(500L, 75, 7.0),
-                drive(1000L, 70, 1050));
+                drive(1000L, 75, 1025),
+                drive(1500L, 70, 1050));
 
         Double consumption = BatteryStats.consumptionKwhPer100Km(points, 60f);
 
         assertNotNull(consumption);
-        // -(-10)/100 * 60 kWh over 50 km = 12 kWh/100km.
+        // Only the post-charge pair counts: -(-5)/100 * 60 kWh over 25 km = 12 kWh/100km.
         assertEquals(12.0, consumption, 1e-9);
+    }
+
+    /**
+     * Owner's 24h export (VIN LGXCE4CC2S2223128, 30.08 kWh pack): a 20 km morning drive,
+     * 18 charging samples from 47% to 57%, a 7 h telemetry gap to 98% with odo +8 km, then a
+     * 36 km drive down to 88% sampled every 30 min. Before the fix the charging samples left
+     * {@code previous} on the pre-charge sample and produced -15.5 kWh/100 km.
+     */
+    private static List<BatteryPoint> owner24hPoints() {
+        List<BatteryPoint> points = new ArrayList<>();
+        points.add(drive(1797343200L, 55, 26115));      // 14:00:00Z
+        points.add(drive(1797347782L, 47, 26135));      // 15:16:22Z
+        long chargeStart = 1797348687L;                 // 15:31:27Z
+        long chargeEnd = 1797353916L;                   // 16:58:36Z
+        for (int i = 0; i < 18; i++) {
+            long ts = chargeStart + (chargeEnd - chargeStart) * i / 17;
+            int soc = 47 + (10 * i) / 17;
+            points.add(point(ts, soc, VehicleStatus.CHARGING_ACTIVE, 2.1, 26135));
+        }
+        long ts = 1797378812L;                          // 23:53:32Z, 98%
+        int soc = 98;
+        int odo = 26143;
+        points.add(drive(ts, soc, odo));
+        int[] odoSteps = {4, 4, 4, 4, 4, 4, 3, 3, 3, 3};
+        for (int step = 0; step < odoSteps.length; step++) {
+            ts += 1800L;
+            soc -= 1;
+            odo += odoSteps[step];
+            points.add(drive(ts, soc, odo));
+        }
+        return points;
+    }
+
+    @Test
+    public void ownerExportConsumptionSkipsChargingGapAndUnloggedSocJump() {
+        Double consumption =
+                BatteryStats.consumptionKwhPer100Km(owner24hPoints(), 30.08f);
+
+        assertNotNull(consumption);
+        assertTrue("consumption must not be negative: " + consumption, consumption > 0.0);
+        // 18% of 30.08 kWh = 5.4144 kWh over 56 km = 9.67 kWh/100km.
+        assertEquals(9.67, consumption, 0.05);
+    }
+
+    @Test
+    public void consumptionSkipsLegsWithIncreasedSocButAdvancesTheBaseline() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 50, 1000),
+                drive(3600L, 55, 1010), // unlogged charging: skipped, but becomes baseline
+                drive(7200L, 50, 1040));
+
+        Double consumption = BatteryStats.consumptionKwhPer100Km(points, 60f);
+
+        assertNotNull(consumption);
+        // Only 55 -> 50 over 30 km counts: 3 kWh / 30 km = 10 kWh/100km.
+        assertEquals(10.0, consumption, 1e-9);
+    }
+
+    @Test
+    public void consumptionSkipsLegsLongerThanTwoHours() {
+        List<BatteryPoint> exactlyTwoHours = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(2L * 3600L, 70, 1050));
+        assertEquals(12.0,
+                BatteryStats.consumptionKwhPer100Km(exactlyTwoHours, 60f), 1e-9);
+
+        List<BatteryPoint> overTwoHours = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(2L * 3600L + 1L, 70, 1050));
+        assertNull(BatteryStats.consumptionKwhPer100Km(overTwoHours, 60f));
+    }
+
+    @Test
+    public void consumptionIsNullWhenAccumulatedEnergyIsNotPositive() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 50, 1000),
+                drive(1800L, 50, 1020));
+
+        assertNull(BatteryStats.consumptionKwhPer100Km(points, 60f));
     }
 
     @Test
@@ -189,6 +273,25 @@ public class BatteryStatsTest {
         // Pairs: 40 km at -5 SOC = 3 kWh; zero-odo pair skipped; 50 km at -10 SOC = 6 kWh;
         // last pair has null SOC. Total 9 kWh over 90 km = 10 kWh/100km.
         assertEquals(10.0, consumption, 1e-9);
+    }
+
+    @Test
+    public void consumptionCountsShortActiveLegsWhereOdometerDidNotTick() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(180L, 79, 1000),   // 3 min, zero odo: 1% = 0.6 kWh
+                drive(360L, 77, 1010),   // 10 km, -2%: 1.2 kWh
+                drive(540L, 76, 1010),   // 3 min, zero odo: 1% = 0.6 kWh
+                drive(720L, 74, 1020),   // 10 km, -2%: 1.2 kWh
+                drive(900L, 73, 1020),   // 3 min, zero odo: 1% = 0.6 kWh
+                drive(1080L, 72, 1025)); // 5 km, -1%: 0.6 kWh
+
+        Double consumption = BatteryStats.consumptionKwhPer100Km(points, 60f);
+
+        assertNotNull(consumption);
+        // 4.8 kWh (including 1.8 kWh from the zero-odo 3-min legs) over 25 km = 19.2.
+        // Without the zero-odo legs it would be 3.0 kWh / 25 km = 12.0.
+        assertEquals(19.2, consumption, 1e-9);
     }
 
     @Test
@@ -256,6 +359,140 @@ public class BatteryStatsTest {
         assertEquals(6000L, sessions.get(0).startTs);
         assertEquals(60, sessions.get(0).startSoc);
         assertEquals(70, sessions.get(0).endSoc);
+    }
+
+    @Test
+    public void sevenDayExportChargingAcrossGapsFormsOneAcSessionWithSocEnergy() {
+        List<BatteryPoint> points = Arrays.asList(
+                charge(1797520848L, 55, 11.5),
+                charge(1797524615L, 61, 11.5),
+                charge(1797541023L, 92, 11.5),
+                charge(1797545565L, 99, 11.5));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 30.08f, 2050f, 2500f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        assertEquals(55, session.startSoc);
+        assertEquals(99, session.endSoc);
+        assertEquals(0.44 * 30.08, session.kwh, 1e-6);
+        assertFalse(session.dc);
+        assertFalse(session.endEstimated);
+        assertFalse(session.hasPower);
+        assertEquals(0.44 * 30.08 * 2050.0, session.costRp, 1e-3);
+    }
+
+    @Test
+    public void ownerExportChargingSessionIsExtendedAcrossTheTelemetryGap() {
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(owner24hPoints(), 30.08f, 2050f, 2500f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        assertTrue(session.endEstimated);
+        assertEquals(1797348687L, session.startTs);
+        assertEquals(1797378812L, session.endTs);
+        assertEquals(47, session.startSoc);
+        assertEquals(98, session.endSoc);
+        assertFalse(session.hasPower);
+        // Gap-extended energy comes from the extended dSOC, not the partial power integration.
+        assertEquals(51.0 / 100.0 * 30.08, session.kwh, 1e-6);
+        assertEquals((51.0 / 100.0 * 30.08) * 2050.0, session.costRp, 1e-3);
+        assertNull(session.impliedCapacityKwh);
+        assertEquals((1797378812L - 1797348687L) / 60.0, session.durationMin, 1e-9);
+    }
+
+    @Test
+    public void estimatedExtensionWithOnlySocDeltaUsesTheExtendedSoc() {
+        List<BatteryPoint> points = Arrays.asList(
+                point(0L, 47, VehicleStatus.CHARGING_ACTIVE, null, 26135),
+                point(1800L, 57, VehicleStatus.CHARGING_ACTIVE, null, 26135),
+                drive(1800L + 7L * 3600L, 98, 26143));
+
+        BatteryStats.ChargeSession session =
+                BatteryStats.sessions(points, 30.08f, 2050f, 2500f).get(0);
+
+        assertTrue(session.endEstimated);
+        assertEquals(98, session.endSoc);
+        assertEquals(1800L + 7L * 3600L, session.endTs);
+        assertFalse(session.hasPower);
+        assertEquals(51.0 / 100.0 * 30.08, session.kwh, 1e-6);
+        assertEquals((51.0 / 100.0 * 30.08) * 2050.0, session.costRp, 1e-3);
+        assertNull(session.impliedCapacityKwh);
+    }
+
+    @Test
+    public void estimatedExtensionWithPowerSamplesIgnoresPartialIntegrationAndSkipsImpliedCapacity() {
+        List<BatteryPoint> points = Arrays.asList(
+                point(0L, 40, VehicleStatus.CHARGING_ACTIVE, 10.0, 26135),
+                point(1800L, 50, VehicleStatus.CHARGING_ACTIVE, 10.0, 26135),
+                drive(1800L + 7L * 3600L, 80, 26143));
+
+        BatteryStats.ChargeSession session =
+                BatteryStats.sessions(points, 60f, 2f, 5f).get(0);
+
+        assertTrue(session.endEstimated);
+        assertFalse(session.hasPower);
+        // Partial power integration would be 5 kWh; extended dSOC says 40% of 60 kWh = 24 kWh.
+        assertEquals(24.0, session.kwh, 1e-9);
+        assertEquals(24.0 * 2.0, session.costRp, 1e-9);
+        assertNull(session.impliedCapacityKwh);
+    }
+
+    @Test
+    public void estimatedExtensionRequiresPositiveRatedCapacity() {
+        List<BatteryPoint> points = Arrays.asList(
+                point(0L, 40, VehicleStatus.CHARGING_ACTIVE, 10.0, 26135),
+                point(1800L, 50, VehicleStatus.CHARGING_ACTIVE, 10.0, 26135),
+                drive(1800L + 7L * 3600L, 80, 26143));
+
+        assertTrue(BatteryStats.sessions(points, 0f, 2f, 5f).isEmpty());
+        assertTrue(BatteryStats.sessions(points, -1f, 2f, 5f).isEmpty());
+    }
+
+    @Test
+    public void chargingSessionIsNotExtendedWhenTheNextSampleIsUnclear() {
+        // Gap is exactly MAX_CHARGING_GAP_SEC: only gaps strictly larger count.
+        List<BatteryPoint> noBigGap = Arrays.asList(
+                charge(0L, 47, 2.1),
+                charge(1800L, 57, 2.1),
+                drive(3600L, 98, 26143));
+        BatteryStats.ChargeSession notExtended =
+                BatteryStats.sessions(noBigGap, 30.08f, 2050f, 2500f).get(0);
+        assertFalse(notExtended.endEstimated);
+        assertEquals(1800L, notExtended.endTs);
+        assertEquals(57, notExtended.endSoc);
+
+        // Big gap but too much odometer movement: stays as-is.
+        List<BatteryPoint> tooFar = Arrays.asList(
+                charge(0L, 47, 2.1),
+                charge(1800L, 57, 2.1),
+                drive(1800L + 7L * 3600L, 98, 26160));
+        BatteryStats.ChargeSession farNotExtended =
+                BatteryStats.sessions(tooFar, 30.08f, 2050f, 2500f).get(0);
+        assertFalse(farNotExtended.endEstimated);
+        assertEquals(57, farNotExtended.endSoc);
+
+        // Big gap but SOC did not increase: stays as-is.
+        List<BatteryPoint> noGain = Arrays.asList(
+                charge(0L, 47, 2.1),
+                charge(1800L, 57, 2.1),
+                drive(1800L + 7L * 3600L, 55, 26143));
+        BatteryStats.ChargeSession noGainSession =
+                BatteryStats.sessions(noGain, 30.08f, 2050f, 2500f).get(0);
+        assertFalse(noGainSession.endEstimated);
+        assertEquals(57, noGainSession.endSoc);
+
+        // Big gap and higher SOC but unknown odometer: unclear, stays as-is.
+        List<BatteryPoint> noOdo = Arrays.asList(
+                charge(0L, 47, 2.1),
+                charge(1800L, 57, 2.1),
+                drive(1800L + 7L * 3600L, 98, null));
+        BatteryStats.ChargeSession noOdoSession =
+                BatteryStats.sessions(noOdo, 30.08f, 2050f, 2500f).get(0);
+        assertFalse(noOdoSession.endEstimated);
+        assertEquals(57, noOdoSession.endSoc);
     }
 
     @Test
@@ -333,11 +570,111 @@ public class BatteryStatsTest {
                 BatteryStats.summary(new ArrayList<>(), 60f, 2f, 5f);
 
         assertTrue(summary.sessions.isEmpty());
+        assertTrue(summary.discharges.isEmpty());
         assertNull(summary.consumption);
         assertNull(summary.rangeKm);
         assertNull(summary.healthPercent);
         assertNull(summary.cycles);
         assertEquals(0.0, summary.totalKwh, 1e-9);
         assertNull(summary.lastFullChargeTs);
+    }
+
+    @Test
+    public void dischargesGroupNonChargingStretchesWithNetSocDrop() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(1800L, 72, 1020),
+                drive(3600L, 75, 1030),
+                charge(7200L, 70, 10.0),
+                drive(9000L, 70, 1040),
+                drive(10800L, 62, 1060),
+                drive(12600L, 60, 1070));
+
+        List<BatteryStats.DischargeSession> out =
+                BatteryStats.discharges(points, 60f);
+
+        assertEquals(2, out.size());
+        BatteryStats.DischargeSession first = out.get(0);
+        assertEquals(0L, first.startTs);
+        assertEquals(3600L, first.endTs);
+        assertEquals(80, first.startSoc);
+        assertEquals(75, first.endSoc);
+        assertEquals(5, first.socDrop);
+        assertEquals(60.0, first.durationMin, 1e-9);
+        assertEquals(3.0, first.kwh, 1e-9);
+
+        BatteryStats.DischargeSession second = out.get(1);
+        assertEquals(9000L, second.startTs);
+        assertEquals(12600L, second.endTs);
+        assertEquals(70, second.startSoc);
+        assertEquals(60, second.endSoc);
+        assertEquals(10, second.socDrop);
+        assertEquals(60.0, second.durationMin, 1e-9);
+        assertEquals(6.0, second.kwh, 1e-9);
+    }
+
+    @Test
+    public void dischargesRequireNetDropAndIgnoreInvalidSocSamples() {
+        List<BatteryPoint> noDrop = Arrays.asList(
+                drive(0L, 60, 1000),
+                drive(1800L, 70, 1010),
+                drive(3600L, 65, 1020),
+                charge(5400L, 64, 10.0),
+                drive(7200L, 64, 1021),
+                drive(9000L, 64, 1022));
+        assertTrue(BatteryStats.discharges(noDrop, 60f).isEmpty());
+
+        List<BatteryPoint> withInvalid = Arrays.asList(
+                drive(0L, 80, 1000),
+                point(1800L, null, VehicleStatus.CHARGING_NONE, null, 1005),
+                drive(3600L, 70, 1010));
+        List<BatteryStats.DischargeSession> out =
+                BatteryStats.discharges(withInvalid, 60f);
+        assertEquals(1, out.size());
+        assertEquals(0L, out.get(0).startTs);
+        assertEquals(3600L, out.get(0).endTs);
+        assertEquals(10, out.get(0).socDrop);
+        assertEquals(6.0, out.get(0).kwh, 1e-9);
+    }
+
+    @Test
+    public void dischargesUseZeroKwhWithoutRatedCapacityAndAcceptNullInput() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(1800L, 70, 1010));
+
+        List<BatteryStats.DischargeSession> noCapacity =
+                BatteryStats.discharges(points, 0f);
+        assertEquals(1, noCapacity.size());
+        assertEquals(0.0, noCapacity.get(0).kwh, 1e-9);
+
+        List<BatteryStats.DischargeSession> negativeCapacity =
+                BatteryStats.discharges(points, -10f);
+        assertEquals(1, negativeCapacity.size());
+        assertEquals(0.0, negativeCapacity.get(0).kwh, 1e-9);
+
+        assertTrue(BatteryStats.discharges(null, 60f).isEmpty());
+        assertTrue(BatteryStats.discharges(new ArrayList<>(), 60f).isEmpty());
+        assertEquals(1, BatteryStats.discharges(points, 60.0).size());
+    }
+
+    @Test
+    public void summaryExposesDischargesNewestFirst() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 90, 1000),
+                drive(1800L, 80, 1010),
+                charge(3600L, 78, 10.0),
+                drive(5400L, 78, 1020),
+                drive(7200L, 70, 1030));
+
+        BatteryStats.Summary summary = BatteryStats.summary(points, 60f, 2f, 5f);
+
+        assertEquals(2, summary.discharges.size());
+        assertEquals(5400L, summary.discharges.get(0).startTs);
+        assertEquals(8, summary.discharges.get(0).socDrop);
+        assertEquals(4.8, summary.discharges.get(0).kwh, 1e-9);
+        assertEquals(0L, summary.discharges.get(1).startTs);
+        assertEquals(10, summary.discharges.get(1).socDrop);
+        assertEquals(6.0, summary.discharges.get(1).kwh, 1e-9);
     }
 }

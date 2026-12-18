@@ -11,6 +11,7 @@ import android.view.ViewParent;
 import androidx.annotation.Nullable;
 
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.VehicleStatus;
 
 import java.util.Collections;
@@ -220,10 +221,14 @@ final class LocationMiniMapController {
         }
 
         setVisible(true);
+        boolean shouldFit = firstLocation;
+        if (!firstLocation && lastLat != null && lastLng != null) {
+            shouldFit = LocationMath.distanceMeters(lastLat, lastLng, lat, lng) > 20.0d;
+        }
         lastLat = lat;
         lastLng = lng;
         map.setCar(lat, lng, heading);
-        if (firstLocation) {
+        if (shouldFit) {
             firstLocation = false;
             map.fitFocus(Collections.singletonList(new MapSurface.Point(lat, lng)),
                     previewZoom);

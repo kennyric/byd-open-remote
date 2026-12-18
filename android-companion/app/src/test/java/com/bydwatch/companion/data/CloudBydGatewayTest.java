@@ -359,13 +359,14 @@ public class CloudBydGatewayTest {
                         .put("vin", "LGX_ATTO_3")
                         .put("autoType", "1")
                         .put("seriesName", "Atto 3"));
-        fakeClient.realtimeResult = new JSONObject()
+        JSONObject realtime = new JSONObject()
                 .put("elecPercent", 54.0)
                 .put("enduranceMileageV2", 240)
                 .put("chargeState", 1)
                 .put("fullHour", 0)
                 .put("fullMinute", 45)
-                .put("gl", -7.24);
+                .put("gl", -154.5);
+        fakeClient.realtimeResult = realtime;
 
         configStore.setVin("LGX_ATTO_3");
         configStore.setVehicleName(VehicleSummary.DEFAULT_MODEL_NAME);
@@ -375,7 +376,37 @@ public class CloudBydGatewayTest {
         assertEquals("Atto 3", configStore.getVehicleName());
         assertEquals("Atto 3", status.modelName);
         assertEquals(Integer.valueOf(45), status.chargeRemainingMinutes);
-        assertEquals(Double.valueOf(7.2), status.chargePowerKw);
+        assertNull("first charging gl sample is transitional", status.chargePowerKw);
+
+        realtime.put("gl", -7.24);
+        VehicleStatus second = gateway.fetchVehicleRealtime("LGX_ATTO_3");
+        assertEquals(Double.valueOf(7.2), second.chargePowerKw);
+    }
+
+    @Test
+    public void firstChargingSampleIgnoresTransitionalGlAndLaterGlStaysKw() throws Exception {
+        CloudBydGateway gateway = new CloudBydGateway(null, null, configStore);
+        configStore.setVin("VIN_GL_TRANSITION");
+        JSONObject vi = new JSONObject()
+                .put("elecPercent", 50)
+                .put("chargeState", 1)
+                .put("gl", -154.5);
+
+        VehicleStatus first = gateway.parseVehicleStatus(vi);
+        assertNull("transitional first gl sample must be ignored", first.chargePowerKw);
+
+        vi.put("gl", -7.24);
+        VehicleStatus second = gateway.parseVehicleStatus(vi);
+        assertEquals(Double.valueOf(7.2), second.chargePowerKw);
+
+        gateway.parseVehicleStatus(new JSONObject()
+                .put("elecPercent", 50)
+                .put("chargeState", 15));
+        vi.put("gl", -154.5);
+        assertNull("new charging session ignores its first gl sample",
+                gateway.parseVehicleStatus(vi).chargePowerKw);
+        vi.put("gl", -6.8);
+        assertEquals(Double.valueOf(6.8), gateway.parseVehicleStatus(vi).chargePowerKw);
     }
 
     @Test

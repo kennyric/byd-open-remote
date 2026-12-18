@@ -4,7 +4,7 @@
  * Based on Huawei's official Lite Wearable Wear Engine JS SDK specification:
  *   - Device: Huawei Watch GT 4 (HarmonyOS Lite Wearable / JerryScript ES5)
  *   - Communication: Bluetooth P2P messaging with paired Android companion app
- *   - Native Binding: '@system.wear' / 'wear' system module
+ *   - Native Binding: '@system.wearengine' (featureAbility before SDK 401)
  *
  * Refactored for JerryScript compatibility:
  *   - Uses ES5 function constructors and prototypes (no ES6 class / static getters)
@@ -16,21 +16,82 @@
  * Ready for drop-in replacement if DevEco imports Huawei's official SDK .js bundle.
  */
 
-/* global wear, system */
+/* global FeatureAbility */
 
 var nativeWear = null;
 try {
-  if (typeof wear !== 'undefined') {
-    nativeWear = wear;
-  } else if (typeof require !== 'undefined') {
+  if (typeof require !== 'undefined') {
     try {
-      nativeWear = require('@system.wear');
+      nativeWear = require('@system.wearengine');
     } catch (_e) {
       nativeWear = null;
     }
   }
 } catch (_ignored) {
   nativeWear = null;
+}
+
+function parseWearEngineVersion(data) {
+  var value = data;
+  if (value && typeof value === 'object') {
+    if (value.version !== undefined && value.version !== null) {
+      value = value.version;
+    } else if (value.sdkVersion !== undefined && value.sdkVersion !== null) {
+      value = value.sdkVersion;
+    } else if (value.result !== undefined && value.result !== null) {
+      value = value.result;
+    }
+  }
+  if (value === null || value === undefined) {
+    return 0;
+  }
+  var parts = String(value).split('.');
+  var parsed = parseInt(parts[parts.length - 1], 10);
+  return isNaN(parsed) ? 0 : parsed;
+}
+
+function getFeatureAbility() {
+  if (typeof FeatureAbility !== 'undefined' && FeatureAbility) {
+    return FeatureAbility;
+  }
+  return null;
+}
+
+function pickApi(version, methodName) {
+  if (!nativeWear) {
+    return null;
+  }
+  var hasWear = typeof nativeWear[methodName] === 'function';
+  var featureAbility = getFeatureAbility();
+  var hasFa = Boolean(featureAbility && typeof featureAbility[methodName] === 'function');
+  if (version >= 401) {
+    if (hasWear) {
+      return nativeWear;
+    }
+    if (hasFa) {
+      return featureAbility;
+    }
+    return null;
+  }
+  if (version > 0 && version < 401) {
+    if (hasFa) {
+      return featureAbility;
+    }
+    if (hasWear) {
+      return nativeWear;
+    }
+    return null;
+  }
+  if (version === 0) {
+    if (hasWear) {
+      return nativeWear;
+    }
+    if (hasFa) {
+      return featureAbility;
+    }
+    return null;
+  }
+  return null;
 }
 
 /**
@@ -128,19 +189,43 @@ export function P2pClient() {
   this.receiver = null;
   this.isRegistered = false;
   this._nativeReceiverWrapper = null;
+  this._receiverApi = null;
+  this.version = 0;
+
+  var self = this;
+  if (nativeWear && typeof nativeWear.getWearEngineVersion === 'function') {
+    try {
+      nativeWear.getWearEngineVersion({
+        sdkVersion: '3',
+        complete: function(data) {
+          self.version = parseWearEngineVersion(data);
+        },
+        fail: function() {}
+      });
+    } catch (_err) {
+      self.version = 0;
+    }
+  }
 }
 
 /**
  * Sets the package name of the target Android companion app.
- * @param {string} pkgName - e.g., 'com.bydwatch.companion'
+ * @param {string} pkgName - e.g., 'com.bydopenremote.app'
  */
 P2pClient.prototype.setPeerPkgName = function(pkgName) {
   this.peerPkgName = pkgName || '';
-  if (nativeWear && typeof nativeWear.setPeerPkgName === 'function') {
+  if (nativeWear && typeof nativeWear.setPackageName === 'function') {
+    var appName = this.peerPkgName;
     try {
-      nativeWear.setPeerPkgName(this.peerPkgName);
+      nativeWear.setPackageName({
+        appName: appName,
+        complete: function() {},
+        fail: function(err) {
+          console.warn('nativeWear.setPackageName failed:', err);
+        }
+      });
     } catch (err) {
-      console.warn('nativeWear.setPeerPkgName failed:', err);
+      console.warn('nativeWear.setPackageName failed:', err);
     }
   }
 };
@@ -152,11 +237,20 @@ P2pClient.prototype.setPeerPkgName = function(pkgName) {
  */
 P2pClient.prototype.setPeerFingerPrint = function(fingerPrint) {
   this.peerFingerPrint = fingerPrint ? String(fingerPrint).split(':').join('') : '';
-  if (nativeWear && typeof nativeWear.setPeerFingerPrint === 'function') {
+  if (nativeWear && typeof nativeWear.setFingerprint === 'function') {
+    var appName = this.peerPkgName;
+    var appCert = this.peerFingerPrint;
     try {
-      nativeWear.setPeerFingerPrint(this.peerFingerPrint);
+      nativeWear.setFingerprint({
+        appName: appName,
+        appCert: appCert,
+        complete: function() {},
+        fail: function(err) {
+          console.warn('nativeWear.setFingerprint failed:', err);
+        }
+      });
     } catch (err) {
-      console.warn('nativeWear.setPeerFingerPrint failed:', err);
+      console.warn('nativeWear.setFingerprint failed:', err);
     }
   }
 };
@@ -169,39 +263,60 @@ P2pClient.prototype.registerReceiver = function(receiver) {
   this.receiver = receiver;
   this.isRegistered = true;
 
-  if (nativeWear && typeof nativeWear.registerReceiver === 'function') {
-    var wrapper = {
-      pkgName: this.peerPkgName,
-      fingerPrint: this.peerFingerPrint,
-      onSuccess: function(data) {
-        if (receiver && typeof receiver.onSuccess === 'function') {
-          receiver.onSuccess(data);
-        }
-      },
-      onFailure: function(errCode, errDesc) {
-        if (receiver && typeof receiver.onFailure === 'function') {
-          receiver.onFailure(errCode, errDesc);
-        }
-      },
-      onReceiveMessage: function(msg) {
-        if (receiver && typeof receiver.onReceiveMessage === 'function') {
-          receiver.onReceiveMessage(msg);
-        }
-      }
-    };
-    this._nativeReceiverWrapper = wrapper;
-
-    try {
-      nativeWear.registerReceiver(wrapper);
-    } catch (err) {
-      console.warn('nativeWear.registerReceiver failed:', err);
+  if (nativeWear) {
+    var api = pickApi(this.version, 'subscribeMsg');
+    if (!api) {
       this.isRegistered = false;
-      this._nativeReceiverWrapper = null;
+      this._receiverApi = null;
+      if (receiver && typeof receiver.onFailure === 'function') {
+        receiver.onFailure(-1, 'subscribeMsg unavailable');
+      }
+      return;
+    }
+    this._receiverApi = api;
+    try {
+      api.subscribeMsg({
+        success: function(data) {
+          if (!data) {
+            if (receiver && typeof receiver.onSuccess === 'function') {
+              receiver.onSuccess();
+            }
+            return;
+          }
+          if (data.isRegister) {
+            if (receiver && typeof receiver.onSuccess === 'function') {
+              receiver.onSuccess();
+            }
+            return;
+          }
+          if (data.isFileType) {
+            if (receiver && typeof receiver.onReceiveMessage === 'function') {
+              receiver.onReceiveMessage({ isFileType: true, name: data.file });
+            }
+            return;
+          }
+          if (data.message !== undefined && data.message !== null) {
+            if (receiver && typeof receiver.onReceiveMessage === 'function') {
+              receiver.onReceiveMessage(data.message);
+            }
+          }
+        },
+        fail: function(errCode, errDesc) {
+          if (receiver && typeof receiver.onFailure === 'function') {
+            receiver.onFailure(errCode, errDesc);
+          }
+        }
+      });
+      return;
+    } catch (err) {
+      console.warn('nativeWear.subscribeMsg failed:', err);
+      this.isRegistered = false;
+      this._receiverApi = null;
       if (receiver && typeof receiver.onFailure === 'function') {
         receiver.onFailure(-1, err && err.message ? err.message : 'registerReceiver failed');
       }
+      return;
     }
-    return;
   }
 
   if (receiver && typeof receiver.onSuccess === 'function') {
@@ -214,18 +329,26 @@ P2pClient.prototype.registerReceiver = function(receiver) {
  * @param {object} [receiver] - Optional specific receiver reference
  */
 P2pClient.prototype.unregisterReceiver = function(receiver) {
-  var target = receiver || this._nativeReceiverWrapper || this.receiver;
+  var activeReceiver = receiver || this.receiver;
+  var api = pickApi(this.version, 'unsubscribeMsg');
   this.receiver = null;
   this.isRegistered = false;
   this._nativeReceiverWrapper = null;
+  this._receiverApi = null;
 
-  if (nativeWear && typeof nativeWear.unregisterReceiver === 'function') {
-    try {
-      nativeWear.unregisterReceiver(target);
-      return;
-    } catch (err) {
-      console.warn('nativeWear.unregisterReceiver failed:', err);
+  if (!nativeWear) {
+    return;
+  }
+  if (!api) {
+    if (activeReceiver && typeof activeReceiver.onFailure === 'function') {
+      activeReceiver.onFailure(-1, 'unsubscribeMsg unavailable');
     }
+    return;
+  }
+  try {
+    api.unsubscribeMsg();
+  } catch (err) {
+    console.warn('nativeWear.unsubscribeMsg failed:', err);
   }
 };
 
@@ -237,30 +360,36 @@ P2pClient.prototype.unregisterReceiver = function(receiver) {
 P2pClient.prototype.send = function(message, callback) {
   var payload = extractPayload(message);
 
-  if (nativeWear && typeof nativeWear.send === 'function') {
+  if (nativeWear) {
+    var api = pickApi(this.version, 'sendMsg');
+    if (!api) {
+      if (callback && typeof callback.onFailure === 'function') {
+        callback.onFailure(-1, 'sendMsg unavailable');
+      }
+      return;
+    }
     try {
-      nativeWear.send({
-        pkgName: this.peerPkgName,
-        fingerPrint: this.peerFingerPrint,
-        data: payload,
-        onSuccess: function(data) {
+      api.sendMsg({
+        deviceId: 'remote',
+        bundleName: this.peerPkgName,
+        abilityName: '',
+        message: payload,
+        success: function(data) {
           if (callback && typeof callback.onSuccess === 'function') {
             callback.onSuccess(data);
           }
-        },
-        onFailure: function(errCode, errDesc) {
-          if (callback && typeof callback.onFailure === 'function') {
-            callback.onFailure(errCode, errDesc);
+          if (callback && typeof callback.onSendResult === 'function') {
+            callback.onSendResult(0);
           }
         },
-        onSendResult: function(resultCode) {
-          if (callback && typeof callback.onSendResult === 'function') {
-            callback.onSendResult(resultCode);
+        fail: function(errCode, errDesc) {
+          if (callback && typeof callback.onFailure === 'function') {
+            callback.onFailure(errCode, errDesc);
           }
         }
       });
     } catch (err) {
-      console.warn('nativeWear.send failed:', err);
+      console.warn('nativeWear.sendMsg failed:', err);
       if (callback && typeof callback.onFailure === 'function') {
         callback.onFailure(-1, err && err.message ? err.message : 'send failed');
       }
@@ -279,24 +408,30 @@ P2pClient.prototype.send = function(message, callback) {
  * @param {object} [callback] - Callback object with onSuccess and onFailure
  */
 P2pClient.prototype.ping = function(callback) {
-  if (nativeWear && typeof nativeWear.ping === 'function') {
+  if (nativeWear) {
+    var api = pickApi(this.version, 'detect');
+    if (!api) {
+      if (callback && typeof callback.onFailure === 'function') {
+        callback.onFailure(-1, 'detect unavailable');
+      }
+      return;
+    }
     try {
-      nativeWear.ping({
-        pkgName: this.peerPkgName,
-        fingerPrint: this.peerFingerPrint,
-        onSuccess: function(data) {
+      api.detect({
+        bundleName: this.peerPkgName,
+        success: function(data) {
           if (callback && typeof callback.onSuccess === 'function') {
             callback.onSuccess(data);
           }
         },
-        onFailure: function(errCode, errDesc) {
+        fail: function(errCode, errDesc) {
           if (callback && typeof callback.onFailure === 'function') {
             callback.onFailure(errCode, errDesc);
           }
         }
       });
     } catch (err) {
-      console.warn('nativeWear.ping failed:', err);
+      console.warn('nativeWear.detect failed:', err);
       if (callback && typeof callback.onFailure === 'function') {
         callback.onFailure(-1, err && err.message ? err.message : 'ping failed');
       }

@@ -1,5 +1,8 @@
 package com.bydwatch.companion.ui;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.util.AttributeSet;
@@ -8,7 +11,9 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,7 +24,9 @@ import com.bydwatch.companion.R;
 import com.bydwatch.companion.model.VehicleSummary;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Shared vehicle carousel: N cards with a peek, dots and a two-car swipe hint. The Controls
@@ -40,6 +47,11 @@ public class VehicleCarouselView extends LinearLayout {
         boolean onVehicleSelected(String vin);
     }
 
+    /** Tap on the expanded cover's "Edit photo" chip. */
+    public interface OnEditCarPhotoListener {
+        void onEditCarPhoto(VehicleSummary car);
+    }
+
     private static final long SWIPE_COOLDOWN_MS = 350L;
     private static final long SNAP_DELAY_MS = 60L;
 
@@ -49,6 +61,7 @@ public class VehicleCarouselView extends LinearLayout {
     private final TextView hint;
 
     private final List<VehicleSummary> cars = new ArrayList<>();
+    private final Set<String> expandedVins = new HashSet<>();
     private String selectedVin;
     private int cardWidthPx;
     private boolean showSwitchButton = true;
@@ -57,6 +70,7 @@ public class VehicleCarouselView extends LinearLayout {
 
     private VehicleCardBinder cardBinder;
     private OnVehicleSelectedListener selectionListener;
+    private OnEditCarPhotoListener editPhotoListener;
     private Runnable switchClickListener;
     private Runnable cardTapListener;
 
@@ -103,6 +117,16 @@ public class VehicleCarouselView extends LinearLayout {
         this.cardTapListener = listener;
     }
 
+    public void setOnEditCarPhotoListener(OnEditCarPhotoListener listener) {
+        this.editPhotoListener = listener;
+        if (!cars.isEmpty()) rebuild();
+    }
+
+    /** Whether the card for this VIN is currently expanded to the cover photo state. */
+    public boolean isExpanded(String vin) {
+        return vin != null && expandedVins.contains(vin.trim());
+    }
+
     /** Main page shows a Switch button; the charging page does not. */
     public void setShowSwitchButton(boolean show) {
         this.showSwitchButton = show;
@@ -130,6 +154,11 @@ public class VehicleCarouselView extends LinearLayout {
                 if (car != null) cars.add(car);
             }
         }
+        Set<String> known = new HashSet<>();
+        for (VehicleSummary car : cars) {
+            if (car != null && car.vin != null) known.add(car.vin.trim());
+        }
+        expandedVins.retainAll(known);
         this.selectedVin = selectedVin;
         rebuild();
     }
@@ -171,6 +200,19 @@ public class VehicleCarouselView extends LinearLayout {
             TextView meta = card.findViewById(R.id.tvCarouselMeta);
             TextView switchButton = card.findViewById(R.id.btnCarouselSwitch);
             if (cardBinder != null) cardBinder.bind(car, photo, emoji, name, meta);
+            bindCover(card, photo, emoji, name, meta);
+            ImageButton expandButton = card.findViewById(R.id.btnCarouselExpand);
+            if (expandButton != null) {
+                expandButton.setOnClickListener(v -> toggleExpanded(car.vin, card));
+            }
+            View editPhoto = card.findViewById(R.id.btnCarouselEditPhoto);
+            if (editPhoto != null) {
+                editPhoto.setVisibility(editPhotoListener != null ? VISIBLE : GONE);
+                if (editPhotoListener != null) {
+                    editPhoto.setOnClickListener(v -> editPhotoListener.onEditCarPhoto(car));
+                }
+            }
+            applyExpandedState(card, isExpanded(car.vin), false);
             switchButton.setVisibility(multi && showSwitchButton ? VISIBLE : GONE);
             switchButton.setOnClickListener(v -> {
                 if (switchClickListener != null) switchClickListener.run();
@@ -193,6 +235,113 @@ public class VehicleCarouselView extends LinearLayout {
         updateHint();
         scrollToIndex(index, false);
         setupSwipe(multi);
+    }
+
+    private void bindCover(View card, ImageView photo, TextView emoji,
+                           TextView name, TextView meta) {
+        TextView coverName = card.findViewById(R.id.tvCarouselCoverName);
+        TextView coverMeta = card.findViewById(R.id.tvCarouselCoverMeta);
+        if (coverName != null) coverName.setText(name != null ? name.getText() : "");
+        if (coverMeta != null) coverMeta.setText(meta != null ? meta.getText() : "");
+        ImageView coverPhoto = card.findViewById(R.id.ivCarouselCoverPhoto);
+        TextView coverEmoji = card.findViewById(R.id.tvCarouselCoverEmoji);
+        boolean hasPhoto = photo != null && photo.getVisibility() == VISIBLE && photo.getDrawable() != null;
+        if (hasPhoto) {
+            if (coverPhoto != null) {
+                coverPhoto.setImageDrawable(photo.getDrawable());
+                coverPhoto.setVisibility(VISIBLE);
+            }
+            if (coverEmoji != null) coverEmoji.setVisibility(GONE);
+        } else {
+            if (coverPhoto != null) coverPhoto.setVisibility(GONE);
+            if (coverEmoji != null) {
+                CharSequence text = emoji != null ? emoji.getText() : VehicleIconStore.DEFAULT_EMOJI;
+                coverEmoji.setText(text);
+                coverEmoji.setVisibility(VISIBLE);
+            }
+        }
+    }
+
+    private void toggleExpanded(String vin, View card) {
+        if (vin == null) return;
+        String key = vin.trim();
+        boolean expand = !expandedVins.contains(key);
+        if (expand) expandedVins.add(key);
+        else expandedVins.remove(key);
+        applyExpandedState(card, expand, true);
+    }
+
+    private void applyExpandedState(View card, boolean expanded, boolean animate) {
+        View cover = card.findViewById(R.id.vCarouselCover);
+        View avatar = card.findViewById(R.id.flCarouselAvatar);
+        ImageButton arrow = card.findViewById(R.id.btnCarouselExpand);
+        if (cover == null) return;
+
+        int coverHeight = getResources().getDimensionPixelSize(R.dimen.carousel_cover_height);
+        int avatarBig = getResources().getDimensionPixelSize(R.dimen.carousel_avatar_size);
+        int avatarSmall = getResources().getDimensionPixelSize(R.dimen.carousel_avatar_expanded_size);
+        int avatarFrom = avatar != null && avatar.getLayoutParams() != null
+                && avatar.getLayoutParams().width > 0
+                ? avatar.getLayoutParams().width : avatarBig;
+        int avatarTo = expanded ? avatarBig : avatarSmall;
+
+        if (arrow != null) {
+            arrow.setContentDescription(getContext().getString(
+                    expanded ? R.string.carousel_collapse_desc : R.string.carousel_expand_desc));
+            arrow.animate().cancel();
+            if (animate) {
+                arrow.animate().rotation(expanded ? 180f : 0f).setDuration(260).start();
+            } else {
+                arrow.setRotation(expanded ? 180f : 0f);
+            }
+        }
+
+        boolean canAnimate = animate && isLaidOut() && getWidth() > 0;
+        if (!canAnimate) {
+            setCoverState(cover, expanded, coverHeight);
+            setAvatarSize(avatar, avatarTo);
+            return;
+        }
+
+        int startHeight = expanded ? 0 : coverHeight;
+        int endHeight = expanded ? coverHeight : 0;
+        if (expanded) cover.setVisibility(VISIBLE);
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(280);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            ViewGroup.LayoutParams lp = cover.getLayoutParams();
+            lp.height = Math.round(startHeight + (endHeight - startHeight) * f);
+            cover.setLayoutParams(lp);
+            cover.setAlpha(expanded ? f : 1f - f);
+            setAvatarSize(avatar, Math.round(avatarFrom + (avatarTo - avatarFrom) * f));
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                setCoverState(cover, expanded, coverHeight);
+                setAvatarSize(avatar, avatarTo);
+            }
+        });
+        animator.start();
+    }
+
+    private static void setCoverState(View cover, boolean expanded, int coverHeight) {
+        ViewGroup.LayoutParams lp = cover.getLayoutParams();
+        lp.height = expanded ? coverHeight : 0;
+        cover.setLayoutParams(lp);
+        cover.setAlpha(expanded ? 1f : 0f);
+        cover.setVisibility(expanded ? VISIBLE : GONE);
+    }
+
+    private static void setAvatarSize(View avatar, int sizePx) {
+        if (avatar == null || avatar.getLayoutParams() == null) return;
+        ViewGroup.LayoutParams lp = avatar.getLayoutParams();
+        if (lp.width == sizePx && lp.height == sizePx) return;
+        lp.width = sizePx;
+        lp.height = sizePx;
+        avatar.setLayoutParams(lp);
     }
 
     private void setupSwipe(boolean multi) {

@@ -78,6 +78,11 @@ public interface BydGateway {
         throw new UnsupportedOperationException("smart charging not supported");
     }
 
+    /** Starts charging immediately; returns true once the car confirms it. */
+    default boolean startChargingNow(String vin) throws Exception {
+        throw new UnsupportedOperationException("smart charging not supported");
+    }
+
     default List<VehicleSummary> fetchVehicles() throws Exception {
         String vin = fetchFirstVin();
         if (vin != null && !vin.trim().isEmpty()) {

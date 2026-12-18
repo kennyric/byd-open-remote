@@ -14,10 +14,12 @@ import android.widget.TextView;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.data.BleLockTransport;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
 import com.bydwatch.companion.model.UnitPreferences;
 import com.bydwatch.companion.model.VehicleStatus;
+import com.bydwatch.companion.model.VehicleSummary;
 
 import org.junit.After;
 import org.junit.Before;
@@ -30,6 +32,7 @@ import org.robolectric.shadows.ShadowAlarmManager;
 import org.robolectric.shadows.ShadowAppWidgetManager;
 import org.robolectric.shadows.ShadowLooper;
 
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
@@ -44,6 +47,7 @@ public class VehicleWidgetProviderTest {
     private Application app;
     private BydRepositoryTest.InMemoryConfigStore configStore;
     private BydRepositoryTest.FakeBydGateway fakeGateway;
+    private FakeBleLockTransport bleTransport;
     private BydRepository repository;
     private int compactWidgetId;
 
@@ -71,7 +75,9 @@ public class VehicleWidgetProviderTest {
                 .modelName("Atto 1")
                 .build();
 
-        repository = new BydRepository(fakeGateway, configStore);
+        bleTransport = new FakeBleLockTransport();
+        bleTransport.pairedVin = configStore.getVin();
+        repository = new BydRepository(fakeGateway, configStore, bleTransport);
         BydWatchApp.setTestDependencies(configStore, fakeGateway, repository);
 
         AppWidgetManager mgr = AppWidgetManager.getInstance(app);
@@ -871,6 +877,158 @@ public class VehicleWidgetProviderTest {
         View threeRowView = shadowMgr.getViewFor(compactWidgetId);
         assertEquals("3-row wide report must bind the 4x3 family", View.VISIBLE,
                 threeRowView.findViewById(R.id.layoutWidgetLocationBar).getVisibility());
+    }
+
+    @Test
+    public void widgetBlePillReflectsPairedKeyOnlyOnWide4x2And4x3Layouts() {
+        assertEquals("BT", app.getString(R.string.widget_ble_pill));
+
+        repository.setCachedStatus(fakeGateway.currentStatus);
+        AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
+        VehicleWidgetProvider provider = new VehicleWidgetProvider();
+
+        Bundle wide4x2 = new Bundle();
+        wide4x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280);
+        wide4x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120);
+        Bundle tall4x3 = new Bundle();
+        tall4x3.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280);
+        tall4x3.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 240);
+
+        // Only a live CONNECTED session shows the BT pill on 4x2 and 4x3.
+        bleTransport.state = BleLockTransport.SessionState.CONNECTED;
+        mgr.updateAppWidgetOptions(compactWidgetId, wide4x2);
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, wide4x2);
+        View connected4x2Pill = shadowMgr.getViewFor(compactWidgetId)
+                .findViewById(R.id.tvWidgetBleStatus);
+        assertNotNull("4x2 must have the BT pill when connected", connected4x2Pill);
+        assertEquals(View.VISIBLE, connected4x2Pill.getVisibility());
+        assertEquals("BT", ((TextView) connected4x2Pill).getText().toString());
+
+        mgr.updateAppWidgetOptions(compactWidgetId, tall4x3);
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, tall4x3);
+        View connected4x3Pill = shadowMgr.getViewFor(compactWidgetId)
+                .findViewById(R.id.tvWidgetBleStatus);
+        assertNotNull("4x3 must have the BT pill when connected", connected4x3Pill);
+        assertEquals(View.VISIBLE, connected4x3Pill.getVisibility());
+
+        // Every non-connected state hides the pill on both wide layouts.
+        for (BleLockTransport.SessionState state : new BleLockTransport.SessionState[] {
+                BleLockTransport.SessionState.NOT_CONNECTED,
+                BleLockTransport.SessionState.NOT_PAIRED,
+                BleLockTransport.SessionState.AUTHENTICATING
+        }) {
+            bleTransport.state = state;
+            provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, wide4x2);
+            View pill4x2 = shadowMgr.getViewFor(compactWidgetId)
+                    .findViewById(R.id.tvWidgetBleStatus);
+            assertNotNull("4x2 must keep the BT pill view when " + state, pill4x2);
+            assertEquals("4x2 BT pill must be GONE when " + state,
+                    View.GONE, pill4x2.getVisibility());
+
+            provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, tall4x3);
+            View pill4x3 = shadowMgr.getViewFor(compactWidgetId)
+                    .findViewById(R.id.tvWidgetBleStatus);
+            assertNotNull("4x3 must keep the BT pill view when " + state, pill4x3);
+            assertEquals("4x3 BT pill must be GONE when " + state,
+                    View.GONE, pill4x3.getVisibility());
+        }
+
+        // 4x1 and 2x2 layouts have no BLE pill at all, connected or not.
+        bleTransport.state = BleLockTransport.SessionState.CONNECTED;
+        Bundle short4x1 = new Bundle();
+        short4x1.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280);
+        short4x1.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64);
+        mgr.updateAppWidgetOptions(compactWidgetId, short4x1);
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, short4x1);
+        assertNull("4x1 layout must not contain tvWidgetBleStatus",
+                shadowMgr.getViewFor(compactWidgetId).findViewById(R.id.tvWidgetBleStatus));
+
+        Bundle compact2x2 = new Bundle();
+        compact2x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160);
+        compact2x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120);
+        mgr.updateAppWidgetOptions(compactWidgetId, compact2x2);
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, compact2x2);
+        assertNull("2x2 layout must not contain tvWidgetBleStatus",
+                shadowMgr.getViewFor(compactWidgetId).findViewById(R.id.tvWidgetBleStatus));
+    }
+
+    @Test
+    public void widgetBlePillHidesUnlessWidgetVinMatchesPairedVin() {
+        configStore.setVehicles(Arrays.asList(
+                new VehicleSummary("LGX_WIDGET_VIN", "Atto 1", "B1", "EV"),
+                new VehicleSummary("LGX_OTHER_VIN", "Seal U", "B2", "EV")));
+        configStore.setWidgetVehicle(compactWidgetId, "LGX_OTHER_VIN");
+        repository.setCachedStatus(fakeGateway.currentStatus);
+        bleTransport.state = BleLockTransport.SessionState.CONNECTED;
+        bleTransport.pairedVin = "LGX_WIDGET_VIN";
+
+        AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
+        VehicleWidgetProvider provider = new VehicleWidgetProvider();
+        Bundle wide4x2 = new Bundle();
+        wide4x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280);
+        wide4x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120);
+        mgr.updateAppWidgetOptions(compactWidgetId, wide4x2);
+
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, wide4x2);
+        View mismatchPill = shadowMgr.getViewFor(compactWidgetId)
+                .findViewById(R.id.tvWidgetBleStatus);
+        assertNotNull(mismatchPill);
+        assertEquals("BT pill must hide when the widget shows another car",
+                View.GONE, mismatchPill.getVisibility());
+
+        bleTransport.pairedVin = "LGX_OTHER_VIN";
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, wide4x2);
+        View matchPill = shadowMgr.getViewFor(compactWidgetId)
+                .findViewById(R.id.tvWidgetBleStatus);
+        assertEquals(View.VISIBLE, matchPill.getVisibility());
+
+        bleTransport.pairedVin = null;
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, wide4x2);
+        View unknownPill = shadowMgr.getViewFor(compactWidgetId)
+                .findViewById(R.id.tvWidgetBleStatus);
+        assertEquals("BT pill must hide when paired VIN is unknown",
+                View.GONE, unknownPill.getVisibility());
+    }
+
+    private static final class FakeBleLockTransport implements BleLockTransport {
+        SessionState state = SessionState.NOT_PAIRED;
+        String pairedVin;
+
+        @Override
+        public boolean isPaired() {
+            return state != SessionState.NOT_PAIRED;
+        }
+
+        @Override
+        public String getPairedVin() {
+            return pairedVin;
+        }
+
+        @Override
+        public boolean canUseBluetooth() {
+            return true;
+        }
+
+        @Override
+        public boolean isAuthenticated() {
+            return state == SessionState.CONNECTED;
+        }
+
+        @Override
+        public SessionState getSessionState() {
+            return state;
+        }
+
+        @Override
+        public void requestAuthentication() {
+        }
+
+        @Override
+        public boolean execute(boolean targetLocked) {
+            return false;
+        }
     }
 
     // ── Drive tracking without a widget ─────────────────────────────────────

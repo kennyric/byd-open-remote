@@ -13,9 +13,13 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
 import javax.net.ssl.SSLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -494,6 +498,8 @@ public class BydRepositoryTest {
         private final java.util.Map<Integer, String> widgetVehicles = new java.util.HashMap<>();
         private final java.util.Map<String, String> iconEmoji = new java.util.HashMap<>();
         private final java.util.Map<String, String> iconPhoto = new java.util.HashMap<>();
+        private final java.util.Map<String, Boolean> vehicleShowPlate = new java.util.HashMap<>();
+        private final java.util.Map<String, String> vehiclePlates = new java.util.HashMap<>();
         private boolean swipeHintDismissed = false;
         private List<VehicleSummary> vehicles = java.util.Collections.emptyList();
         private long vehiclesFetchedAt = 0L;
@@ -574,6 +580,26 @@ public class BydRepositoryTest {
             if (vin == null) return;
             if (path == null || path.trim().isEmpty()) iconPhoto.remove(vin);
             else iconPhoto.put(vin, path);
+        }
+        @Override public boolean isVehicleShowPlate(String vin) {
+            if (vin == null || vin.trim().isEmpty()) return false;
+            return Boolean.TRUE.equals(vehicleShowPlate.get(vin.trim()));
+        }
+        @Override public void setVehicleShowPlate(String vin, boolean showPlate) {
+            if (vin == null || vin.trim().isEmpty()) return;
+            if (showPlate) vehicleShowPlate.put(vin.trim(), true);
+            else vehicleShowPlate.remove(vin.trim());
+        }
+        @Override public String getVehiclePlate(String vin) {
+            if (vin == null || vin.trim().isEmpty()) return "";
+            String plate = vehiclePlates.get(vin.trim());
+            return plate != null ? plate : "";
+        }
+        @Override public void setVehiclePlate(String vin, String plate) {
+            if (vin == null || vin.trim().isEmpty()) return;
+            String val = plate != null ? plate.trim() : "";
+            if (val.isEmpty()) vehiclePlates.remove(vin.trim());
+            else vehiclePlates.put(vin.trim(), val);
         }
         @Override public boolean isVehicleSwipeHintDismissed() { return swipeHintDismissed; }
         @Override public void setVehicleSwipeHintDismissed(boolean dismissed) { swipeHintDismissed = dismissed; }
@@ -842,6 +868,8 @@ public class BydRepositoryTest {
         public final AtomicInteger fetchRealtimeCalls = new AtomicInteger();
         public final AtomicInteger lockCalls = new AtomicInteger();
         public final AtomicInteger unlockCalls = new AtomicInteger();
+        public volatile String lastLockVin = null;
+        public volatile String lastUnlockVin = null;
         public final AtomicInteger startClimateCalls = new AtomicInteger();
         public final AtomicInteger startElectricClimateCalls = new AtomicInteger();
         public final AtomicInteger stopClimateCalls = new AtomicInteger();
@@ -984,6 +1012,7 @@ public class BydRepositoryTest {
             enterOp();
             try {
                 lockCalls.incrementAndGet();
+                lastLockVin = vin;
                 if (!lockResult) return false;
                 currentStatus = new VehicleStatus(currentStatus.soc, currentStatus.rangeKm,
                         true, currentStatus.acOn, currentStatus.cabinTempC, currentStatus.targetTempC, System.currentTimeMillis());
@@ -998,6 +1027,7 @@ public class BydRepositoryTest {
             enterOp();
             try {
                 unlockCalls.incrementAndGet();
+                lastUnlockVin = vin;
                 currentStatus = new VehicleStatus(currentStatus.soc, currentStatus.rangeKm,
                         false, currentStatus.acOn, currentStatus.cabinTempC, currentStatus.targetTempC, System.currentTimeMillis());
                 return true;
@@ -1401,5 +1431,109 @@ public class BydRepositoryTest {
         assertEquals("lights", restoredSlots.get(1).targetId);
         assertEquals("vent_windows", restoredSlots.get(2).targetId);
         assertEquals("location", restoredSlots.get(3).targetId);
+    }
+
+    @Test
+    public void queuedCommandWithoutVinKeepsCapturedVinAfterActiveCarSwitch() throws Exception {
+        String vinA = "LC0TESTVIN1234567";
+        String vinB = "LC0SECONDVIN99999";
+        configStore.setVehicles(Arrays.asList(
+                new VehicleSummary(vinA, "Atto 1", "B1", "EV"),
+                new VehicleSummary(vinB, "Seal U", "B2", "EV")));
+        configStore.setVin(vinA);
+
+        ExecutorService queuedExecutor = Executors.newSingleThreadExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        queuedExecutor.execute(() -> {
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        BydRepository queuedRepo = new BydRepository(fakeGateway, configStore, queuedExecutor);
+        try {
+            queuedRepo.setCachedStatus(new VehicleStatus.Builder(
+                    80, 300, false, false, 25, 17, 1700000000L).vin(vinA).build());
+            CompletableFuture<String> future = new CompletableFuture<>();
+            queuedRepo.handleWatchJson(
+                    "{\"id\":\"queued-vin-a\",\"action\":\"lock\"}", future::complete);
+
+            configStore.setVin(vinB);
+            queuedRepo.setCachedStatus(new VehicleStatus.Builder(
+                    64, 250, false, false, 24, 17, 1700000001L).vin(vinB).build());
+            List<VehicleStatus> activeListenerEvents = new ArrayList<>();
+            queuedRepo.addStatusListener(activeListenerEvents::add);
+
+            release.countDown();
+            JSONObject resp = new JSONObject(future.get(5, TimeUnit.SECONDS));
+
+            assertTrue(resp.getBoolean("ok"));
+            assertEquals("deferred tap must target the VIN captured when queued",
+                    vinA, fakeGateway.lastLockVin);
+            assertEquals(1, fakeGateway.lockCalls.get());
+            assertEquals(vinA, resp.getJSONObject("state").getString("vin"));
+            assertEquals(vinB, configStore.getVin());
+            VehicleStatus activeAfter = queuedRepo.getCachedStatus();
+            assertEquals(vinB, activeAfter.vin);
+            assertEquals(64, activeAfter.soc);
+            assertFalse("old request must not mutate newly selected active cache",
+                    activeAfter.locked);
+            assertTrue("old request must not notify active listeners",
+                    activeListenerEvents.isEmpty());
+            assertNotNull(queuedRepo.getStatusForVin(vinA));
+            assertTrue(queuedRepo.getStatusForVin(vinA).locked);
+        } finally {
+            release.countDown();
+            queuedExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void queuedCommandExplicitVinOverridesCapturedDefault() throws Exception {
+        String vinA = "LC0TESTVIN1234567";
+        String vinB = "LC0SECONDVIN99999";
+        configStore.setVehicles(Arrays.asList(
+                new VehicleSummary(vinA, "Atto 1", "B1", "EV"),
+                new VehicleSummary(vinB, "Seal U", "B2", "EV")));
+        configStore.setVin(vinB);
+
+        ExecutorService queuedExecutor = Executors.newSingleThreadExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        queuedExecutor.execute(() -> {
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        BydRepository queuedRepo = new BydRepository(fakeGateway, configStore, queuedExecutor);
+        try {
+            queuedRepo.setCachedStatus(new VehicleStatus.Builder(
+                    64, 250, false, false, 24, 17, 1700000001L).vin(vinB).build());
+            CompletableFuture<String> future = new CompletableFuture<>();
+            queuedRepo.handleWatchJson(
+                    "{\"id\":\"queued-explicit-a\",\"action\":\"lock\",\"vin\":\"" + vinA + "\"}",
+                    future::complete);
+            List<VehicleStatus> activeListenerEvents = new ArrayList<>();
+            queuedRepo.addStatusListener(activeListenerEvents::add);
+
+            release.countDown();
+            JSONObject resp = new JSONObject(future.get(5, TimeUnit.SECONDS));
+
+            assertTrue(resp.getBoolean("ok"));
+            assertEquals("explicit command VIN must remain authoritative",
+                    vinA, fakeGateway.lastLockVin);
+            assertEquals(1, fakeGateway.lockCalls.get());
+            assertEquals(vinA, resp.getJSONObject("state").getString("vin"));
+            assertEquals(vinB, queuedRepo.getCachedStatus().vin);
+            assertEquals(64, queuedRepo.getCachedStatus().soc);
+            assertFalse(queuedRepo.getCachedStatus().locked);
+            assertTrue(activeListenerEvents.isEmpty());
+            assertNotNull(queuedRepo.getStatusForVin(vinA));
+        } finally {
+            release.countDown();
+            queuedExecutor.shutdownNow();
+        }
     }
 }

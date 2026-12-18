@@ -23,6 +23,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -163,6 +164,103 @@ public class BackupRoundTripTest {
                 assertEquals("wrong value for " + key, expected, actual);
             }
         }
+    }
+
+    // 5b. Export must not contain credentials, auth state or unknown future keys.
+    @Test
+    public void exportOmitsCredentialsBiometricStateAndUnknownKeys() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        SecureConfigStore store = new SecureConfigStore(prefs);
+        store.setUsername("driver@example.com");
+        store.setPassword("SecretPass123");
+        store.setPin("654321");
+        store.setVin("LC0TESTVIN1234567");
+        store.setRegion("eu");
+        store.setAlertsEnabled(true);
+        store.setOverdriveAccessCode("OVERDRIVE-CODE");
+        store.setOverdriveJwt("JWT-TOKEN");
+        store.setOverdriveDeviceId("DEVICE-ID");
+        store.setOverdriveOrigin("ORIGIN");
+        store.setOverdriveJwtExpiry(123456789L);
+        store.setBiometricScope("both");
+        store.setBiometricGraceMinutes(30);
+        store.setBiometricWidgetSyncRequired(true);
+        store.setLastBiometricAuthElapsedMs(123456L);
+        store.setLastBiometricAuthBootCount(2);
+        prefs.edit().putString("byd_future_secret", "future-value").commit();
+
+        BackupManager.ExportSummary summary = new BackupManager.ExportSummary();
+        JSONObject payload = BackupManager.buildPayload(app, summary, null, store);
+        JSONObject secure = payload.getJSONObject("securePrefs");
+
+        assertTrue(secure.has("byd_username"));
+        assertTrue(secure.has("byd_region"));
+        assertTrue(secure.has("byd_alerts_enabled"));
+        assertFalse(secure.has("byd_password"));
+        assertFalse(secure.has("byd_pin"));
+        assertFalse(secure.has("byd_overdrive_access_code"));
+        assertFalse(secure.has("byd_overdrive_jwt"));
+        assertFalse(secure.has("byd_overdrive_jwt_expiry"));
+        assertFalse(secure.has("byd_overdrive_device_id"));
+        assertFalse(secure.has("byd_overdrive_origin"));
+        assertFalse(secure.has("byd_biometric_scope"));
+        assertFalse(secure.has("byd_biometric_grace_minutes"));
+        assertFalse(secure.has("byd_biometric_widget_sync"));
+        assertFalse(secure.has("byd_biometric_last_auth_elapsed_ms"));
+        assertFalse(secure.has("byd_biometric_last_auth_boot_count"));
+        assertFalse(secure.has("byd_future_secret"));
+        assertFalse(payload.toString().contains("SecretPass123"));
+        assertFalse(payload.toString().contains("654321"));
+        assertFalse(payload.toString().contains("OVERDRIVE-CODE"));
+        assertFalse(payload.toString().contains("JWT-TOKEN"));
+        assertEquals(secure.length(), summary.settingsKeys);
+    }
+
+    // 5c. A forged or legacy payload cannot inject credentials/auth state; safe settings still restore.
+    @Test
+    public void legacyPayloadCannotRestoreSecretsButRestoresSafeSettingsAndRequiresSignIn()
+            throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        SecureConfigStore store = new SecureConfigStore(prefs);
+
+        Map<String, Object> legacySecure = new HashMap<>();
+        legacySecure.put("byd_username", "driver@example.com");
+        legacySecure.put("byd_vin", "LC0TESTVIN1234567");
+        legacySecure.put("byd_region", "eu");
+        legacySecure.put("byd_alerts_enabled", true);
+        legacySecure.put("byd_password", "LegacyPass123");
+        legacySecure.put("byd_pin", "654321");
+        legacySecure.put("byd_overdrive_access_code", "LEGACY-CODE");
+        legacySecure.put("byd_overdrive_jwt", "LEGACY-JWT");
+        legacySecure.put("byd_biometric_scope", "both");
+        legacySecure.put("byd_biometric_grace_minutes", 30);
+        legacySecure.put("byd_biometric_last_auth_elapsed_ms", 123456L);
+        legacySecure.put("byd_biometric_last_auth_boot_count", 1);
+        legacySecure.put("byd_future_secret", "future-value");
+
+        JSONObject payload = new JSONObject();
+        payload.put("securePrefs", invokeBackupManager(
+                "encodePrefs", new Class<?>[]{Map.class}, legacySecure));
+
+        BackupManager.apply(app, payload, store);
+
+        assertFalse(prefs.contains("byd_password"));
+        assertFalse(prefs.contains("byd_pin"));
+        assertFalse(prefs.contains("byd_overdrive_access_code"));
+        assertFalse(prefs.contains("byd_overdrive_jwt"));
+        assertFalse(prefs.contains("byd_biometric_scope"));
+        assertFalse(prefs.contains("byd_biometric_grace_minutes"));
+        assertFalse(prefs.contains("byd_biometric_last_auth_elapsed_ms"));
+        assertFalse(prefs.contains("byd_biometric_last_auth_boot_count"));
+        assertFalse(prefs.contains("byd_future_secret"));
+        assertEquals("driver@example.com", store.getUsername());
+        assertEquals("eu", store.getRegion());
+        assertTrue(store.isAlertsEnabled());
+        assertFalse("restored user must sign in again", store.isConfigured());
     }
 
     // 6. Export -> import inserts every row once; importing the same archive again adds none.

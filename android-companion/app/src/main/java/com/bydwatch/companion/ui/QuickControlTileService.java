@@ -1,9 +1,14 @@
 package com.bydwatch.companion.ui;
 
+import android.annotation.SuppressLint;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
+
+import androidx.annotation.RequiresApi;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
@@ -40,7 +45,11 @@ public class QuickControlTileService extends TileService {
         if (cfg == null || repo == null || !cfg.isConfigured()) {
             Intent intent = new Intent(this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivityAndCollapse(intent);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startActivityAndCollapseApi34(intent);
+            } else {
+                startActivityAndCollapseLegacy(intent);
+            }
             return;
         }
 
@@ -52,7 +61,7 @@ public class QuickControlTileService extends TileService {
         Context resCtx = AppLocaleHelper.localizedContext(this, cfg);
         Tile tile = getQsTile();
         if (tile != null) {
-            tile.setSubtitle(resCtx.getString(R.string.qs_working));
+            applySubtitle(tile, resCtx.getString(R.string.qs_working));
             tile.updateTile();
         }
 
@@ -83,17 +92,73 @@ public class QuickControlTileService extends TileService {
         if (cfg == null || !cfg.isConfigured()) {
             tile.setState(Tile.STATE_INACTIVE);
             tile.setLabel(resCtx.getString(R.string.qs_default_label));
-            tile.setSubtitle(resCtx.getString(R.string.qs_setup_needed));
+            applySubtitle(tile, resCtx.getString(R.string.qs_setup_needed));
         } else if (st != null) {
             tile.setState(st.locked ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
             tile.setLabel(cfg.getVehicleName());
-            tile.setSubtitle(resCtx.getString(st.locked ? R.string.state_locked : R.string.state_unlocked)
+            applySubtitle(tile, resCtx.getString(st.locked ? R.string.state_locked : R.string.state_unlocked)
                     + " • " + st.soc + "%");
         } else {
             tile.setState(Tile.STATE_INACTIVE);
             tile.setLabel(cfg.getVehicleName());
-            tile.setSubtitle(resCtx.getString(R.string.qs_tap_sync));
+            applySubtitle(tile, resCtx.getString(R.string.qs_tap_sync));
         }
         tile.updateTile();
+    }
+
+    interface SubtitleSetter {
+        void setSubtitle(String subtitle);
+    }
+
+    interface IntentStarter {
+        void start(Intent intent);
+    }
+
+    interface PendingIntentStarter {
+        void start(PendingIntent pendingIntent);
+    }
+
+    private static void applySubtitle(Tile tile, String subtitle) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            applySubtitleApi29(tile, subtitle);
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private static void applySubtitleApi29(Tile tile, String subtitle) {
+        tile.setSubtitle(subtitle);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private void startActivityAndCollapseApi34(Intent intent) {
+        startActivityAndCollapse(createPendingIntent(this, intent));
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @SuppressWarnings("deprecation")
+    private void startActivityAndCollapseLegacy(Intent intent) {
+        // API 26-33 have no PendingIntent overload; this branch only runs below API 34.
+        startActivityAndCollapse(intent);
+    }
+
+    static PendingIntent createPendingIntent(Context context, Intent intent) {
+        return PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static void applySubtitle(String subtitle, int sdkInt, SubtitleSetter setter) {
+        if (sdkInt >= Build.VERSION_CODES.Q) {
+            setter.setSubtitle(subtitle);
+        }
+    }
+
+    static void startActivityAndCollapseCompat(Context context, Intent intent, int sdkInt,
+                                               IntentStarter legacyStarter,
+                                               PendingIntentStarter pendingStarter) {
+        if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            pendingStarter.start(createPendingIntent(context, intent));
+        } else {
+            legacyStarter.start(intent);
+        }
     }
 }

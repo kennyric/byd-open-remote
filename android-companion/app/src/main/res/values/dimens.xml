@@ -15,6 +15,9 @@
     <dimen name="carousel_dot_size">5dp</dimen>
     <dimen name="carousel_dot_gap">5dp</dimen>
     <dimen name="carousel_hint_text">10sp</dimen>
+    <dimen name="carousel_avatar_size">68dp</dimen>
+    <dimen name="carousel_avatar_expanded_size">40dp</dimen>
+    <dimen name="carousel_cover_height">160dp</dimen>
 
     <!-- Current phone values for the Controls card. The w600dp variant raises these. -->
     <dimen name="controls_card_padding">16dp</dimen>

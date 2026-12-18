@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Compact 68dp Action Row: keeps touch targets comfortable without squeezing the battery card -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="72dp"
     android:orientation="horizontal">
@@ -23,7 +24,7 @@
             android:layout_marginBottom="5dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_slot_lock"
-            android:tint="@color/widget_on_primary_container" />
+            app:tint="@color/widget_on_primary_container" />
 
         <Button
             android:id="@+id/btnWidgetLock"
@@ -62,7 +63,7 @@
             android:layout_marginBottom="5dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_slot_unlock"
-            android:tint="@color/widget_on_tertiary_container" />
+            app:tint="@color/widget_on_tertiary_container" />
 
         <Button
             android:id="@+id/btnWidgetUnlock"
@@ -101,7 +102,7 @@
             android:layout_marginBottom="5dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_slot_ac"
-            android:tint="@color/widget_on_secondary_container" />
+            app:tint="@color/widget_on_secondary_container" />
 
         <Button
             android:id="@+id/btnWidgetAc"
@@ -140,7 +141,7 @@
             android:layout_marginBottom="5dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_slot_sync"
-            android:tint="@color/widget_on_surface_variant" />
+            app:tint="@color/widget_on_surface_variant" />
 
         <Button
             android:id="@+id/btnWidgetRefresh"

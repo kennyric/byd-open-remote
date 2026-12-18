@@ -77,6 +77,39 @@
                         android:textColor="?attr/colorOnSurfaceVariant"
                         android:textSize="12sp" />
                 </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/bleIndicatorContainer"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_pill_dark"
+                    android:backgroundTint="?attr/colorSurfaceContainerHigh"
+                    android:clickable="true"
+                    android:contentDescription="@string/ble_indicator_not_set_up"
+                    android:focusable="true"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/ivHeaderBleIndicator"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:importantForAccessibility="no"
+                        android:padding="9dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_bluetooth_outline"
+                        app:tint="@color/text_muted" />
+
+                    <ProgressBar
+                        android:id="@+id/pbHeaderBleIndicator"
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:indeterminate="true"
+                        android:indeterminateTint="@color/accent_emerald"
+                        android:visibility="gone" />
+                </FrameLayout>
             </LinearLayout>
 
         <!-- Non-intrusive In-App Update Banner -->
@@ -954,58 +987,8 @@
                             android:textSize="9sp"
                             android:visibility="gone" />
 
-                        <!-- DEBUG ONLY: temporary zoom tuner; GONE and unwired in release. -->
-                        <LinearLayout
-                            android:id="@+id/debugZoomStrip"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:visibility="gone">
-
-                            <TextView
-                                android:id="@+id/tvDebugZoomLabel"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:textColor="@color/accent_amber"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnDebugZoomMinus"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="40dp"
-                                android:layout_height="32dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:minWidth="0dp"
-                                android:padding="0dp"
-                                android:text="-"
-                                android:textAllCaps="false"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                app:cornerRadius="10dp"
-                                app:strokeColor="@color/accent_amber" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnDebugZoomPlus"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="40dp"
-                                android:layout_height="32dp"
-                                android:layout_marginStart="6dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:minWidth="0dp"
-                                android:padding="0dp"
-                                android:text="+"
-                                android:textAllCaps="false"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                app:cornerRadius="10dp"
-                                app:strokeColor="@color/accent_amber" />
-                        </LinearLayout>
+                        <!-- DEBUG ONLY: debug builds supply the zoom tuner; release includes a GONE no-op. -->
+                        <include layout="@layout/debug_zoom_strip_preview" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -2859,6 +2842,114 @@
                                     </LinearLayout>
                                 </LinearLayout>
                             </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Category: Bluetooth key -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardPrefBle"
+                    style="@style/Widget.Material3.CardView.Filled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+                    app:cardCornerRadius="16dp"
+                    app:strokeColor="?attr/colorOutlineVariant"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="10dp">
+
+                        <LinearLayout
+                            android:id="@+id/prefCatBleHeader"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingVertical="4dp">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/pref_cat_bluetooth_key"
+                                    android:textColor="?attr/colorOnSurface"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvPrefCatBleSummary"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="1dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="@string/pref_cat_bluetooth_key_summary_not_paired"
+                                    android:textColor="?attr/colorOnSurfaceVariant"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvPrefCatBleChev"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="▾"
+                                android:textColor="?attr/colorOnSurfaceVariant"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/prefCatBleBody"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingTop="8dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/tvPrefBlePairingStatus"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="@string/advanced_ble_pair_hint"
+                                android:textColor="?attr/colorOnSurfaceVariant"
+                                android:textSize="11sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPrefBleAction"
+                                android:layout_width="match_parent"
+                                android:layout_height="48dp"
+                                android:layout_marginTop="8dp"
+                                android:ellipsize="end"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:text="@string/advanced_ble_pair_button"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="12dp" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>

@@ -1,6 +1,7 @@
 package com.bydwatch.companion.ui;
 
-import android.Manifest;import android.content.ClipData;
+import android.Manifest;
+import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -59,6 +60,12 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.ble.BleCredentialStore;
+import com.bydwatch.companion.ble.BleRegionConfig;
+import com.bydwatch.companion.ble.BydConfig;
+import com.bydwatch.companion.ble.WatchBleKeyFlowManager;
+import com.bydwatch.companion.ble.WatchBlueToothKeyStatInfo;
+import com.bydwatch.companion.data.BleLockTransport;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
@@ -77,6 +84,7 @@ import com.bydwatch.companion.lab.OverdriveWork;
 import com.bydwatch.companion.model.CustomActionCombo;
 import com.bydwatch.companion.model.RegionOption;
 import com.bydwatch.companion.model.UnitPreferences;
+import com.bydwatch.companion.model.VehicleMeta;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.bydwatch.companion.model.WidgetSlotConfig;
@@ -94,6 +102,10 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.navigation.NavigationView;
 import com.google.android.material.textfield.TextInputLayout;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -103,6 +115,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -126,6 +139,7 @@ public class MainActivity extends AppCompatActivity {
     private WearBridgeService.ServiceStateListener serviceStateListener;
 
     private static final int RC_PERMISSIONS = 1001;
+    static final int REQUEST_BLE_PERMISSIONS = 2102;
     private static final long CLIMATE_DEBOUNCE_MS = 700L;
     private static final float DISABLED_ACTION_ALPHA = 0.45f;
     private static final String STATE_CURRENT_PAGE_ID = "state_current_page_id";
@@ -162,6 +176,9 @@ public class MainActivity extends AppCompatActivity {
     private NestedScrollView rootScroll;
     private TextView tvHeaderTitle;
     private TextView tvHeaderSubtitle;
+    private View bleIndicatorContainer;
+    private ImageView ivHeaderBleIndicator;
+    private ProgressBar pbHeaderBleIndicator;
     private View cardControls;
     private View controlsPaneRoot;
     private View controlsStateColumn;
@@ -265,6 +282,8 @@ public class MainActivity extends AppCompatActivity {
     private String editVehicleEmoji;
     private String editVehiclePhoto;
     private boolean editVehicleUsePhoto;
+    private boolean editVehicleShowPlate;
+    private Bitmap editVehicleSourceBitmap;
     private View editVehicleSheet;
     private ActivityResultLauncher<String[]> vehiclePhotoPicker;
     private View cardGarage;
@@ -347,6 +366,21 @@ public class MainActivity extends AppCompatActivity {
     private View prefCatBackupHeader;
     private View prefCatBackupBody;
     private TextView tvPrefCatBackupChev;
+    private View prefCatBleHeader;
+    private View prefCatBleBody;
+    private TextView tvPrefCatBleSummary;
+    private TextView tvPrefCatBleChev;
+    private TextView tvPrefBlePairingStatus;
+    private MaterialButton btnPrefBleAction;
+    private BleCredentialStore bleCredentialStore;
+    private WatchBleKeyFlowManager blePairManager;
+    private AlertDialog blePairDialog;
+    private TextView tvBlePairStatus;
+    private ImageView ivBlePairQr;
+    private int blePairGeneration;
+    private BleLockTransport.SessionStateListener bleSessionStateListener;
+    private boolean bleTapResultPending;
+    private int bleTapResultAttemptId;
     private MaterialButtonToggleGroup toggleBiometricScope;
     private boolean updatingBiometricScopeUi = false;
     private View layoutBiometricOptions;
@@ -420,19 +454,23 @@ public class MainActivity extends AppCompatActivity {
         vehiclePhotoPicker = registerForActivityResult(
                 new ActivityResultContracts.OpenDocument(), uri -> {
                     if (uri == null || editVehicleVin == null) return;
-                    String path = VehicleIconStore.savePhoto(this, editVehicleVin, uri);
-                    if (path.isEmpty()) {
+                    Bitmap picked = VehicleIconStore.decodeSource(
+                            this, uri, VehicleIconStore.SOURCE_MAX_PX);
+                    if (picked == null) {
                         showToast(getString(R.string.edit_icon_photo_hint), false);
                         return;
                     }
-                    editVehiclePhoto = path;
+                    editVehicleSourceBitmap = picked;
                     editVehicleUsePhoto = true;
                     editVehicleEmoji = "";
-                    bindEditVehiclePreview();
                     if (editVehicleSheet != null) {
+                        CropImageView crop = editVehicleSheet.findViewById(R.id.ivEditCropPreview);
+                        if (crop != null) crop.setSourceBitmap(picked);
                         MaterialButtonToggleGroup group = editVehicleSheet.findViewById(R.id.toggleEditIconMode);
                         if (group != null) group.check(R.id.btnEditIconPhoto);
                     }
+                    bindEditVehiclePreview();
+                    updateEditIconModeUi();
                 });
         initValues();
         migrateLegacyVehicleName();
@@ -446,6 +484,12 @@ public class MainActivity extends AppCompatActivity {
 
         serviceStateListener = running -> runOnUiThread(this::updateWatchStatus);
         WearBridgeService.addStateListener(serviceStateListener);
+
+        bleSessionStateListener = state -> runOnUiThread(() -> {
+            handleBleSessionStateChanged(state);
+            updateBleIndicator();
+            updateBlePairingState();
+        });
 
         initAppUpdater(app);
         enforceAppLockIfNeeded(false);
@@ -471,11 +515,17 @@ public class MainActivity extends AppCompatActivity {
         }
         if (repository != null) {
             repository.addStatusListener(backgroundStatusListener);
+            if (bleSessionStateListener != null) {
+                repository.addBleSessionStateListener(bleSessionStateListener);
+            }
+            // Opening the app proactively warms the BLE key session; it never blocks the UI.
+            repository.requestBleAuthentication();
             VehicleStatus cached = repository.getCachedStatus();
             if (cached != null && !cached.equals(lastStatus)) {
                 updateTelemetryUi(cached, true);
             }
         }
+        updateBleIndicator();
         // Pick up status updates that arrived while the app was stopped or backgrounded.
         VehicleStatus cached = repository != null ? repository.getCachedStatus() : null;
         if (cached != null && !cached.equals(lastStatus)) {
@@ -495,8 +545,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        clearBleTapResultPending();
         if (repository != null) {
             repository.removeStatusListener(backgroundStatusListener);
+            if (bleSessionStateListener != null) {
+                repository.removeBleSessionStateListener(bleSessionStateListener);
+            }
         }
         if (!isChangingConfigurations() && !biometricPromptShowing) {
             appUnlockedInCurrentForeground = false;
@@ -509,6 +563,8 @@ public class MainActivity extends AppCompatActivity {
         applyStandardMenuVisibility();
         refreshOverdriveControlsCard();
         updateWatchStatus();
+        updateBleIndicator();
+        updateBlePairingState();
         applyAdaptiveControlsLayout();
         if (locationMiniMapController != null) {
             locationMiniMapController.onResume();
@@ -654,6 +710,19 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        clearBleTapResultPending();
+        blePairGeneration++;
+        if (blePairManager != null) {
+            blePairManager.cancel();
+            blePairManager = null;
+        }
+        if (blePairDialog != null) {
+            blePairDialog.dismiss();
+            blePairDialog = null;
+        }
+        if (repository != null && bleSessionStateListener != null) {
+            repository.removeBleSessionStateListener(bleSessionStateListener);
+        }
         climateDebounceHandler.removeCallbacks(pendingClimateSend);
         if (climateSettingsDialog != null && climateSettingsDialog.isShowing()) {
             climateSettingsDialog.dismiss();
@@ -711,6 +780,17 @@ public class MainActivity extends AppCompatActivity {
         rootScroll = findViewById(R.id.rootScroll);
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle);
         tvHeaderSubtitle = findViewById(R.id.tvHeaderSubtitle);
+        bleIndicatorContainer = findViewById(R.id.bleIndicatorContainer);
+        ivHeaderBleIndicator = findViewById(R.id.ivHeaderBleIndicator);
+        pbHeaderBleIndicator = findViewById(R.id.pbHeaderBleIndicator);
+        int bleIndicatorVisibility = BuildConfig.DEMO_BUILD ? View.GONE : View.VISIBLE;
+        if (bleIndicatorContainer != null) {
+            bleIndicatorContainer.setVisibility(bleIndicatorVisibility);
+            bleIndicatorContainer.setOnClickListener(v -> onBleIndicatorClicked());
+        }
+        if (ivHeaderBleIndicator != null) {
+            ivHeaderBleIndicator.setVisibility(bleIndicatorVisibility);
+        }
         cardControls = findViewById(R.id.cardControls);
         controlsPaneRoot = findViewById(R.id.controlsPaneRoot);
         controlsStateColumn = findViewById(R.id.controlsStateColumn);
@@ -789,6 +869,7 @@ public class MainActivity extends AppCompatActivity {
         layoutVehicleCarousel.setCardBinder(this::bindVehicleCard);
         layoutVehicleCarousel.setOnSwitchClickListener(this::showGarageSheet);
         layoutVehicleCarousel.setOnCardTapListener(this::showGarageSheet);
+        layoutVehicleCarousel.setOnEditCarPhotoListener(this::showRenameVehicleDialog);
         layoutVehicleCarousel.setOnVehicleSelectedListener(this::onCarouselVehicleSelected);
         layoutVehicleCarousel.setSwipeHintDismissed(
                 configStore != null && configStore.isVehicleSwipeHintDismissed());
@@ -931,6 +1012,16 @@ public class MainActivity extends AppCompatActivity {
         prefCatBackupHeader = findViewById(R.id.prefCatBackupHeader);
         prefCatBackupBody = findViewById(R.id.prefCatBackupBody);
         tvPrefCatBackupChev = findViewById(R.id.tvPrefCatBackupChev);
+        View cardPrefBle = findViewById(R.id.cardPrefBle);
+        if (cardPrefBle != null) {
+            cardPrefBle.setVisibility(BuildConfig.DEMO_BUILD ? View.GONE : View.VISIBLE);
+        }
+        prefCatBleHeader = findViewById(R.id.prefCatBleHeader);
+        prefCatBleBody = findViewById(R.id.prefCatBleBody);
+        tvPrefCatBleSummary = findViewById(R.id.tvPrefCatBleSummary);
+        tvPrefCatBleChev = findViewById(R.id.tvPrefCatBleChev);
+        tvPrefBlePairingStatus = findViewById(R.id.tvPrefBlePairingStatus);
+        btnPrefBleAction = findViewById(R.id.btnPrefBleAction);
         switchSmartAlerts = findViewById(R.id.switchSmartAlerts);
         switchSingleFlightAction = findViewById(R.id.switchSingleFlightAction);
         switchVerboseLogs = findViewById(R.id.switchVerboseLogs);
@@ -1140,6 +1231,8 @@ public class MainActivity extends AppCompatActivity {
             updateAppLanguageUi(configStore.getAppLanguage());
         }
         updatePreferenceCategorySummaries();
+        updateBlePairingState();
+        updateBleIndicator();
         updateClimateControlsUi();
         updateUnitButtons();
         updateWatchTargetLabel();
@@ -1824,6 +1917,20 @@ public class MainActivity extends AppCompatActivity {
             prefCatBackupHeader.setOnClickListener(
                     v -> togglePreferenceCategory(prefCatBackupBody, tvPrefCatBackupChev));
         }
+        if (prefCatBleHeader != null) {
+            prefCatBleHeader.setOnClickListener(
+                    v -> togglePreferenceCategory(prefCatBleBody, tvPrefCatBleChev));
+        }
+        if (btnPrefBleAction != null) {
+            btnPrefBleAction.setOnClickListener(v -> {
+                BleCredentialStore store = bleStore();
+                if (store != null && store.isPaired()) {
+                    unpairBleKey();
+                } else {
+                    requestBlePairing();
+                }
+            });
+        }
         Button btnBackupExport = findViewById(R.id.btnBackupExport);
         if (btnBackupExport != null) {
             btnBackupExport.setOnClickListener(
@@ -2028,6 +2135,15 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_BLE_PERMISSIONS) {
+            if (hasBlePermissions()) {
+                startBlePairingFlow();
+            } else {
+                Toast.makeText(this, R.string.advanced_ble_permission_required,
+                        Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         if (requestCode == RC_PERMISSIONS) {
             boolean bluetoothGranted = true;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2565,10 +2681,18 @@ public class MainActivity extends AppCompatActivity {
         }
 
         String cmdId = "ui_" + System.currentTimeMillis() + "_" + CMD_SEQ.incrementAndGet();
+        String overrideVin = vinOverride != null ? vinOverride.trim() : "";
+        String currentVin = configStore != null && configStore.getVin() != null
+                ? configStore.getVin().trim() : "";
+        final String effectiveVin = !overrideVin.isEmpty()
+                ? overrideVin : (!currentVin.isEmpty() ? currentVin : null);
         JSONObject json = new JSONObject();
         try {
             json.put("id", cmdId);
             json.put("action", action);
+            if (effectiveVin != null) {
+                json.put("vin", effectiveVin);
+            }
             if (WatchProtocol.ACTION_AC_ON.equals(action)) {
                 json.put("tempC", tempC >= WatchProtocol.MIN_TEMP_C ? tempC : targetTempC);
                 if (tempGear >= ConfigStore.MIN_TEMP_GEAR && tempGear <= ConfigStore.MAX_TEMP_GEAR) {
@@ -2583,9 +2707,6 @@ public class MainActivity extends AppCompatActivity {
                     json.put("windMode", windMode);
                 }
                 json.put("acDurationMin", targetAcDurationMin);
-            }
-            if (vinOverride != null && !vinOverride.trim().isEmpty()) {
-                json.put("vin", vinOverride.trim());
             }
             if (WatchProtocol.ACTION_SEAT_HEAT.equals(action) && level >= 0) {
                 json.put("level", level);
@@ -2636,9 +2757,10 @@ public class MainActivity extends AppCompatActivity {
             logMessage("Demo build: " + action + " simulated, no command sent");
             return;
         }
+        final String actionTargetVin = effectiveVin;
         try {
             repository.handleWatchJson(json.toString(), responseJson -> {
-                runOnUiThread(() -> handleWatchResponse(responseJson));
+                runOnUiThread(() -> handleWatchResponse(responseJson, actionTargetVin));
             });
         } catch (RuntimeException e) {
             setVehicleActionInFlight(false);
@@ -2818,7 +2940,24 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void handleWatchResponse(String responseJson) {
+    static boolean shouldApplyResponseToSelectedVin(String responseVin, String selectedVin) {
+        if (selectedVin == null || selectedVin.trim().isEmpty()) return false;
+        if (responseVin == null || responseVin.trim().isEmpty()) return false;
+        return selectedVin.trim().equals(responseVin.trim());
+    }
+
+    private boolean isStaleWatchResponse(WatchResponse resp, String actionTargetVin) {
+        if (resp == null) return false;
+        // Switch-car responses drive the selection change itself and keep their existing flow.
+        if (WatchProtocol.ACTION_SWITCH_CAR.equals(resp.action)) return false;
+        String selectedVin = configStore != null ? configStore.getVin() : null;
+        String responseVin = resp.state != null && resp.state.vin != null
+                && !resp.state.vin.trim().isEmpty()
+                ? resp.state.vin.trim() : actionTargetVin;
+        return !shouldApplyResponseToSelectedVin(responseVin, selectedVin);
+    }
+
+    private void handleWatchResponse(String responseJson, String actionTargetVin) {
         if (actionInFlight) {
             setVehicleActionInFlight(false);
         }
@@ -2827,6 +2966,10 @@ public class MainActivity extends AppCompatActivity {
             if (resp != null) {
                 if (WatchProtocol.ACTION_STATUS.equals(resp.action)) {
                     stopSwipeRefreshing();
+                }
+                if (isStaleWatchResponse(resp, actionTargetVin)) {
+                    logMessage(resp.action + ": ignored stale response for another vehicle");
+                    return;
                 }
                 String label = formatActionLabel(resp.action);
                 if (resp.ok) {
@@ -2849,9 +2992,14 @@ public class MainActivity extends AppCompatActivity {
                         VehicleWidgetProvider.recordSuccessfulSync(this, resp.state);
                         updateTelemetryUi(resp.state, !WatchProtocol.ACTION_AC_ON.equals(resp.action));
                     }
-                    String toastMsg = WatchProtocol.ACTION_STATUS.equals(resp.action)
-                            ? "Status updated"
-                            : label + " successful";
+                    String toastMsg;
+                    if (WatchProtocol.ACTION_STATUS.equals(resp.action)) {
+                        toastMsg = "Status updated";
+                    } else if (resp.msg != null && resp.msg.contains("via Bluetooth")) {
+                        toastMsg = resp.msg;
+                    } else {
+                        toastMsg = label + " successful";
+                    }
                     showToast(toastMsg, false);
                 } else {
                     String reason = !resp.msg.isEmpty() ? resp.msg : resp.err;
@@ -3590,6 +3738,444 @@ public class MainActivity extends AppCompatActivity {
         updatePreferenceCategorySummaries();
     }
 
+    static int bleIndicatorIconRes(BleLockTransport.SessionState state) {
+        if (state == BleLockTransport.SessionState.NOT_PAIRED) {
+            return R.drawable.ic_bluetooth_outline;
+        }
+        return R.drawable.ic_bluetooth;
+    }
+
+    static int bleIndicatorTintRes(BleLockTransport.SessionState state) {
+        if (state == BleLockTransport.SessionState.CONNECTED
+                || state == BleLockTransport.SessionState.AUTHENTICATING) {
+            return R.color.accent_emerald;
+        }
+        return R.color.text_muted;
+    }
+
+    static boolean bleIndicatorShouldSpin(BleLockTransport.SessionState state) {
+        return state == BleLockTransport.SessionState.AUTHENTICATING;
+    }
+
+    static int bleResultToastRes(BleLockTransport.SessionState state, boolean pendingTapAttempt) {
+        if (!pendingTapAttempt) return 0;
+        if (state == BleLockTransport.SessionState.CONNECTED) {
+            return R.string.ble_indicator_connected;
+        }
+        if (state == BleLockTransport.SessionState.NOT_CONNECTED) {
+            return R.string.ble_indicator_not_connected;
+        }
+        return 0;
+    }
+
+    static int bleIndicatorDescriptionRes(BleLockTransport.SessionState state) {
+        if (state == BleLockTransport.SessionState.CONNECTED) {
+            return R.string.ble_indicator_connected;
+        }
+        if (state == BleLockTransport.SessionState.NOT_PAIRED) {
+            return R.string.ble_indicator_not_set_up;
+        }
+        return R.string.ble_indicator_not_connected;
+    }
+
+    private void updateBleIndicator() {
+        if (ivHeaderBleIndicator == null && pbHeaderBleIndicator == null) return;
+        BleLockTransport.SessionState state = repository != null
+                ? repository.getBleSessionState()
+                : BleLockTransport.SessionState.NOT_PAIRED;
+        boolean authenticating = bleIndicatorShouldSpin(state);
+        String description = getString(bleIndicatorDescriptionRes(state));
+        if (ivHeaderBleIndicator != null) {
+            ivHeaderBleIndicator.setImageResource(bleIndicatorIconRes(state));
+            ivHeaderBleIndicator.setImageTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(this, bleIndicatorTintRes(state))));
+            ivHeaderBleIndicator.setContentDescription(description);
+            ivHeaderBleIndicator.setVisibility(authenticating ? View.GONE : View.VISIBLE);
+        }
+        if (pbHeaderBleIndicator != null) {
+            pbHeaderBleIndicator.setVisibility(authenticating ? View.VISIBLE : View.GONE);
+        }
+        if (bleIndicatorContainer != null) {
+            bleIndicatorContainer.setContentDescription(description);
+        }
+    }
+
+    private void clearBleTapResultPending() {
+        bleTapResultPending = false;
+        bleTapResultAttemptId = 0;
+    }
+
+    private void handleBleSessionStateChanged(BleLockTransport.SessionState state) {
+        if (!bleTapResultPending) return;
+        int attemptId = repository != null ? repository.getBleAuthenticationAttemptId() : 0;
+        if (attemptId != bleTapResultAttemptId) {
+            clearBleTapResultPending();
+            return;
+        }
+        if (state == BleLockTransport.SessionState.AUTHENTICATING) return;
+        int toastRes = bleResultToastRes(state, true);
+        clearBleTapResultPending();
+        if (toastRes != 0) {
+            showToast(getString(toastRes), false);
+        }
+    }
+
+    private void onBleIndicatorClicked() {
+        BleLockTransport.SessionState state = repository != null
+                ? repository.getBleSessionState()
+                : BleLockTransport.SessionState.NOT_PAIRED;
+        if (state == BleLockTransport.SessionState.NOT_PAIRED) {
+            openPreferencesBleSection();
+            return;
+        }
+        if (repository == null || !repository.canUseBleBluetooth()) {
+            showToast(getString(R.string.ble_indicator_unavailable), false);
+            return;
+        }
+        if (state == BleLockTransport.SessionState.CONNECTED) {
+            clearBleTapResultPending();
+            showToast(getString(R.string.ble_indicator_connected), false);
+            return;
+        }
+        clearBleTapResultPending();
+        int attemptIdBefore = repository.getBleAuthenticationAttemptId();
+        repository.requestBleAuthentication();
+        int attemptId = repository.getBleAuthenticationAttemptId();
+        boolean joinedInFlightAttempt = state == BleLockTransport.SessionState.AUTHENTICATING
+                && attemptId != 0
+                && attemptId == attemptIdBefore;
+        boolean startedNewAttempt = attemptId != 0 && attemptId != attemptIdBefore;
+        if (joinedInFlightAttempt || startedNewAttempt) {
+            bleTapResultPending = true;
+            bleTapResultAttemptId = attemptId;
+            BleLockTransport.SessionState afterRequest = repository.getBleSessionState();
+            if (afterRequest != BleLockTransport.SessionState.AUTHENTICATING) {
+                handleBleSessionStateChanged(afterRequest);
+            }
+        }
+        updateBleIndicator();
+        updateBlePairingState();
+    }
+
+    private void openPreferencesBleSection() {
+        showPage(R.id.nav_preferences);
+        if (prefCatBleBody != null) {
+            prefCatBleBody.setVisibility(View.VISIBLE);
+            if (tvPrefCatBleChev != null) tvPrefCatBleChev.setText("▴");
+        }
+        updateBlePairingState();
+        scrollToPreferenceSection(prefCatBleHeader);
+    }
+
+    private void scrollToPreferenceSection(View target) {
+        if (rootScroll == null || target == null) return;
+        rootScroll.post(() -> {
+            int top = 0;
+            View cursor = target;
+            while (cursor != null && cursor != rootScroll) {
+                top += cursor.getTop();
+                android.view.ViewParent parent = cursor.getParent();
+                if (!(parent instanceof View)) break;
+                cursor = (View) parent;
+            }
+            rootScroll.smoothScrollTo(0, Math.max(0, top - 24));
+        });
+    }
+
+    private BleCredentialStore bleStore() {
+        if (bleCredentialStore == null) {
+            try {
+                bleCredentialStore = new BleCredentialStore(this);
+            } catch (RuntimeException unavailable) {
+                return null;
+            }
+        }
+        return bleCredentialStore;
+    }
+
+    private void updateBlePairingState() {
+        if (tvPrefCatBleSummary == null && btnPrefBleAction == null) {
+            return;
+        }
+        BleCredentialStore store = bleStore();
+        boolean paired = store != null && store.isPaired();
+        BleLockTransport.SessionState state = repository != null
+                ? repository.getBleSessionState()
+                : BleLockTransport.SessionState.NOT_PAIRED;
+        if (tvPrefCatBleSummary != null) {
+            int summary;
+            if (!paired) {
+                summary = R.string.pref_cat_bluetooth_key_summary_not_paired;
+            } else if (state == BleLockTransport.SessionState.CONNECTED) {
+                summary = R.string.pref_cat_bluetooth_key_summary_connected;
+            } else {
+                summary = R.string.pref_cat_bluetooth_key_summary_paired;
+            }
+            tvPrefCatBleSummary.setText(summary);
+        }
+        if (btnPrefBleAction != null) {
+            btnPrefBleAction.setText(paired
+                    ? R.string.advanced_ble_unpair
+                    : R.string.advanced_ble_pair_button);
+            styleBleActionButton(btnPrefBleAction, paired);
+        }
+    }
+
+    private void styleBleActionButton(MaterialButton btn, boolean outlined) {
+        int primary = MaterialColors.getColor(btn,
+                com.google.android.material.R.attr.colorPrimary);
+        int onPrimary = MaterialColors.getColor(btn,
+                com.google.android.material.R.attr.colorOnPrimary);
+        int outline = MaterialColors.getColor(btn,
+                com.google.android.material.R.attr.colorOutline);
+        if (outlined) {
+            btn.setBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
+            btn.setTextColor(ColorStateList.valueOf(primary));
+            btn.setStrokeColor(ColorStateList.valueOf(outline));
+            btn.setStrokeWidth(Math.max(1,
+                    Math.round(getResources().getDisplayMetrics().density)));
+        } else {
+            btn.setBackgroundTintList(ColorStateList.valueOf(primary));
+            btn.setTextColor(ColorStateList.valueOf(onPrimary));
+            btn.setStrokeColor(ColorStateList.valueOf(primary));
+            btn.setStrokeWidth(0);
+        }
+    }
+
+    private void setBlePairingStatusText(String message) {
+        if (tvPrefBlePairingStatus == null) return;
+        if (message == null || message.isEmpty()) {
+            tvPrefBlePairingStatus.setText("");
+            tvPrefBlePairingStatus.setVisibility(View.GONE);
+        } else {
+            tvPrefBlePairingStatus.setText(message);
+            tvPrefBlePairingStatus.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private boolean hasBlePermissions() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN)
+                == PackageManager.PERMISSION_GRANTED
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestBlePairing() {
+        if (!hasBlePermissions()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ActivityCompat.requestPermissions(this, new String[]{
+                        Manifest.permission.BLUETOOTH_SCAN,
+                        Manifest.permission.BLUETOOTH_CONNECT
+                }, REQUEST_BLE_PERMISSIONS);
+            } else {
+                Toast.makeText(this, R.string.advanced_ble_permission_required,
+                        Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        startBlePairingFlow();
+    }
+
+    private void startBlePairingFlow() {
+        if (configStore == null) {
+            Toast.makeText(this, R.string.advanced_ble_config_unavailable,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (blePairManager != null) {
+            blePairManager.cancel();
+            blePairManager = null;
+        }
+        if (blePairDialog != null) {
+            blePairDialog.dismiss();
+            blePairDialog = null;
+        }
+        final int generation = ++blePairGeneration;
+        showBlePairingDialog(generation);
+
+        try {
+            BydConfig config = BleRegionConfig.fromConfigStore(configStore);
+            WatchBleKeyFlowManager manager = new WatchBleKeyFlowManager(this, config,
+                    new WatchBleKeyFlowManager.FlowListener() {
+                        @Override
+                        public void onStateChanged(WatchBleKeyFlowManager.FlowState state,
+                                                   String message) {
+                            if (generation != blePairGeneration) return;
+                            runOnUiThread(() -> setBlePairStatus(message));
+                        }
+
+                        @Override
+                        public void onQrCodeReady(String uuid) {
+                            if (generation != blePairGeneration) return;
+                            try {
+                                WatchBleKeyFlowManager active = blePairManager;
+                                String content = active != null
+                                        ? active.buildQrCodeContent(uuid) : null;
+                                if (content == null) {
+                                    runOnUiThread(() -> showBlePairingError(generation,
+                                            getString(R.string.advanced_ble_qr_render_failed)));
+                                    return;
+                                }
+                                Bitmap bitmap = createBleQrBitmap(content);
+                                if (bitmap == null) {
+                                    runOnUiThread(() -> showBlePairingError(generation,
+                                            getString(R.string.advanced_ble_qr_render_failed)));
+                                    return;
+                                }
+                                runOnUiThread(() -> {
+                                    if (generation != blePairGeneration) return;
+                                    if (ivBlePairQr != null) {
+                                        ivBlePairQr.setImageBitmap(bitmap);
+                                        ivBlePairQr.setVisibility(View.VISIBLE);
+                                    }
+                                });
+                            } catch (RuntimeException error) {
+                                runOnUiThread(() -> showBlePairingError(generation,
+                                        getString(R.string.advanced_ble_qr_render_failed)));
+                            }
+                        }
+
+                        @Override
+                        public void onBleKeyReady(WatchBlueToothKeyStatInfo info) {
+                            if (generation != blePairGeneration) return;
+                            runOnUiThread(() -> {
+                                updateBlePairingState();
+                                updateBleIndicator();
+                            });
+                        }
+
+                        @Override
+                        public void onFlowComplete(String message) {
+                            if (generation != blePairGeneration) return;
+                            runOnUiThread(() -> {
+                                if (generation != blePairGeneration) return;
+                                setBlePairStatus(message);
+                                finishBlePairingDialog(generation);
+                                VehicleWidgetProvider.refreshWidgets(MainActivity.this);
+                            });
+                        }
+
+                        @Override
+                        public void onFlowError(WatchBleKeyFlowManager.FlowState failedState,
+                                                String error) {
+                            if (generation != blePairGeneration) return;
+                            runOnUiThread(() -> showBlePairingError(generation, error));
+                        }
+                    });
+            blePairManager = manager;
+            manager.startFlow();
+        } catch (RuntimeException error) {
+            showBlePairingError(generation, error.getMessage());
+        }
+    }
+
+    private void showBlePairingDialog(int generation) {
+        View content = LayoutInflater.from(this).inflate(R.layout.dialog_ble_pairing, null);
+        ivBlePairQr = content.findViewById(R.id.ivBlePairQr);
+        tvBlePairStatus = content.findViewById(R.id.tvBlePairStatus);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.advanced_ble_pair_title)
+                .setView(content)
+                .setNegativeButton(R.string.advanced_ble_close, null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (blePairDialog == dialog) blePairDialog = null;
+            setBlePairingStatusText(null);
+            if (generation == blePairGeneration) {
+                blePairGeneration++;
+                WatchBleKeyFlowManager active = blePairManager;
+                blePairManager = null;
+                if (active != null) active.cancel();
+                updateBlePairingState();
+                updateBleIndicator();
+            }
+        });
+        blePairDialog = dialog;
+        dialog.show();
+    }
+
+    private void setBlePairStatus(String message) {
+        if (message == null || message.isEmpty()) return;
+        if (tvBlePairStatus != null) {
+            tvBlePairStatus.setText(message);
+        }
+        setBlePairingStatusText(message);
+    }
+
+    private void showBlePairingError(int generation, String error) {
+        if (generation != blePairGeneration) return;
+        setBlePairStatus(blePairErrorText(error));
+    }
+
+    private String blePairErrorText(String error) {
+        String lower = error != null ? error.toLowerCase(Locale.US) : "";
+        if (lower.contains("dkey")) {
+            return getString(R.string.advanced_ble_not_authorized);
+        }
+        return getString(R.string.advanced_ble_error_prefix, error != null ? error : "");
+    }
+
+    private void finishBlePairingDialog(int generation) {
+        if (generation != blePairGeneration) return;
+        blePairGeneration++;
+        WatchBleKeyFlowManager active = blePairManager;
+        blePairManager = null;
+        if (active != null) active.cancel();
+        AlertDialog dialog = blePairDialog;
+        blePairDialog = null;
+        if (dialog != null) dialog.dismiss();
+        ivBlePairQr = null;
+        tvBlePairStatus = null;
+        setBlePairingStatusText(null);
+        updateBlePairingState();
+        updateBleIndicator();
+    }
+
+    private void unpairBleKey() {
+        blePairGeneration++;
+        if (blePairManager != null) {
+            blePairManager.cancel();
+            blePairManager = null;
+        }
+        if (blePairDialog != null) {
+            blePairDialog.dismiss();
+            blePairDialog = null;
+        }
+        BleCredentialStore store = bleStore();
+        if (store != null) store.clearCredentials();
+        if (repository != null) {
+            repository.disconnectBle();
+        } else {
+            BydWatchApp app = BydWatchApp.getInstance();
+            if (app != null) app.disconnectBleKey();
+        }
+        setBlePairingStatusText(null);
+        updateBlePairingState();
+        updateBleIndicator();
+        VehicleWidgetProvider.refreshWidgets(this);
+        Toast.makeText(this, R.string.advanced_ble_unpaired_done, Toast.LENGTH_SHORT).show();
+    }
+
+    private Bitmap createBleQrBitmap(String content) {
+        try {
+            EnumMap<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+            hints.put(EncodeHintType.MARGIN, 1);
+            BitMatrix matrix = new QRCodeWriter().encode(
+                    content, BarcodeFormat.QR_CODE, 720, 720, hints);
+            Bitmap bitmap = Bitmap.createBitmap(
+                    matrix.getWidth(), matrix.getHeight(), Bitmap.Config.RGB_565);
+            for (int y = 0; y < matrix.getHeight(); y++) {
+                for (int x = 0; x < matrix.getWidth(); x++) {
+                    bitmap.setPixel(x, y, matrix.get(x, y) ? 0xFF000000 : 0xFFFFFFFF);
+                }
+            }
+            return bitmap;
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
     private void togglePreferenceCategory(View body, TextView chevron) {
         if (body == null) return;
         boolean collapse = body.getVisibility() == View.VISIBLE;
@@ -3861,6 +4447,17 @@ public class MainActivity extends AppCompatActivity {
         editVehicleEmoji = configStore.getVehicleIconEmoji(car.vin);
         editVehiclePhoto = configStore.getVehicleIconPhoto(car.vin);
         editVehicleUsePhoto = editVehiclePhoto != null && !editVehiclePhoto.isEmpty();
+        editVehicleShowPlate = configStore.isVehicleShowPlate(car.vin);
+        editVehicleSourceBitmap = null;
+        if (editVehicleUsePhoto) {
+            Bitmap existing = vehicleIconCache.get(editVehiclePhoto);
+            if (existing == null) existing = VehicleIconStore.loadPhoto(editVehiclePhoto);
+            if (existing != null) {
+                editVehicleSourceBitmap = existing;
+            } else {
+                editVehicleUsePhoto = false;
+            }
+        }
 
         View content = LayoutInflater.from(this).inflate(R.layout.sheet_edit_vehicle, null);
         editVehicleSheet = content;
@@ -3870,6 +4467,10 @@ public class MainActivity extends AppCompatActivity {
         input.setText(saved);
         input.setHint(VehicleSummary.formatDisplayModel(car.watchShortLabel()));
         input.setSelection(input.getText() != null ? input.getText().length() : 0);
+        EditText plateInput = content.findViewById(R.id.etVehiclePlate);
+        if (plateInput != null) {
+            plateInput.setText(configStore.getVehiclePlate(car.vin));
+        }
         if (title != null) {
             String display = saved != null && !saved.trim().isEmpty() ? saved.trim() : car.watchShortLabel();
             title.setText(getString(R.string.edit_vehicle_title_fmt, display));
@@ -3887,6 +4488,16 @@ public class MainActivity extends AppCompatActivity {
                 if (!isChecked) return;
                 editVehicleUsePhoto = checkedId == R.id.btnEditIconPhoto;
                 updateEditIconModeUi();
+                bindEditVehiclePreview();
+            });
+        }
+
+        MaterialButtonToggleGroup metaToggle = content.findViewById(R.id.toggleVehicleMeta);
+        if (metaToggle != null) {
+            metaToggle.check(editVehicleShowPlate ? R.id.btnMetaPlate : R.id.btnMetaVin);
+            metaToggle.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
+                if (!isChecked) return;
+                editVehicleShowPlate = checkedId == R.id.btnMetaPlate;
             });
         }
 
@@ -3905,6 +4516,8 @@ public class MainActivity extends AppCompatActivity {
                 if (configStore == null || editVehicleVin == null) return;
                 configStore.setVehicleIconEmoji(editVehicleVin, "");
                 configStore.setVehicleIconPhoto(editVehicleVin, "");
+                configStore.setVehicleShowPlate(editVehicleVin, false);
+                configStore.setVehiclePlate(editVehicleVin, "");
                 VehicleIconStore.deletePhoto(this, editVehicleVin);
                 vehicleIconCache.evictAll();
                 dismissEditVehicleSheet();
@@ -3925,8 +4538,27 @@ public class MainActivity extends AppCompatActivity {
                 String name = input.getText() != null
                         ? input.getText().toString().trim().replaceAll("\\s+", " ")
                         : "";
-                if (editVehicleUsePhoto && editVehiclePhoto != null && !editVehiclePhoto.isEmpty()) {
-                    configStore.setVehicleIconPhoto(editVehicleVin, editVehiclePhoto);
+                boolean savePhoto = editVehicleUsePhoto
+                        && (editVehicleSourceBitmap != null
+                        || (editVehiclePhoto != null && !editVehiclePhoto.isEmpty()));
+                if (savePhoto) {
+                    String path = editVehiclePhoto != null ? editVehiclePhoto : "";
+                    CropImageView crop = editVehicleSheet != null
+                            ? editVehicleSheet.findViewById(R.id.ivEditCropPreview) : null;
+                    if (editVehicleSourceBitmap != null) {
+                        Bitmap cropped = crop != null && crop.hasSource()
+                                ? crop.exportCropped(VehicleIconStore.TARGET_PX)
+                                : editVehicleSourceBitmap;
+                        String savedPath = cropped != null
+                                ? VehicleIconStore.saveSquareBitmap(this, editVehicleVin, cropped)
+                                : "";
+                        if (!savedPath.isEmpty()) path = savedPath;
+                    }
+                    if (path.isEmpty()) {
+                        showToast(getString(R.string.edit_icon_photo_hint), false);
+                        return;
+                    }
+                    configStore.setVehicleIconPhoto(editVehicleVin, path);
                     configStore.setVehicleIconEmoji(editVehicleVin, "");
                 } else {
                     configStore.setVehicleIconPhoto(editVehicleVin, "");
@@ -3936,6 +4568,13 @@ public class MainActivity extends AppCompatActivity {
                             : VehicleIconStore.DEFAULT_EMOJI;
                     configStore.setVehicleIconEmoji(editVehicleVin, emoji);
                 }
+                configStore.setVehicleShowPlate(editVehicleVin, editVehicleShowPlate);
+                EditText plateField = editVehicleSheet != null
+                        ? editVehicleSheet.findViewById(R.id.etVehiclePlate) : null;
+                String plate = plateField != null && plateField.getText() != null
+                        ? plateField.getText().toString().trim()
+                        : "";
+                configStore.setVehiclePlate(editVehicleVin, plate);
                 vehicleIconCache.evictAll();
                 dismissEditVehicleSheet();
                 applyVehicleRename(editVehicleVin, name);
@@ -3948,6 +4587,11 @@ public class MainActivity extends AppCompatActivity {
             editVehicleDialog = null;
             editVehicleSheet = null;
             editVehicleVin = null;
+            editVehiclePhoto = null;
+            editVehicleEmoji = null;
+            editVehicleUsePhoto = false;
+            editVehicleShowPlate = false;
+            editVehicleSourceBitmap = null;
         });
         editVehicleDialog.show();
     }
@@ -4005,23 +4649,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void bindEditVehiclePreview() {
         if (editVehicleSheet == null) return;
-        ImageView preview = editVehicleSheet.findViewById(R.id.ivEditIconPreview);
+        CropImageView crop = editVehicleSheet.findViewById(R.id.ivEditCropPreview);
         TextView emojiView = editVehicleSheet.findViewById(R.id.tvEditIconEmoji);
-        if (preview == null || emojiView == null) return;
-        Bitmap bitmap = null;
-        if (editVehicleUsePhoto && editVehiclePhoto != null && !editVehiclePhoto.isEmpty()) {
-            bitmap = vehicleIconCache.get(editVehiclePhoto);
-            if (bitmap == null) {
-                bitmap = VehicleIconStore.loadPhoto(editVehiclePhoto);
-                if (bitmap != null) vehicleIconCache.put(editVehiclePhoto, bitmap);
-            }
-        }
+        if (crop == null || emojiView == null) return;
+        Bitmap bitmap = editVehicleUsePhoto ? editVehicleSourceBitmap : null;
         if (bitmap != null) {
-            preview.setImageBitmap(bitmap);
-            preview.setVisibility(View.VISIBLE);
+            if (crop.getSourceBitmap() != bitmap) crop.setSourceBitmap(bitmap);
+            crop.setVisibility(View.VISIBLE);
             emojiView.setVisibility(View.GONE);
         } else {
-            preview.setVisibility(View.GONE);
+            crop.setVisibility(View.GONE);
             emojiView.setText(VehicleIconStore.emojiOrDefault(editVehicleEmoji));
             emojiView.setVisibility(View.VISIBLE);
         }
@@ -4117,6 +4754,9 @@ public class MainActivity extends AppCompatActivity {
                 if (car == null) continue;
                 sb.append('|').append(car.vin)
                         .append(',').append(garageDisplayName(car))
+                        .append(',').append(car.plateNo)
+                        .append(',').append(configStore != null && configStore.isVehicleShowPlate(car.vin))
+                        .append(',').append(configStore != null ? configStore.getVehiclePlate(car.vin) : "")
                         .append(',').append(configStore != null ? configStore.getVehicleIconEmoji(car.vin) : "")
                         .append(',').append(configStore != null ? configStore.getVehicleIconPhoto(car.vin) : "");
             }
@@ -4161,9 +4801,12 @@ public class MainActivity extends AppCompatActivity {
         String model = VehicleSummary.formatDisplayModel(car.watchShortLabel());
         boolean hasCustomName = configStore != null
                 && !configStore.getVehicleCustomName(car.vin).trim().isEmpty();
+        String identity = VehicleMeta.displayIdentity(car,
+                configStore != null && configStore.isVehicleShowPlate(car.vin),
+                configStore != null ? configStore.getVehiclePlate(car.vin) : "");
         meta.setText(hasCustomName
-                ? getString(R.string.vehicle_card_meta_fmt, model, region, maskVin(car.vin))
-                : getString(R.string.vehicle_card_meta_short_fmt, region, maskVin(car.vin)));
+                ? getString(R.string.vehicle_card_meta_fmt, model, region, identity)
+                : getString(R.string.vehicle_card_meta_short_fmt, region, identity));
         bindVehicleIcon(icon, iconEmoji, car.vin);
     }
 
@@ -4295,7 +4938,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String buildGarageMeta(VehicleSummary car, boolean active) {
-        String masked = maskVin(car.vin);
+        String masked = VehicleMeta.displayIdentity(car,
+                configStore != null && configStore.isVehicleShowPlate(car.vin),
+                configStore != null ? configStore.getVehiclePlate(car.vin) : "");
         VehicleStatus status = garageStatusForVin(car.vin);
         if (status == null) {
             return masked + " · " + getString(R.string.garage_row_tap);

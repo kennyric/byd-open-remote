@@ -132,7 +132,7 @@ public final class LocationStore {
             tsSource = "device-clamped";
         }
         if (vin != null && !vin.trim().isEmpty()) {
-            appendBatterySample(vin, ts, status);
+            appendBatterySample(vin, nowSec, status);
         }
         if (!status.hasLocation()) {
             diag("[store] skip no-location ts=" + status.gpsTs);
@@ -216,8 +216,17 @@ public final class LocationStore {
                 lastId == null ? 1 : samples + 1));
     }
 
-    private void appendBatterySample(String vin, long ts, VehicleStatus status) {
+    private void appendBatterySample(String vin, long deviceTs, VehicleStatus status) {
         try {
+            long ts = deviceTs;
+            try (Cursor c = db().rawQuery(
+                    "SELECT MAX(ts) FROM battery_sample WHERE vin = ?",
+                    new String[]{vin})) {
+                if (c.moveToFirst() && !c.isNull(0)) {
+                    long lastTs = c.getLong(0);
+                    if (ts <= lastTs) ts = lastTs + 1L;
+                }
+            }
             ContentValues values = new ContentValues();
             values.put("vin", vin);
             values.put("ts", ts);

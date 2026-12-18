@@ -1035,20 +1035,60 @@ public class BydCloudClient {
             return false;
         }
         String requestSerial = extractRequestSerial(response, env.contentKey);
-        if (requestSerial == null) {
-            logger.warn("Immediate charge start accepted without requestSerial; cannot confirm completion");
-            return false;
+        boolean confirmed = false;
+        JSONObject homePage = null;
+        if (requestSerial != null) {
+            SmartChargePollOutcome outcome;
+            try {
+                outcome = pollSmartChargeResult(vin, requestSerial,
+                        IMMEDIATE_CHARGE_START_POLL_ATTEMPTS,
+                        IMMEDIATE_CHARGE_START_POLL_SLEEP_MS);
+            } catch (IOException pollFailure) {
+                logger.info("Immediate charge start changeResult poll failed; checking homePage: "
+                        + pollFailure.getMessage());
+                outcome = SmartChargePollOutcome.PENDING;
+            }
+            if (outcome == SmartChargePollOutcome.FAILURE) {
+                return false;
+            }
+            confirmed = outcome == SmartChargePollOutcome.SUCCESS;
+        } else {
+            logger.warn("Immediate charge start accepted without requestSerial; checking homePage");
         }
-        boolean confirmed = pollSmartChargeResult(vin, requestSerial,
-                SMART_CHARGE_CONFIRM_ATTEMPTS, SMART_CHARGE_CONFIRM_SLEEP_MS);
+        if (!confirmed) {
+            try {
+                homePage = fetchSmartChargingStatus(vin);
+                confirmed = homePageConfirmsChargeStarted(homePage);
+            } catch (Exception e) {
+                logger.info("Immediate charge start homePage confirmation failed: " + e.getMessage());
+                return false;
+            }
+        }
         if (confirmed) {
             try {
-                SmartChargeCache.updateFromCloud(vin, fetchSmartChargingStatus(vin));
+                if (homePage == null) homePage = fetchSmartChargingStatus(vin);
+                SmartChargeCache.updateFromCloud(vin, homePage);
             } catch (Exception e) {
                 logger.info("Immediate charge start confirmed; smart-charge refresh failed: " + e.getMessage());
             }
         }
         return confirmed;
+    }
+
+    /**
+     * True only when smartCharge homePage reports active charging ({@code chargingState=1}).
+     * A connected plug ({@code connectState=1}) alone does not mean charging has started.
+     */
+    static boolean homePageConfirmsChargeStarted(JSONObject homePage) {
+        if (homePage == null) return false;
+        JSONObject source = homePage;
+        if (!source.has("chargingState") && !source.has("connectState")) {
+            source = homePage.optJSONObject("data");
+            if (source == null) return false;
+        }
+        int chargingState = source.has("chargingState") && !source.isNull("chargingState")
+                ? source.optInt("chargingState", -1) : -1;
+        return chargingState == 1;
     }
 
     /**
@@ -1151,7 +1191,8 @@ public class BydCloudClient {
             return false;
         }
         boolean confirmed = pollSmartChargeResult(vin, requestSerial,
-                SMART_CHARGE_CONFIRM_ATTEMPTS, SMART_CHARGE_CONFIRM_SLEEP_MS);
+                SMART_CHARGE_CONFIRM_ATTEMPTS, SMART_CHARGE_CONFIRM_SLEEP_MS)
+                == SmartChargePollOutcome.SUCCESS;
         if (!confirmed) return false;
         SmartChargeCache.setSchedule(vin, startChargeTime, endChargeTime, chargeWay, enabled);
         try {
@@ -1170,6 +1211,14 @@ public class BydCloudClient {
     /** Bounded terminal confirmation for saveOrUpdate and immediate start. */
     private static final int SMART_CHARGE_CONFIRM_ATTEMPTS = 6;
     private static final long SMART_CHARGE_CONFIRM_SLEEP_MS = 2_000L;
+    private static final int IMMEDIATE_CHARGE_START_POLL_ATTEMPTS = 10;
+    private static final long IMMEDIATE_CHARGE_START_POLL_SLEEP_MS = 3_000L;
+
+    private enum SmartChargePollOutcome {
+        SUCCESS,
+        FAILURE,
+        PENDING
+    }
 
     /** True only once homePage reflects the complete confirmed simple schedule. */
     static boolean confirmsSavedSchedule(JSONObject homePage, String start, String end,
@@ -1190,8 +1239,8 @@ public class BydCloudClient {
      * Poll /control/smartCharge/changeResult until res != 1 (terminal).
      * Per pyBYD: res == 2 is success; any other terminal int is failure.
      */
-    private boolean pollSmartChargeResult(String vin, String requestSerial,
-                                          int attempts, long sleepMs) throws IOException {
+    private SmartChargePollOutcome pollSmartChargeResult(String vin, String requestSerial,
+                                                          int attempts, long sleepMs) throws IOException {
         BydCloudSession s = ensureSession();
         // The BYD app typically resolves changeResult within ~5–10s. Callers pass
         // a bounded attempts × sleep budget; for the save path this is kept well
@@ -1213,7 +1262,7 @@ public class BydCloudClient {
                 String detail = decodeRespondDataSafe(response, env.contentKey);
                 logger.warn("smartCharge changeResult failed: attempt=" + attempt
                         + " code=" + code + " message=" + msg + " respondData=" + detail);
-                return false;
+                return SmartChargePollOutcome.FAILURE;
             }
             JSONObject decoded = decodeRespondData(response, env.contentKey);
             if (decoded == null) {
@@ -1224,15 +1273,21 @@ public class BydCloudClient {
                     boolean success = (res == 2);
                     logger.info("smartCharge changeResult terminal: res=" + res
                             + " success=" + success + " attempts=" + (attempt + 1));
-                    return success;
+                    return success ? SmartChargePollOutcome.SUCCESS : SmartChargePollOutcome.FAILURE;
                 }
             }
-            try { Thread.sleep(sleepMs); }
-            catch (InterruptedException ie) { Thread.currentThread().interrupt(); return false; }
+            if (attempt < attempts - 1) {
+                try {
+                    sleepForSmartChargePoll(sleepMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return SmartChargePollOutcome.FAILURE;
+                }
+            }
         }
         logger.warn("smartCharge changeResult: timed out after " + attempts
                 + " polls (requestSerial=" + requestSerial + ")");
-        return false;
+        return SmartChargePollOutcome.PENDING;
     }
 
     /** Decrypt requestSerial from a saveOrUpdate / changeChargeStatue response. */
@@ -1996,12 +2051,16 @@ public class BydCloudClient {
      * token. The response is returned untouched, so every caller keeps its
      * existing error handling and message.
      */
-    private JSONObject postAccountSecure(String endpoint, JSONObject outer) throws IOException {
+    JSONObject postAccountSecure(String endpoint, JSONObject outer) throws IOException {
         JSONObject response = transport.postSecure(endpoint, outer);
         if (isSessionRejection(response)) {
             invalidateSession(endpoint + " code=" + response.optString("code", "?"));
         }
         return response;
+    }
+
+    void sleepForSmartChargePoll(long sleepMs) throws InterruptedException {
+        Thread.sleep(sleepMs);
     }
 
     private static boolean hasUsefulTelemetry(JSONObject vi) {

@@ -42,8 +42,20 @@ describe('EV Watch Link (AppGallery Store Edition)', () => {
     const strs = fs.readFileSync(path.join(root, 'entry/src/main/resources/base/element/string.json'), 'utf8');
     const hml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/index/index.hml'), 'utf8');
 
+    const cfgWithoutSupportLists = JSON.parse(cfg);
+    const customizeData = cfgWithoutSupportLists.module && cfgWithoutSupportLists.module.metaData
+      ? cfgWithoutSupportLists.module.metaData.customizeData
+      : null;
+    if (Array.isArray(customizeData)) {
+      cfgWithoutSupportLists.module.metaData.customizeData = customizeData.filter(
+        (entry) => !entry || entry.name !== 'supportLists'
+      );
+    }
+
     assert.ok(cfg.includes('"com.evwatch.bridge"'));
-    assert.ok(!/byd|atto/i.test(cfg));
+    assert.ok(!/byd|atto/i.test(JSON.stringify(cfgWithoutSupportLists)));
+    assert.ok(cfg.includes('com.bydopenremote.app:'));
+    assert.ok(cfg.includes('D1670D073C1A8542B780802ADFCC41DE58875BC598ADCC7644D8CC8F155CB899'));
     assert.ok(!/byd|atto/i.test(strs));
     assert.ok(!/byd|atto/i.test(hml));
     assert.ok(hml.includes('qr_apk.png'));

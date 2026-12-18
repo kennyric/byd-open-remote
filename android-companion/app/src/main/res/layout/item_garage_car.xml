@@ -15,10 +15,13 @@
     android:paddingVertical="7dp">
 
     <FrameLayout
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:background="@drawable/bg_panel_inner"
-        android:backgroundTint="?attr/colorPrimaryContainer">
+        android:id="@+id/flGarageRowIcon"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/bg_circle"
+        android:backgroundTint="?attr/colorPrimaryContainer"
+        android:clipChildren="true"
+        android:clipToOutline="true">
 
         <ImageView
             android:id="@+id/ivGarageRowIcon"

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Indonesian is translated; other locale fallbacks intentionally remain English for now. -->
+    <issue id="MissingTranslation">
+        <ignore path="src/main/res/values/strings.xml" />
+        <ignore path="src/standard/res/values/strings.xml" />
+    </issue>
+</lint>

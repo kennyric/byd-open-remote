@@ -49,6 +49,8 @@ public class CloudBydGateway implements BydGateway {
     private BydCloudClient client;
     private BydCloudConfig config;
     private final java.util.Map<String, Boolean> electricAcByVin = new java.util.HashMap<>();
+    private final java.util.Map<String, Boolean> chargingActiveByVin =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private String lastUsername;
     private String lastPassword;
@@ -144,6 +146,11 @@ public class CloudBydGateway implements BydGateway {
                                         boolean enabled) throws Exception {
         return getClient().saveChargingSchedule(vin, startChargeTime, endChargeTime,
                 chargeWay, enabled);
+    }
+
+    @Override
+    public boolean startChargingNow(String vin) throws Exception {
+        return getClient().startChargingNow(vin);
     }
 
     public synchronized BydCloudConfig getConfig() {
@@ -792,7 +799,8 @@ public class CloudBydGateway implements BydGateway {
 
     public VehicleStatus parseVehicleStatus(JSONObject vi, String activeVin, CloudCapabilities caps,
                                             VehicleLocation location, JSONObject hvac) {
-        return mapVehicleStatus(vi, activeVin, caps, location, hvac, configStore, electricAcByVin);
+        return mapVehicleStatus(vi, activeVin, caps, location, hvac, configStore,
+                electricAcByVin, chargingActiveByVin);
     }
 
     /**
@@ -800,13 +808,23 @@ public class CloudBydGateway implements BydGateway {
      * Package-visible so the debug path cannot fork into a second mapping implementation.
      */
     static VehicleStatus mapRawStatus(JSONObject vi, String activeVin, ConfigStore configStore) {
-        return mapVehicleStatus(vi, activeVin, null, null, null, configStore, null);
+        return mapVehicleStatus(vi, activeVin, null, null, null, configStore, null,
+                null);
     }
 
     static VehicleStatus mapVehicleStatus(JSONObject vi, String activeVin, CloudCapabilities caps,
                                           VehicleLocation location, JSONObject hvac,
                                           ConfigStore configStore,
                                           java.util.Map<String, Boolean> electricAcByVin) {
+        return mapVehicleStatus(vi, activeVin, caps, location, hvac, configStore,
+                electricAcByVin, null);
+    }
+
+    static VehicleStatus mapVehicleStatus(JSONObject vi, String activeVin, CloudCapabilities caps,
+                                          VehicleLocation location, JSONObject hvac,
+                                          ConfigStore configStore,
+                                          java.util.Map<String, Boolean> electricAcByVin,
+                                          java.util.Map<String, Boolean> chargingActiveByVin) {
         int soc = vi.optInt("soc", (int) Math.round(vi.optDouble("elecPercent", 0.0)));
         int rangeV2 = vi.optInt("enduranceMileageV2", -1);
         int rangeKm = vi.optInt("rangeKm", rangeV2 != -1 ? rangeV2 : vi.optInt("enduranceMileage", 0));
@@ -921,7 +939,9 @@ public class CloudBydGateway implements BydGateway {
                 chgMin = Math.max(0, safeH * 60 + safeM);
             }
         }
-        Double chgPowerKw = extractChargePowerKw(vi, chargingState);
+        boolean ignoreTransitionalGl = trackFirstChargingSample(
+                activeVin, chargingState, chargingActiveByVin);
+        Double chgPowerKw = extractChargePowerKw(vi, chargingState, ignoreTransitionalGl);
 
         int doorsOpen = countEquals(1,
                 vi.optInt("leftFrontDoor", -1),
@@ -1383,11 +1403,31 @@ public class CloudBydGateway implements BydGateway {
     }
 
     /**
-     * Extract instantaneous charging power in kW when the car is actively charging.
-     * Supports BYD's signed "gl" battery power telemetry (e.g. -7.2 kW while charging),
-     * explicit chargingPower/chargePower keys, and non-zero totalPower fallback.
+     * True only for the first charging-active sample after the car was not actively charging.
+     * The first gl reading in that transition can be a stale/transitional value.
      */
-    private static Double extractChargePowerKw(JSONObject vi, int chargingState) {
+    private static boolean trackFirstChargingSample(String activeVin, int chargingState,
+                                                     java.util.Map<String, Boolean> activeByVin) {
+        if (activeByVin == null) return false;
+        String key = activeVin != null ? activeVin : "";
+        if (chargingState == VehicleStatus.CHARGING_ACTIVE) {
+            Boolean previouslyActive = activeByVin.put(key, Boolean.TRUE);
+            return previouslyActive == null || !previouslyActive.booleanValue();
+        }
+        if (chargingState != VehicleStatus.CHARGING_UNKNOWN) {
+            activeByVin.put(key, Boolean.FALSE);
+        }
+        return false;
+    }
+
+    /**
+     * Extract instantaneous charging power in kW when the car is actively charging.
+     * Supports BYD's signed "gl" battery power telemetry in kW (e.g. -7.2 while charging),
+     * explicit chargingPower/chargePower keys, and non-zero totalPower fallback. The first
+     * charging sample's gl is skipped because it is transitional right after charge start.
+     */
+    private static Double extractChargePowerKw(JSONObject vi, int chargingState,
+                                                boolean ignoreTransitionalGl) {
         if (vi == null) return null;
         String[] serializedKeys = {"chargePowerKw", "chgKw"};
         for (String key : serializedKeys) {
@@ -1403,6 +1443,7 @@ public class CloudBydGateway implements BydGateway {
         }
         String[] powerKeys = {"chargingPower", "chargePower", "realTimePower", "batteryPower", "gl", "totalPower"};
         for (String key : powerKeys) {
+            if (ignoreTransitionalGl && "gl".equals(key)) continue;
             if (vi.has(key) && !vi.isNull(key)) {
                 double raw = vi.optDouble(key, Double.NaN);
                 if (Double.isNaN(raw) || Double.isInfinite(raw)) continue;

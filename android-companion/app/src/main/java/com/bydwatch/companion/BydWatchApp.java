@@ -4,12 +4,15 @@ import android.app.Application;
 
 import androidx.annotation.VisibleForTesting;
 
+import com.bydwatch.companion.ble.WatchBleLockTransport;
+import com.bydwatch.companion.data.BleLockTransport;
 import com.bydwatch.companion.data.BydGateway;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.CloudBydGateway;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.SecureConfigStore;
 import com.bydwatch.companion.ui.VehicleLocationHelper;
+import com.bydwatch.companion.ui.VehicleWidgetProvider;
 import com.bydwatch.companion.update.AppUpdateChecker;
 import com.bydwatch.companion.wear.HuaweiWearP2pTransport;
 import com.bydwatch.companion.wear.PeerTransport;
@@ -37,6 +40,9 @@ public class BydWatchApp extends Application {
     private ConfigStore configStore;
     private BydGateway gateway;
     private BydRepository repository;
+    private BleLockTransport bleLockTransport;
+    private boolean bleSessionListenerRegistered;
+    private boolean bleSessionLastConnected;
     private WearEngineConfig wearEngineConfig;
     private PeerTransport peerTransport;
     private WearEngineBridge wearEngineBridge;
@@ -130,9 +136,41 @@ public class BydWatchApp extends Application {
             return testRepository;
         }
         if (repository == null) {
-            repository = new BydRepository(getGateway(), getConfigStore());
+            bleLockTransport = BuildConfig.DEMO_BUILD
+                    ? null : new WatchBleLockTransport(this, getConfigStore());
+            repository = new BydRepository(getGateway(), getConfigStore(), bleLockTransport);
+            registerBleSessionListener();
         }
         return repository;
+    }
+
+    private void registerBleSessionListener() {
+        if (bleSessionListenerRegistered || bleLockTransport == null) return;
+        bleSessionListenerRegistered = true;
+        bleSessionLastConnected = bleLockTransport.getSessionState()
+                == BleLockTransport.SessionState.CONNECTED;
+        bleLockTransport.addSessionStateListener(state -> {
+            boolean connected = state == BleLockTransport.SessionState.CONNECTED;
+            boolean flipped;
+            synchronized (BydWatchApp.this) {
+                flipped = connected != bleSessionLastConnected;
+                bleSessionLastConnected = connected;
+            }
+            if (flipped) {
+                VehicleWidgetProvider.refreshWidgets(this);
+            }
+        });
+    }
+
+    /** Drop the app-scoped BLE key session when the user unpaired the Bluetooth key. */
+    public synchronized void disconnectBleKey() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return;
+        try {
+            transport.disconnect();
+        } catch (RuntimeException ignored) {
+            // Best effort.
+        }
     }
 
     public synchronized WearEngineConfig getWearEngineConfig() {

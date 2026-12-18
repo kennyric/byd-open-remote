@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.model.ChargingSchedule;
+import com.bydwatch.companion.model.ChargingStatus;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.bydwatch.companion.protocol.WatchCommand;
@@ -69,6 +70,8 @@ public class BydRepository {
     private final BydGateway gateway;
     private final ConfigStore configStore;
     private final ExecutorService executor;
+    @Nullable
+    private final BleLockTransport bleLockTransport;
     private final AtomicReference<VehicleStatus> cachedStatus = new AtomicReference<>();
     /** Telemetry per VIN, so a widget bound to another car renders without changing the active one. */
     private final java.util.concurrent.ConcurrentHashMap<String, VehicleStatus> statusByVin =
@@ -87,13 +90,24 @@ public class BydRepository {
     private final Set<String> recentCommandIds = new HashSet<>();
 
     public BydRepository(BydGateway gateway, ConfigStore configStore) {
-        this(gateway, configStore, Executors.newSingleThreadExecutor());
+        this(gateway, configStore, Executors.newSingleThreadExecutor(), null);
     }
 
     public BydRepository(BydGateway gateway, ConfigStore configStore, ExecutorService executor) {
+        this(gateway, configStore, executor, null);
+    }
+
+    public BydRepository(BydGateway gateway, ConfigStore configStore,
+                         @Nullable BleLockTransport bleLockTransport) {
+        this(gateway, configStore, Executors.newSingleThreadExecutor(), bleLockTransport);
+    }
+
+    public BydRepository(BydGateway gateway, ConfigStore configStore, ExecutorService executor,
+                         @Nullable BleLockTransport bleLockTransport) {
         this.gateway = gateway;
         this.configStore = configStore;
         this.executor = executor;
+        this.bleLockTransport = bleLockTransport;
     }
 
     public VehicleStatus getCachedStatus() {
@@ -119,6 +133,135 @@ public class BydRepository {
         configStore.setDriveBurstUntilMs(0L);
         BydWatchApp app = BydWatchApp.getInstance();
         if (app != null) WidgetSyncJobService.rescheduleIfIntervalChanged(app);
+    }
+
+    /**
+     * Use the direct Bluetooth key only when its session is already authenticated. Any
+     * unavailability or failure is silent so the caller can fall back to the cloud command
+     * without blocking on BLE discovery, connect, or authentication.
+     */
+    private boolean tryBleLock(String requestedVin, boolean targetLocked) {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return false;
+        if (requestedVin == null || requestedVin.trim().isEmpty()) return false;
+        try {
+            String pairedVin = transport.getPairedVin();
+            if (pairedVin == null || pairedVin.trim().isEmpty()) return false;
+            if (!requestedVin.equals(pairedVin)) return false;
+            if (!transport.isPaired()) return false;
+            if (!transport.canUseBluetooth()) return false;
+            if (!transport.isAuthenticated()) return false;
+            return transport.execute(targetLocked);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /** VIN of the vehicle the Bluetooth key is paired with, or null when unknown. */
+    public String getBlePairedVin() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return null;
+        try {
+            return transport.getPairedVin();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    /**
+     * Ask the BLE transport to connect and authenticate in the background. Not paired, Bluetooth
+     * off, or missing permissions are skipped silently (no prompts from the control/widget path).
+     */
+    public void requestBleAuthentication() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return;
+        try {
+            if (!transport.isPaired()) return;
+            if (!transport.canUseBluetooth()) return;
+            transport.requestAuthentication();
+        } catch (RuntimeException unavailable) {
+            // Best effort; cloud commands continue independently.
+        }
+    }
+
+    /** Warm BLE only when the command belongs to the vehicle the Bluetooth key is paired with. */
+    private void requestBleAuthenticationForVin(String requestedVin) {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return;
+        if (requestedVin == null || requestedVin.trim().isEmpty()) return;
+        try {
+            String pairedVin = transport.getPairedVin();
+            if (pairedVin == null || pairedVin.trim().isEmpty()) return;
+            if (!requestedVin.equals(pairedVin)) return;
+        } catch (RuntimeException unavailable) {
+            return;
+        }
+        requestBleAuthentication();
+    }
+
+    /** Identifier of the current or most recently finished authentication attempt. */
+    public int getBleAuthenticationAttemptId() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return 0;
+        try {
+            return transport.getAuthenticationAttemptId();
+        } catch (RuntimeException unavailable) {
+            return 0;
+        }
+    }
+
+    /** Whether Bluetooth is enabled and the BLE permissions are granted. */
+    public boolean canUseBleBluetooth() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return false;
+        try {
+            return transport.canUseBluetooth();
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /** Current BLE key session state for UI indicators. */
+    public BleLockTransport.SessionState getBleSessionState() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return BleLockTransport.SessionState.NOT_PAIRED;
+        try {
+            return transport.getSessionState();
+        } catch (RuntimeException unavailable) {
+            return BleLockTransport.SessionState.NOT_PAIRED;
+        }
+    }
+
+    /** Observe live BLE session changes for an immediate UI refresh. */
+    public void addBleSessionStateListener(BleLockTransport.SessionStateListener listener) {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null || listener == null) return;
+        try {
+            transport.addSessionStateListener(listener);
+        } catch (RuntimeException ignored) {
+            // Best effort.
+        }
+    }
+
+    public void removeBleSessionStateListener(BleLockTransport.SessionStateListener listener) {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null || listener == null) return;
+        try {
+            transport.removeSessionStateListener(listener);
+        } catch (RuntimeException ignored) {
+            // Best effort.
+        }
+    }
+
+    /** Drop any live BLE session, for example after the Bluetooth key is unpaired. */
+    public void disconnectBle() {
+        BleLockTransport transport = bleLockTransport;
+        if (transport == null) return;
+        try {
+            transport.disconnect();
+        } catch (RuntimeException ignored) {
+            // Best effort.
+        }
     }
 
     /** Last known telemetry for a specific car (widget binding), or null when never fetched. */
@@ -487,6 +630,34 @@ public class BydRepository {
         }
     }
 
+    /** Live plug/charging state from smartCharge homePage for an explicit VIN. */
+    public ChargingStatus getChargingStatus(String vin) throws ChargingException {
+        requireKnownVin(vin);
+        try {
+            ChargingStatus status = ChargingStatus.parse(gateway.fetchSmartChargingStatus(vin));
+            if (status == null) {
+                throw new ChargingException(ChargingException.Kind.UNSUPPORTED,
+                        "smartCharge status missing");
+            }
+            return status;
+        } catch (ChargingException e) {
+            throw e;
+        } catch (Exception e) {
+            throw ChargingException.from(e);
+        }
+    }
+
+    /** Starts charging now for an explicit VIN; APPLIED only once the car confirms it. */
+    public ChargingSaveResult startChargingNow(String vin) throws ChargingException {
+        requireKnownVin(vin);
+        try {
+            boolean confirmed = gateway.startChargingNow(vin);
+            return confirmed ? ChargingSaveResult.APPLIED : ChargingSaveResult.NOT_CONFIRMED;
+        } catch (Exception e) {
+            throw ChargingException.from(e);
+        }
+    }
+
     private void requireKnownVin(String vin) throws ChargingException {
         String activeVin = configStore != null ? configStore.getVin() : null;
         List<VehicleSummary> vehicles = configStore != null ? configStore.getVehicles() : null;
@@ -602,8 +773,9 @@ public class BydRepository {
      * Responses are returned via the callback.
      */
     public void handleWatchJson(String rawJson, Callback cb) {
+        final String defaultVin = configStore != null ? configStore.getVin() : null;
         executor.execute(() -> {
-            String responseJson = processWatchJson(rawJson);
+            String responseJson = processWatchJson(rawJson, defaultVin);
             if (cb != null) {
                 cb.onResponse(responseJson);
             }
@@ -614,6 +786,11 @@ public class BydRepository {
      * Process a watch JSON command synchronously on the current thread.
      */
     public String processWatchJson(String rawJson) {
+        String defaultVin = configStore != null ? configStore.getVin() : null;
+        return processWatchJson(rawJson, defaultVin);
+    }
+
+    private String processWatchJson(String rawJson, String defaultVin) {
         if (rawJson == null || rawJson.length() > 8192 || looksDeeplyNested(rawJson)) {
             return WatchProtocol.error("unknown", "unknown", "BAD_REQUEST", "Malformed request");
         }
@@ -635,10 +812,17 @@ public class BydRepository {
         }
 
         String activeVin = configStore.getVin();
-        String vin = (cmd.vin != null && !cmd.vin.trim().isEmpty()) ? cmd.vin.trim() : activeVin;
+        String vin = (cmd.vin != null && !cmd.vin.trim().isEmpty()) ? cmd.vin.trim() : defaultVin;
         boolean backgroundTarget = vin != null && !vin.equals(activeVin);
         if (backgroundTarget && !isAllowedVehicleVin(vin, configStore.getVehicles(), activeVin)) {
             return WatchProtocol.error(cmd.id, cmd.action, "BAD_REQUEST", "Unknown VIN not linked to account");
+        }
+
+        // Any widget/tile/main-page command proactively warms the BLE session. Lock/unlock do it
+        // after their cloud fallback so an unauthenticated command is never delayed by BLE.
+        if (!WatchProtocol.ACTION_LOCK.equals(cmd.action)
+                && !WatchProtocol.ACTION_UNLOCK.equals(cmd.action)) {
+            requestBleAuthenticationForVin(vin);
         }
 
         try {
@@ -658,6 +842,9 @@ public class BydRepository {
                     this.lastStatusDiag = (fresh != null && fresh.diagSummary != null)
                             ? fresh.diagSummary : "";
                     if (fresh != null) {
+                        if (vin != null && !vin.isEmpty()) {
+                            fresh = fresh.toBuilder().vin(vin).build();
+                        }
                         fresh = withParkedArrivalGpsIfMissing(vin, fresh,
                                 backgroundTarget ? prevFor(vin) : cachedStatus.get());
                         fresh = enrichedStatus(fresh);
@@ -686,34 +873,52 @@ public class BydRepository {
                             fresh != null ? fresh : enrichedStatus(statusFallback));
                 }
                 case WatchProtocol.ACTION_LOCK: {
-                    gateway.verifyControlPassword(vin);
-                    boolean ok = gateway.lock(vin);
-                    if (!ok) {
-                        return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to lock vehicle"));
+                    boolean viaBluetooth = tryBleLock(vin, true);
+                    if (!viaBluetooth) {
+                        boolean ok;
+                        try {
+                            gateway.verifyControlPassword(vin);
+                            ok = gateway.lock(vin);
+                        } finally {
+                            requestBleAuthenticationForVin(vin);
+                        }
+                        if (!ok) {
+                            return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to lock vehicle"));
+                        }
                     }
                     clearDriveBurstAfterLock();
+                    String message = viaBluetooth ? "Locked via Bluetooth" : "Locked";
                     VehicleStatus prev = prevFor(vin);
                     if (prev != null) {
                         VehicleStatus optimistic = optimisticLockStatus(vin, prev, true);
-                        return WatchProtocol.ok(cmd.id, cmd.action, "Locked", optimistic);
+                        return WatchProtocol.ok(cmd.id, cmd.action, message, optimistic);
                     }
                     VehicleStatus fresh = autoRefresh(vin);
-                    return WatchProtocol.ok(cmd.id, cmd.action, "Locked", enrichedStatus(fresh));
+                    return WatchProtocol.ok(cmd.id, cmd.action, message, enrichedStatus(fresh));
                 }
                 case WatchProtocol.ACTION_UNLOCK: {
-                    gateway.verifyControlPassword(vin);
-                    boolean ok = gateway.unlock(vin);
-                    if (!ok) {
-                        return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to unlock vehicle"));
+                    boolean viaBluetooth = tryBleLock(vin, false);
+                    if (!viaBluetooth) {
+                        boolean ok;
+                        try {
+                            gateway.verifyControlPassword(vin);
+                            ok = gateway.unlock(vin);
+                        } finally {
+                            requestBleAuthenticationForVin(vin);
+                        }
+                        if (!ok) {
+                            return WatchProtocol.error(cmd.id, cmd.action, "ERROR", detailedActionError("Failed to unlock vehicle"));
+                        }
                     }
                     armDriveBurstAfterUnlock();
+                    String message = viaBluetooth ? "Unlocked via Bluetooth" : "Unlocked";
                     VehicleStatus prev = prevFor(vin);
                     if (prev != null) {
                         VehicleStatus optimistic = optimisticLockStatus(vin, prev, false);
-                        return WatchProtocol.ok(cmd.id, cmd.action, "Unlocked", optimistic);
+                        return WatchProtocol.ok(cmd.id, cmd.action, message, optimistic);
                     }
                     VehicleStatus fresh = autoRefresh(vin);
-                    return WatchProtocol.ok(cmd.id, cmd.action, "Unlocked", enrichedStatus(fresh));
+                    return WatchProtocol.ok(cmd.id, cmd.action, message, enrichedStatus(fresh));
                 }
                 case WatchProtocol.ACTION_AC_ON: {
                     gateway.verifyControlPassword(vin);
@@ -980,11 +1185,12 @@ public class BydRepository {
                             : new VehicleStatus.Builder(0, 0, false, false, null,
                                     configStore.getDefaultTempC(), nowSec).build();
                     VehicleStatus updated = enrichedStatus(
-                            base.toBuilder().location(loc.latitude, loc.longitude, loc.timestampSec)
+                            base.toBuilder().vin(vin)
+                                    .location(loc.latitude, loc.longitude, loc.timestampSec)
                                     .gpsHeading(loc.headingDeg)
                                     .ts(nowSec)
                                     .build());
-                    setCachedStatus(updated);
+                    storeStatusFor(vin, updated);
                     return WatchProtocol.ok(cmd.id, cmd.action, "Location updated", updated);
                 }
                 default:
@@ -1228,6 +1434,9 @@ public class BydRepository {
                     ? gateway.fetchVehicleRealtime(vin)
                     : gateway.fetchVehicleRealtimeFast(vin);
             if (fresh != null) {
+                if (vin != null && !vin.isEmpty()) {
+                    fresh = fresh.toBuilder().vin(vin).build();
+                }
                 fresh = withParkedArrivalGpsIfMissing(vin, fresh, prevFor(vin));
                 fresh = enrichedStatus(fresh);
                 if (active) {

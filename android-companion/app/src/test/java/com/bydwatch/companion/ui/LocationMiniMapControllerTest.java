@@ -278,6 +278,68 @@ public class LocationMiniMapControllerTest {
     }
 
     @Test
+    public void laterUpdateFarFromPreviousLocationRefitsCameraOnTheNewPoint() {
+        VehicleStatus status = status(-6.2, 106.8, 1_795_782_647L);
+        AtomicInteger creations = new AtomicInteger();
+        FakeMiniMap fake = new FakeMiniMap();
+        LocationMiniMapController controller = controller(creations, fake);
+        controller.setPreferenceEnabled(true);
+        controller.onStart();
+        controller.onResume();
+
+        boolean show = LocationMiniMapController.shouldShowMiniMap(true, true, status);
+        controller.update(show, -6.2, 106.8, 0.0);
+        assertEquals(1, fake.fits);
+        assertEquals(-6.2, fake.fitLat, 0.0001);
+        assertEquals(106.8, fake.fitLng, 0.0001);
+
+        // Roughly 700 m north of the first location.
+        double movedLat = -6.2063;
+        double movedLng = 106.8;
+        controller.update(show, movedLat, movedLng, 0.0);
+
+        assertEquals(2, fake.fits);
+        assertEquals(MapSurface.PREVIEW_ZOOM, fake.fitZoom, 0.0001);
+        assertEquals(movedLat, fake.fitLat, 0.0001);
+        assertEquals(movedLng, fake.fitLng, 0.0001);
+        assertEquals(2, fake.carUpdates);
+    }
+
+    @Test
+    public void repeatedSameLocationKeepsTheCameraStill() {
+        AtomicInteger creations = new AtomicInteger();
+        FakeMiniMap fake = new FakeMiniMap();
+        LocationMiniMapController controller = controller(creations, fake);
+        controller.setPreferenceEnabled(true);
+        controller.onStart();
+        controller.onResume();
+
+        controller.update(true, -6.2, 106.8, 0.0);
+        controller.update(true, -6.2, 106.8, 0.0);
+        controller.update(true, -6.2, 106.8, 0.0);
+
+        assertEquals(1, fake.fits);
+        assertEquals(3, fake.carUpdates);
+    }
+
+    @Test
+    public void smallGpsJitterDoesNotRefitTheCamera() {
+        AtomicInteger creations = new AtomicInteger();
+        FakeMiniMap fake = new FakeMiniMap();
+        LocationMiniMapController controller = controller(creations, fake);
+        controller.setPreferenceEnabled(true);
+        controller.onStart();
+        controller.onResume();
+
+        controller.update(true, -6.2, 106.8, 0.0);
+        // ~11 m north: below the 20 m follow threshold.
+        controller.update(true, -6.2001, 106.8, 0.0);
+
+        assertEquals(1, fake.fits);
+        assertEquals(2, fake.carUpdates);
+    }
+
+    @Test
     public void previewTapInvokesTheSameHandler() {
         View view = new View(RuntimeEnvironment.getApplication());
         AtomicInteger taps = new AtomicInteger();
@@ -327,6 +389,8 @@ public class LocationMiniMapControllerTest {
         int carUpdates;
         int fits;
         double fitZoom;
+        double fitLat;
+        double fitLng;
         double lat;
         double lng;
 
@@ -350,6 +414,10 @@ public class LocationMiniMapControllerTest {
         public void fitFocus(List<MapSurface.Point> points, double zoom) {
             fits++;
             fitZoom = zoom;
+            if (points != null && !points.isEmpty()) {
+                fitLat = points.get(0).lat;
+                fitLng = points.get(0).lng;
+            }
         }
 
         @Override

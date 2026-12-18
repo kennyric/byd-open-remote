@@ -90,6 +90,19 @@ public class GarageUiTest {
         configStore.setVehicles(cars);
     }
 
+    private void seedTwoCarsWithPlates() {
+        List<VehicleSummary> cars = new ArrayList<>();
+        cars.add(new VehicleSummary(VIN_ATTO, "BYD Atto 1", "B 1234 XYZ", "EV"));
+        cars.add(new VehicleSummary(VIN_SEAL, "BYD Seal", "B 9876 ABC", "EV"));
+        configStore.setVehicles(cars);
+    }
+
+    private void seedOneCarWithPlate() {
+        List<VehicleSummary> cars = new ArrayList<>();
+        cars.add(new VehicleSummary(VIN_ATTO, "BYD Atto 1", "B 1234 XYZ", "EV"));
+        configStore.setVehicles(cars);
+    }
+
     private void openGarageSheet() {
         activity.showGarageSheet();
         ShadowLooper.idleMainLooper();
@@ -292,6 +305,158 @@ public class GarageUiTest {
         ShadowLooper.idleMainLooper();
 
         assertEquals("", configStore.getVehicleCustomName(VIN_ATTO));
+    }
+
+    @Test
+    public void perCarPlateChoiceShowsPlateInGarageRowAndCarouselMeta() {
+        seedTwoCarsWithPlates();
+        launch();
+        activity.showPage(R.id.nav_account);
+        ShadowLooper.idleMainLooper();
+
+        android.widget.LinearLayout rows = activity.findViewById(R.id.layoutGarageRows);
+        rows.getChildAt(0).findViewById(R.id.btnGarageRowRename).performClick();
+        ShadowLooper.idleMainLooper();
+
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        dialog.findViewById(R.id.btnMetaPlate).performClick();
+        dialog.findViewById(R.id.btnSaveVehicle).performClick();
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(configStore.isVehicleShowPlate(VIN_ATTO));
+        assertFalse("choice must stay per car", configStore.isVehicleShowPlate(VIN_SEAL));
+
+        android.widget.LinearLayout after = activity.findViewById(R.id.layoutGarageRows);
+        TextView firstMeta = after.getChildAt(0).findViewById(R.id.tvGarageRowMeta);
+        TextView secondMeta = after.getChildAt(1).findViewById(R.id.tvGarageRowMeta);
+        assertTrue("first car meta should show its plate, was: " + firstMeta.getText(),
+                firstMeta.getText().toString().contains("B 1234 XYZ"));
+        assertTrue("second car meta should keep masked VIN, was: " + secondMeta.getText(),
+                secondMeta.getText().toString().contains("••••4321"));
+
+        TextView carouselMeta = activity.findViewById(R.id.tvCarouselMeta);
+        assertNotNull(carouselMeta);
+        assertTrue("carousel meta should show the plate, was: " + carouselMeta.getText(),
+                carouselMeta.getText().toString().contains("B 1234 XYZ"));
+    }
+
+    @Test
+    public void plateChoiceFallsBackToMaskedVinWhenCarHasNoPlate() {
+        seedTwoCars();
+        configStore.setVehicleShowPlate(VIN_ATTO, true);
+        launch();
+        activity.showPage(R.id.nav_account);
+        ShadowLooper.idleMainLooper();
+
+        android.widget.LinearLayout rows = activity.findViewById(R.id.layoutGarageRows);
+        TextView meta = rows.getChildAt(0).findViewById(R.id.tvGarageRowMeta);
+        assertTrue("missing plate must fall back to masked VIN, was: " + meta.getText(),
+                meta.getText().toString().contains("••••4567"));
+        assertFalse(meta.getText().toString().contains("null"));
+    }
+
+    @Test
+    public void resetClearsThePlateChoiceBackToMaskedVin() {
+        seedTwoCarsWithPlates();
+        configStore.setVehicleShowPlate(VIN_ATTO, true);
+        launch();
+        activity.showPage(R.id.nav_account);
+        ShadowLooper.idleMainLooper();
+
+        android.widget.LinearLayout rows = activity.findViewById(R.id.layoutGarageRows);
+        rows.getChildAt(0).findViewById(R.id.btnGarageRowRename).performClick();
+        ShadowLooper.idleMainLooper();
+
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        dialog.findViewById(R.id.btnResetVehicle).performClick();
+        ShadowLooper.idleMainLooper();
+
+        assertFalse(configStore.isVehicleShowPlate(VIN_ATTO));
+        android.widget.LinearLayout after = activity.findViewById(R.id.layoutGarageRows);
+        TextView meta = after.getChildAt(0).findViewById(R.id.tvGarageRowMeta);
+        assertTrue("reset should restore masked VIN, was: " + meta.getText(),
+                meta.getText().toString().contains("••••4567"));
+    }
+
+    @Test
+    public void carouselCardStartsCollapsedAndExpandsWithArrowButton() {
+        seedOneCarWithPlate();
+        launch();
+        VehicleCarouselView carousel = activity.findViewById(R.id.layoutVehicleCarousel);
+        assertNotNull(carousel);
+        assertFalse("cards must start collapsed", carousel.isExpanded(VIN_ATTO));
+
+        android.widget.ImageButton expand =
+                activity.findViewById(R.id.btnCarouselExpand);
+        assertNotNull(expand);
+        expand.performClick();
+        ShadowLooper.idleMainLooper();
+
+        assertTrue("arrow must expand the card", carousel.isExpanded(VIN_ATTO));
+        View cover = activity.findViewById(R.id.vCarouselCover);
+        assertEquals(View.VISIBLE, cover.getVisibility());
+
+        expand.performClick();
+        ShadowLooper.idleMainLooper();
+        assertFalse("second tap must collapse the card", carousel.isExpanded(VIN_ATTO));
+        assertEquals(View.GONE, cover.getVisibility());
+    }
+
+    @Test
+    public void expandedStateSurvivesCarouselRebuild() {
+        seedOneCarWithPlate();
+        launch();
+        VehicleCarouselView carousel = activity.findViewById(R.id.layoutVehicleCarousel);
+        activity.findViewById(R.id.btnCarouselExpand).performClick();
+        ShadowLooper.idleMainLooper();
+        assertTrue(carousel.isExpanded(VIN_ATTO));
+
+        carousel.setCars(configStore.getVehicles(), VIN_ATTO);
+        ShadowLooper.idleMainLooper();
+
+        assertTrue("rebuild for rename/telemetry must keep the card expanded",
+                carousel.isExpanded(VIN_ATTO));
+    }
+
+    @Test
+    public void smallCarAvatarsAreClippedToCircles() {
+        seedTwoCarsWithPlates();
+        launch();
+        View carouselAvatar = activity.findViewById(R.id.flCarouselAvatar);
+        assertNotNull(carouselAvatar);
+        assertTrue("carousel avatar must clip its photo to a circle", carouselAvatar.getClipToOutline());
+        assertTrue("carousel avatar background must be an oval",
+                isOvalBackground(carouselAvatar));
+        View carouselPhoto = activity.findViewById(R.id.ivCarouselIcon);
+        assertEquals("photo must fill the circle without an inner padding gap",
+                0, carouselPhoto.getPaddingLeft());
+
+        activity.showPage(R.id.nav_account);
+        ShadowLooper.idleMainLooper();
+        android.widget.LinearLayout rows = activity.findViewById(R.id.layoutGarageRows);
+        View row = rows.getChildAt(0);
+        View rowAvatar = row.findViewById(R.id.flGarageRowIcon);
+        assertNotNull(rowAvatar);
+        assertTrue("garage row avatar must clip to a circle", rowAvatar.getClipToOutline());
+        assertTrue("garage row avatar background must be an oval", isOvalBackground(rowAvatar));
+
+        row.findViewById(R.id.btnGarageRowRename).performClick();
+        ShadowLooper.idleMainLooper();
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        View editAvatar = dialog.findViewById(R.id.flEditIconPreview);
+        assertNotNull(editAvatar);
+        assertTrue("edit preview must clip to a circle", editAvatar.getClipToOutline());
+        assertTrue("edit preview background must be an oval", isOvalBackground(editAvatar));
+    }
+
+    private static boolean isOvalBackground(View view) {
+        android.graphics.drawable.Drawable bg = view.getBackground();
+        return bg instanceof android.graphics.drawable.GradientDrawable
+                && ((android.graphics.drawable.GradientDrawable) bg).getShape()
+                == android.graphics.drawable.GradientDrawable.OVAL;
     }
 
     @Test

@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat;
 import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.data.BleLockTransport;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.DebugLogStore;
@@ -537,7 +538,12 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                                     : (" err=" + (resp != null ? resp.err : "null"))));
                     if (resp != null && resp.ok && resp.state != null) {
                         persistStatus(context, resp.state, true, appWidgetId);
-                        clearTransientBanner(context);
+                        if (showProgressBanner && resp.msg != null
+                                && resp.msg.contains("via Bluetooth")) {
+                            setTransientBanner(context, resp.msg);
+                        } else {
+                            clearTransientBanner(context);
+                        }
                     } else if (showProgressBanner) {
                         setTransientBanner(context, shortWidgetErrorBanner(resp));
                     }
@@ -1518,6 +1524,20 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                     views.setViewVisibility(R.id.tvWidgetLockStatus, View.GONE);
                     views.setViewVisibility(R.id.tvWidgetAcStatus, View.GONE);
                 }
+                BydWatchApp bleApp = resolveApp(context);
+                BydRepository bleRepo = bleApp != null ? bleApp.getRepository() : null;
+                String pairedVin = bleRepo != null ? bleRepo.getBlePairedVin() : null;
+                String boundVin = boundVinFor(context, appWidgetId);
+                String widgetVin = !boundVin.isEmpty()
+                        ? boundVin
+                        : (cfg != null ? cfg.getVin() : null);
+                boolean bleConnected = bleRepo != null
+                        && bleRepo.getBleSessionState() == BleLockTransport.SessionState.CONNECTED
+                        && pairedVin != null && !pairedVin.trim().isEmpty()
+                        && widgetVin != null && !widgetVin.trim().isEmpty()
+                        && widgetVin.equals(pairedVin);
+                views.setViewVisibility(R.id.tvWidgetBleStatus,
+                        bleConnected ? View.VISIBLE : View.GONE);
 
                 if (tallWide) {
                     views.setViewVisibility(R.id.layoutWidgetLocationBar, View.VISIBLE);

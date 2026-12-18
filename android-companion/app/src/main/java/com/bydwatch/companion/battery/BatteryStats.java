@@ -21,6 +21,12 @@ public final class BatteryStats {
     /** Maximum gap between two charging samples that still belong to the same session. */
     public static final long MAX_CHARGING_GAP_SEC = 30L * 60L;
 
+    /** Maximum gap between two driving samples that still belong to one consumption leg. */
+    public static final long MAX_CONSUMPTION_GAP_SEC = 2L * 3600L;
+
+    /** Maximum odometer movement that still allows extending a charge across a telemetry gap. */
+    public static final int MAX_ESTIMATED_ODO_DELTA_KM = 15;
+
     /** Minimum SOC delta for a power-based session to imply a pack capacity. */
     public static final int MIN_IMPLIED_SOC_DELTA = 30;
 
@@ -43,12 +49,14 @@ public final class BatteryStats {
         public final double costRp;
         public final boolean dc;
         public final boolean hasPower;
+        public final boolean endEstimated;
         @Nullable
         public final Double impliedCapacityKwh;
 
         ChargeSession(long startTs, long endTs, int startSoc, int endSoc, double kwh,
                       double durationMin, double avgKw, double peakKw, double costRp,
-                      boolean dc, boolean hasPower, @Nullable Double impliedCapacityKwh) {
+                      boolean dc, boolean hasPower, boolean endEstimated,
+                      @Nullable Double impliedCapacityKwh) {
             this.startTs = startTs;
             this.endTs = endTs;
             this.startSoc = startSoc;
@@ -60,13 +68,37 @@ public final class BatteryStats {
             this.costRp = costRp;
             this.dc = dc;
             this.hasPower = hasPower;
+            this.endEstimated = endEstimated;
             this.impliedCapacityKwh = impliedCapacityKwh;
+        }
+    }
+
+    /** One non-charging stretch whose ending SOC is below its starting SOC. */
+    public static final class DischargeSession {
+        public final long startTs;
+        public final long endTs;
+        public final int startSoc;
+        public final int endSoc;
+        public final int socDrop;
+        public final double durationMin;
+        public final double kwh;
+
+        DischargeSession(long startTs, long endTs, int startSoc, int endSoc,
+                         int socDrop, double durationMin, double kwh) {
+            this.startTs = startTs;
+            this.endTs = endTs;
+            this.startSoc = startSoc;
+            this.endSoc = endSoc;
+            this.socDrop = socDrop;
+            this.durationMin = durationMin;
+            this.kwh = kwh;
         }
     }
 
     /** Aggregate figures for the battery screen. */
     public static final class Summary {
         public final List<ChargeSession> sessions;
+        public final List<DischargeSession> discharges;
         @Nullable
         public final Double consumption;
         @Nullable
@@ -79,11 +111,12 @@ public final class BatteryStats {
         @Nullable
         public final Long lastFullChargeTs;
 
-        Summary(List<ChargeSession> sessions, @Nullable Double consumption,
-                @Nullable Double rangeKm, @Nullable Double healthPercent,
-                @Nullable Double cycles, double totalKwh,
-                @Nullable Long lastFullChargeTs) {
+        Summary(List<ChargeSession> sessions, List<DischargeSession> discharges,
+                @Nullable Double consumption, @Nullable Double rangeKm,
+                @Nullable Double healthPercent, @Nullable Double cycles,
+                double totalKwh, @Nullable Long lastFullChargeTs) {
             this.sessions = Collections.unmodifiableList(new ArrayList<>(sessions));
+            this.discharges = Collections.unmodifiableList(new ArrayList<>(discharges));
             this.consumption = consumption;
             this.rangeKm = rangeKm;
             this.healthPercent = healthPercent;
@@ -112,12 +145,17 @@ public final class BatteryStats {
                     && point.charging == VehicleStatus.CHARGING_ACTIVE;
             if (!active) {
                 if (current != null) {
+                    maybeExtendAcrossGap(current, point);
                     addSession(out, current, ratedKwh, acTariff, dcTariff);
                     current = null;
                 }
                 continue;
             }
             if (current != null && point.ts - current.lastTs > MAX_CHARGING_GAP_SEC) {
+                if (canContinueAcrossGap(current, point)) {
+                    current.addAcrossGap(point);
+                    continue;
+                }
                 addSession(out, current, ratedKwh, acTariff, dcTariff);
                 current = null;
             }
@@ -138,6 +176,84 @@ public final class BatteryStats {
         return sessions(points, (float) ratedKwh, (float) acTariff, (float) dcTariff);
     }
 
+    public static List<DischargeSession> discharges(@Nullable List<BatteryPoint> points,
+                                                     float ratedKwh) {
+        if (points == null || points.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<DischargeSession> out = new ArrayList<>();
+        boolean active = false;
+        long startTs = 0L;
+        long endTs = 0L;
+        int startSoc = 0;
+        int endSoc = 0;
+        for (BatteryPoint point : points) {
+            if (point == null) continue;
+            boolean charging = point.charging != null
+                    && point.charging == VehicleStatus.CHARGING_ACTIVE;
+            if (charging) {
+                if (active) {
+                    addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc);
+                    active = false;
+                }
+                continue;
+            }
+            if (point.soc == null || point.soc <= 0 || point.soc > 100) continue;
+            if (!active) {
+                active = true;
+                startTs = point.ts;
+                startSoc = point.soc;
+                endTs = point.ts;
+                endSoc = point.soc;
+            } else {
+                endTs = point.ts;
+                endSoc = point.soc;
+            }
+        }
+        if (active) {
+            addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc);
+        }
+        return out;
+    }
+
+    public static List<DischargeSession> discharges(@Nullable List<BatteryPoint> points,
+                                                     double ratedKwh) {
+        return discharges(points, (float) ratedKwh);
+    }
+
+    private static void addDischarge(List<DischargeSession> out, float ratedKwh,
+                                     long startTs, long endTs, int startSoc, int endSoc) {
+        if (endSoc >= startSoc) return;
+        int drop = startSoc - endSoc;
+        double durationMin = Math.max(0L, endTs - startTs) / 60.0;
+        double kwh = ratedKwh > 0f ? drop / 100.0 * ratedKwh : 0.0;
+        out.add(new DischargeSession(startTs, endTs, startSoc, endSoc,
+                drop, durationMin, kwh));
+    }
+
+    private static boolean canContinueAcrossGap(SessionBuilder builder, BatteryPoint next) {
+        if (next.soc == null || builder.endSoc == null || next.soc <= builder.endSoc) {
+            return false;
+        }
+        if (builder.lastOdoKm != null && next.odoKm != null) {
+            int odoDelta = next.odoKm - builder.lastOdoKm;
+            if (odoDelta < 0 || odoDelta > MAX_ESTIMATED_ODO_DELTA_KM) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void maybeExtendAcrossGap(SessionBuilder builder, BatteryPoint next) {
+        long gap = next.ts - builder.lastTs;
+        if (gap <= MAX_CHARGING_GAP_SEC) return;
+        if (next.soc == null || builder.endSoc == null || next.soc <= builder.endSoc) return;
+        if (builder.lastOdoKm == null || next.odoKm == null) return;
+        int odoDelta = next.odoKm - builder.lastOdoKm;
+        if (odoDelta < 0 || odoDelta > MAX_ESTIMATED_ODO_DELTA_KM) return;
+        builder.extendEnd(next.ts, next.soc);
+    }
+
     private static void addSession(List<ChargeSession> out, SessionBuilder builder,
                                    float ratedKwh, float acTariff, float dcTariff) {
         ChargeSession session = builder.build(ratedKwh, acTariff, dcTariff);
@@ -154,9 +270,13 @@ public final class BatteryStats {
         @Nullable
         Integer endSoc;
         long lastTs;
+        @Nullable
+        Integer lastOdoKm;
         int powerSampleCount;
         double peakKw;
         double powerEnergyKwh;
+        boolean endEstimated;
+        boolean internalGap;
         BatteryPoint lastPowerPoint;
 
         SessionBuilder(BatteryPoint first) {
@@ -165,6 +285,7 @@ public final class BatteryStats {
             this.endTs = first.ts;
             this.startSoc = first.soc;
             this.endSoc = first.soc;
+            this.lastOdoKm = first.odoKm;
             if (hasPower(first)) {
                 powerSampleCount = 1;
                 peakKw = first.chargeKw;
@@ -173,12 +294,10 @@ public final class BatteryStats {
         }
 
         void add(BatteryPoint point) {
-            lastTs = point.ts;
-            endTs = point.ts;
-            endSoc = point.soc;
+            updatePoint(point);
             if (hasPower(point)) {
-                if (powerSampleCount == 0) {
-                    peakKw = point.chargeKw;
+                if (lastPowerPoint == null) {
+                    if (point.chargeKw > peakKw) peakKw = point.chargeKw;
                     lastPowerPoint = point;
                 } else {
                     double dtHours = (point.ts - lastPowerPoint.ts) / 3600.0;
@@ -190,14 +309,46 @@ public final class BatteryStats {
             }
         }
 
+        void addAcrossGap(BatteryPoint point) {
+            internalGap = true;
+            updatePoint(point);
+            // Never integrate chargeKw power across a gap; restart the chain at this point.
+            lastPowerPoint = null;
+            if (hasPower(point)) {
+                if (point.chargeKw > peakKw) peakKw = point.chargeKw;
+                lastPowerPoint = point;
+                powerSampleCount++;
+            }
+        }
+
+        private void updatePoint(BatteryPoint point) {
+            lastTs = point.ts;
+            endTs = point.ts;
+            endSoc = point.soc;
+            lastOdoKm = point.odoKm;
+        }
+
+        void extendEnd(long ts, int soc) {
+            endTs = ts;
+            endSoc = soc;
+            endEstimated = true;
+        }
+
         @Nullable
         ChargeSession build(float ratedKwh, float acTariff, float dcTariff) {
             if (startSoc == null || endSoc == null || startSoc <= 0 || endSoc <= 0) {
                 return null;
             }
-            boolean hasPower = powerSampleCount >= 2;
+            boolean spansGap = endEstimated || internalGap;
+            boolean hasPower = powerSampleCount >= 2 && !spansGap;
             double kwh;
-            if (hasPower) {
+            if (spansGap) {
+                if (ratedKwh <= 0f) {
+                    return null;
+                }
+                kwh = (endSoc - startSoc) / 100.0 * ratedKwh;
+                peakKw = peakKw > 0 ? peakKw : 0.0;
+            } else if (hasPower) {
                 kwh = powerEnergyKwh;
             } else {
                 if (ratedKwh <= 0f) {
@@ -208,16 +359,16 @@ public final class BatteryStats {
             }
             double durationMin = Math.max(0L, endTs - startTs) / 60.0;
             double avgKw = durationMin > 0 ? kwh / (durationMin / 60.0) : 0.0;
-            boolean dc = peakKw > 11.0;
+            boolean dc = powerSampleCount > 0 && avgKw > 11.0;
             double tariff = dc ? dcTariff : acTariff;
             double costRp = tariff > 0f ? kwh * tariff : 0.0;
             Double impliedCapacityKwh = null;
             int socDelta = endSoc - startSoc;
-            if (hasPower && socDelta >= MIN_IMPLIED_SOC_DELTA && socDelta > 0) {
+            if (!spansGap && hasPower && socDelta >= MIN_IMPLIED_SOC_DELTA && socDelta > 0) {
                 impliedCapacityKwh = kwh / (socDelta / 100.0);
             }
             return new ChargeSession(startTs, endTs, startSoc, endSoc, kwh, durationMin,
-                    avgKw, peakKw, costRp, dc, hasPower, impliedCapacityKwh);
+                    avgKw, peakKw, costRp, dc, hasPower, endEstimated, impliedCapacityKwh);
         }
 
         private static boolean hasPower(BatteryPoint point) {
@@ -241,21 +392,31 @@ public final class BatteryStats {
             if (point == null) continue;
             boolean charging = point.charging != null
                     && point.charging == VehicleStatus.CHARGING_ACTIVE;
-            if (charging) continue;
+            if (charging) {
+                previous = null;
+                continue;
+            }
             if (point.soc != null && (point.soc <= 0 || point.soc > 100)) continue;
             if (previous != null
                     && previous.soc != null && point.soc != null
                     && previous.odoKm != null && point.odoKm != null) {
+                long gap = point.ts - previous.ts;
                 int deltaOdo = point.odoKm - previous.odoKm;
-                if (deltaOdo >= 1) {
-                    int deltaSoc = point.soc - previous.soc;
-                    energyKwh += -(deltaSoc) / 100.0 * capacityKwh;
-                    km += deltaOdo;
+                int deltaSoc = point.soc - previous.soc;
+                if (gap >= 0L && gap <= MAX_CONSUMPTION_GAP_SEC) {
+                    if (deltaOdo >= 1 && deltaSoc <= 0) {
+                        energyKwh += -(deltaSoc) / 100.0 * capacityKwh;
+                        km += deltaOdo;
+                    } else if (gap <= 360L && deltaOdo == 0 && deltaSoc < 0) {
+                        // ~3 min driving samples on an integer odometer: SOC can drop
+                        // before the odometer ticks. Count the energy, not any distance.
+                        energyKwh += -(deltaSoc) / 100.0 * capacityKwh;
+                    }
                 }
             }
             previous = point;
         }
-        if (km < MIN_CONSUMPTION_KM) {
+        if (km < MIN_CONSUMPTION_KM || energyKwh <= 0.0) {
             return null;
         }
         return energyKwh / km * 100.0;
@@ -322,6 +483,8 @@ public final class BatteryStats {
         List<ChargeSession> chronological = sessions(points, ratedKwh, acTariff, dcTariff);
         List<ChargeSession> newestFirst = new ArrayList<>(chronological);
         Collections.reverse(newestFirst);
+        List<DischargeSession> dischargesNewestFirst = discharges(points, ratedKwh);
+        Collections.reverse(dischargesNewestFirst);
 
         double totalKwh = 0.0;
         List<Double> impliedEstimates = new ArrayList<>();
@@ -347,7 +510,8 @@ public final class BatteryStats {
         Double cycles = equivalentCycles(totalKwh, ratedKwh);
         Long lastFull = lastFullChargeTs(points);
 
-        return new Summary(newestFirst, consumption, range, health, cycles, totalKwh, lastFull);
+        return new Summary(newestFirst, dischargesNewestFirst, consumption, range, health,
+                cycles, totalKwh, lastFull);
     }
 
     public static Summary summary(@Nullable List<BatteryPoint> points,

@@ -350,6 +350,30 @@ public class WidgetVehicleBindingTest {
     }
 
     @Test
+    public void pickerShowsManualPlateOverCloudPlateWhenChosen() {
+        List<VehicleSummary> cars = new ArrayList<>();
+        cars.add(new VehicleSummary(VIN_ATTO, "BYD Atto 1", "", "EV"));
+        cars.add(new VehicleSummary(VIN_SEAL, "BYD Seal", "B 900 CLOUD", "EV"));
+        configStore.setVehicles(cars);
+        configStore.setVehicleShowPlate(VIN_SEAL, true);
+        configStore.setVehiclePlate(VIN_SEAL, "B 777 MAN");
+
+        ActivityController<WidgetVehiclePickerActivity> controller =
+                Robolectric.buildActivity(WidgetVehiclePickerActivity.class,
+                        WidgetVehiclePickerActivity.createIntent(app, 42)).setup();
+        WidgetVehiclePickerActivity activity = controller.get();
+        ShadowLooper.idleMainLooper();
+
+        LinearLayout choices = activity.findViewById(R.id.layoutWidgetVehicleChoices);
+        View sealRow = choices.getChildAt(2);
+        TextView meta = sealRow.findViewById(R.id.tvWidgetVehicleMeta);
+        assertTrue("picker should show the manual plate, was: " + meta.getText(),
+                meta.getText().toString().contains("B 777 MAN"));
+        assertFalse(meta.getText().toString().contains("B 900 CLOUD"));
+        controller.destroy();
+    }
+
+    @Test
     public void pickerStoresTheChosenCar() {
         twoCars();
         ActivityController<WidgetVehiclePickerActivity> controller =

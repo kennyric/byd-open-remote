@@ -2,6 +2,7 @@ package com.bydwatch.companion.ui;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -32,12 +33,15 @@ import com.bydwatch.companion.data.ChargingException;
 import com.bydwatch.companion.data.ChargingSaveResult;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.model.ChargingSchedule;
+import com.bydwatch.companion.model.ChargingStatus;
+import com.bydwatch.companion.model.VehicleMeta;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.timepicker.MaterialTimePicker;
 import com.google.android.material.timepicker.TimeFormat;
@@ -76,6 +80,8 @@ public class ChargingActivity extends AppCompatActivity {
     private String selectedVin;
     private String loadedVin;
     private ChargingSchedule loadedSchedule;
+    private int loadGeneration;
+    private int saveGeneration;
 
     private boolean draftEnabled;
     private String draftStart = "22:00";
@@ -102,6 +108,10 @@ public class ChargingActivity extends AppCompatActivity {
     private MaterialButton[] repeatButtons;
     private MaterialButton save;
     private TextView status;
+    private MaterialButton chargeNowButton;
+    private TextView chargeNowStatus;
+    private boolean chargeNowStarting;
+    private int chargeNowRequestGeneration;
 
     private ValueAnimator indicatorAnimator;
     private ValueAnimator dayRowAnimator;
@@ -189,6 +199,12 @@ public class ChargingActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        refreshChargeNow();
+    }
+
+    @Override
     protected void onDestroy() {
         io.shutdownNow();
         super.onDestroy();
@@ -210,12 +226,31 @@ public class ChargingActivity extends AppCompatActivity {
             name.setText(customName != null && !customName.trim().isEmpty()
                     ? customName.trim()
                     : VehicleSummary.formatDisplayModel(car.watchShortLabel()));
-            meta.setText(getString(R.string.charging_car_meta_fmt, maskVin(car.vin)));
-            photo.setVisibility(View.GONE);
-            String stored = configStore != null
-                    ? configStore.getVehicleIconEmoji(car.vin) : "";
-            emoji.setText(VehicleIconStore.emojiOrDefault(stored));
-            emoji.setVisibility(View.VISIBLE);
+            boolean showPlate = configStore != null && configStore.isVehicleShowPlate(car.vin);
+            String plate = configStore != null ? configStore.getVehiclePlate(car.vin) : "";
+            plate = plate != null ? plate.trim() : "";
+            if (plate.isEmpty() && car.plateNo != null) {
+                plate = car.plateNo.trim();
+            }
+            if (showPlate && !plate.isEmpty()) {
+                meta.setText(getString(R.string.charging_car_plate_fmt, plate));
+            } else {
+                meta.setText(getString(R.string.charging_car_meta_fmt, VehicleMeta.maskVin(car.vin)));
+            }
+            String path = configStore != null ? configStore.getVehicleIconPhoto(car.vin) : "";
+            Bitmap iconBitmap = path != null && !path.isEmpty()
+                    ? VehicleIconStore.loadPhoto(path) : null;
+            if (iconBitmap != null) {
+                photo.setImageBitmap(iconBitmap);
+                photo.setVisibility(View.VISIBLE);
+                emoji.setVisibility(View.GONE);
+            } else {
+                photo.setVisibility(View.GONE);
+                String stored = configStore != null
+                        ? configStore.getVehicleIconEmoji(car.vin) : "";
+                emoji.setText(VehicleIconStore.emojiOrDefault(stored));
+                emoji.setVisibility(View.VISIBLE);
+            }
         });
         cardRepeat = findViewById(R.id.cardRepeat);
         cardRepeat.setClipChildren(false);
@@ -243,6 +278,11 @@ public class ChargingActivity extends AppCompatActivity {
                 findViewById(R.id.btnRepeatCustom)};
         save = findViewById(R.id.btnSave);
         status = findViewById(R.id.tvStatus);
+        chargeNowButton = findViewById(R.id.btnChargeNow);
+        chargeNowStatus = findViewById(R.id.tvChargeNowStatus);
+        if (chargeNowButton != null) {
+            chargeNowButton.setOnClickListener(v -> confirmStartChargingNow());
+        }
 
         // First layout must place the pill without animating from x=0.
         segmentIndicator.getViewTreeObserver().addOnPreDrawListener(
@@ -347,12 +387,6 @@ public class ChargingActivity extends AppCompatActivity {
                 ? View.VISIBLE : View.GONE);
     }
 
-    private static String maskVin(String vin) {
-        if (vin == null || vin.isEmpty()) return "";
-        String last6 = vin.length() > 6 ? vin.substring(vin.length() - 6) : vin;
-        return "…" + last6;
-    }
-
     private String preferredVin() {
         String active = configStore != null ? configStore.getVin() : null;
         if (active != null) {
@@ -365,23 +399,43 @@ public class ChargingActivity extends AppCompatActivity {
     }
 
     private void load(String vin) {
+        String previousVin = selectedVin;
+        boolean vinChanged = previousVin != null && !previousVin.equals(vin);
         selectedVin = vin;
+        final int requestGeneration = ++loadGeneration;
+        saveGeneration++;
+        saving = false;
+        if (vinChanged) {
+            invalidateChargeNowForVinChange();
+        }
         loadedVin = null;
         dirty = false;
         renderCarousel();
         setStatus(getString(R.string.charging_loading), false);
         updateSaveState();
+        if (vinChanged) {
+            refreshChargeNow();
+        }
         io.execute(() -> {
             try {
                 ChargingSchedule schedule = repository.getChargingSchedule(vin);
-                runOnUiThread(() -> applyLoaded(vin, schedule));
+                runOnUiThread(() -> {
+                    if (!isCurrentLoad(requestGeneration, vin)) return;
+                    applyLoaded(vin, schedule);
+                });
             } catch (ChargingException failure) {
                 runOnUiThread(() -> {
+                    if (!isCurrentLoad(requestGeneration, vin)) return;
                     setStatus(messageFor(failure.kind()), true);
                     updateSaveState();
                 });
             }
         });
+    }
+
+    private boolean isCurrentLoad(int generation, String vin) {
+        return !isDestroyed() && generation == loadGeneration
+                && vin != null && vin.equals(selectedVin);
     }
 
     private void applyLoaded(String vin, ChargingSchedule schedule) {
@@ -754,13 +808,15 @@ public class ChargingActivity extends AppCompatActivity {
     }
 
     private void saveNow(ChargingSchedule schedule) {
+        final String targetVin = loadedVin;
+        final int requestGeneration = ++saveGeneration;
         saving = true;
         updateSaveState();
-        final String targetVin = loadedVin;
         io.execute(() -> {
             try {
                 ChargingSaveResult result = repository.setChargingSchedule(targetVin, schedule);
                 runOnUiThread(() -> {
+                    if (!isCurrentSave(requestGeneration, targetVin)) return;
                     saving = false;
                     loadedSchedule = schedule;
                     dirty = false;
@@ -770,12 +826,18 @@ public class ChargingActivity extends AppCompatActivity {
                 });
             } catch (ChargingException failure) {
                 runOnUiThread(() -> {
+                    if (!isCurrentSave(requestGeneration, targetVin)) return;
                     saving = false;
                     setStatus(messageFor(failure.kind()), true);
                     updateSaveState();
                 });
             }
         });
+    }
+
+    private boolean isCurrentSave(int generation, String vin) {
+        return !isDestroyed() && generation == saveGeneration
+                && vin != null && vin.equals(selectedVin) && vin.equals(loadedVin);
     }
 
     private boolean onCarouselSelected(String vin) {
@@ -795,6 +857,134 @@ public class ChargingActivity extends AppCompatActivity {
         }
         load(vin);
         return true;
+    }
+
+    /** Show Charge now only when the cloud confirms the car is plugged in and waiting. */
+    private void refreshChargeNow() {
+        if (chargeNowButton == null) return;
+        if (chargeNowStarting) return;
+        final int generation = ++chargeNowRequestGeneration;
+        chargeNowButton.setVisibility(View.GONE);
+        clearChargeNowStatus();
+        final String vin = selectedVin;
+        final BydRepository repo = repository;
+        if (repo == null || vin == null || vin.trim().isEmpty()) return;
+        repo.getExecutor().execute(() -> {
+            try {
+                ChargingStatus status = repo.getChargingStatus(vin);
+                runOnUiThread(() -> {
+                    if (!isCurrentChargeNow(generation, vin)) return;
+                    if (status.offersChargeNow()) {
+                        chargeNowButton.setText(R.string.battery_charge_now);
+                        chargeNowButton.setEnabled(true);
+                        chargeNowButton.setVisibility(View.VISIBLE);
+                    } else {
+                        chargeNowButton.setVisibility(View.GONE);
+                    }
+                });
+            } catch (ChargingException failure) {
+                runOnUiThread(() -> {
+                    if (!isCurrentChargeNow(generation, vin)) return;
+                    chargeNowButton.setVisibility(View.GONE);
+                });
+            }
+        });
+    }
+
+    private void invalidateChargeNowForVinChange() {
+        chargeNowRequestGeneration++;
+        chargeNowStarting = false;
+        if (chargeNowButton != null) {
+            chargeNowButton.setEnabled(true);
+            chargeNowButton.setText(R.string.battery_charge_now);
+            chargeNowButton.setVisibility(View.GONE);
+        }
+        clearChargeNowStatus();
+    }
+
+    private boolean isCurrentChargeNow(int generation, String vin) {
+        return !isDestroyed() && generation == chargeNowRequestGeneration
+                && vin != null && vin.equals(selectedVin);
+    }
+
+    private void confirmStartChargingNow() {
+        if (chargeNowStarting) return;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.charging_charge_now_confirm_title)
+                .setMessage(R.string.charging_charge_now_confirm_message)
+                .setNegativeButton(R.string.charging_charge_now_confirm_cancel, null)
+                .setPositiveButton(R.string.charging_charge_now_confirm_start,
+                        (dialog, which) -> startChargingNow())
+                .show();
+    }
+
+    private void startChargingNow() {
+        if (chargeNowStarting || repository == null) return;
+        final String vin = selectedVin;
+        if (vin == null || vin.trim().isEmpty()) return;
+        final int generation = ++chargeNowRequestGeneration;
+        chargeNowStarting = true;
+        clearChargeNowStatus();
+        chargeNowButton.setEnabled(false);
+        chargeNowButton.setText(R.string.battery_charge_now_starting);
+        final BydRepository repo = repository;
+        repo.getExecutor().execute(() -> {
+            try {
+                ChargingSaveResult result = repo.startChargingNow(vin);
+                runOnUiThread(() -> {
+                    if (!isCurrentChargeNow(generation, vin)) return;
+                    chargeNowStarting = false;
+                    if (result == ChargingSaveResult.APPLIED) {
+                        chargeNowButton.setVisibility(View.GONE);
+                        showChargeNowStatus(getString(R.string.battery_charge_now_started), false);
+                    } else {
+                        restoreChargeNowButton();
+                        showChargeNowStatus(getString(R.string.battery_charge_now_not_confirmed), true);
+                    }
+                });
+            } catch (ChargingException failure) {
+                runOnUiThread(() -> {
+                    if (!isCurrentChargeNow(generation, vin)) return;
+                    chargeNowStarting = false;
+                    restoreChargeNowButton();
+                    showChargeNowStatus(chargeNowErrorMessage(failure.kind()), true);
+                });
+            }
+        });
+    }
+
+    private void restoreChargeNowButton() {
+        chargeNowButton.setEnabled(true);
+        chargeNowButton.setText(R.string.battery_charge_now);
+        chargeNowButton.setVisibility(View.VISIBLE);
+    }
+
+    private void clearChargeNowStatus() {
+        if (chargeNowStatus == null) return;
+        chargeNowStatus.setVisibility(View.GONE);
+        chargeNowStatus.setText("");
+    }
+
+    private void showChargeNowStatus(String message, boolean error) {
+        if (chargeNowStatus == null) return;
+        chargeNowStatus.setVisibility(View.VISIBLE);
+        chargeNowStatus.setText(message);
+        chargeNowStatus.setTextColor(androidx.core.content.ContextCompat.getColor(this,
+                error ? R.color.accent_rose : R.color.accent_emerald));
+    }
+
+    private String chargeNowErrorMessage(ChargingException.Kind kind) {
+        if (kind == ChargingException.Kind.UNREACHABLE) {
+            return getString(R.string.charging_unreachable);
+        }
+        if (kind == ChargingException.Kind.AUTH) return getString(R.string.charging_auth);
+        if (kind == ChargingException.Kind.UNKNOWN_VEHICLE) {
+            return getString(R.string.charging_unknown_vehicle);
+        }
+        if (kind == ChargingException.Kind.UNSUPPORTED) {
+            return getString(R.string.charging_unsupported);
+        }
+        return getString(R.string.battery_charge_now_error);
     }
 
     private void attemptClose() {

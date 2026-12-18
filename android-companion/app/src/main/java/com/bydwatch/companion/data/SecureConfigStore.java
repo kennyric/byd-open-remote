@@ -42,6 +42,8 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_WIDGET_VEHICLES = "byd_widget_vehicles";
     private static final String PREF_VEHICLE_ICONS_EMOJI = "byd_vehicle_icons_emoji";
     private static final String PREF_VEHICLE_ICONS_PHOTO = "byd_vehicle_icons_photo";
+    private static final String PREF_VEHICLE_SHOW_PLATE = "byd_vehicle_show_plate";
+    private static final String PREF_VEHICLE_PLATES = "byd_vehicle_plates";
     private static final String PREF_VEHICLE_SWIPE_HINT = "byd_vehicle_swipe_hint_dismissed";
     private static final String PREF_DEFAULT_TEMP_C = "byd_default_temp_c";
     private static final String PREF_DEFAULT_TEMP_GEAR = "byd_default_temp_gear";
@@ -496,6 +498,29 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void setVehicleIconPhoto(String vin, String path) {
         writeVinMap(PREF_VEHICLE_ICONS_PHOTO, vin, path);
+    }
+
+    @Override
+    public boolean isVehicleShowPlate(String vin) {
+        if (vin == null || vin.trim().isEmpty()) return false;
+        return "true".equalsIgnoreCase(readVinMap(PREF_VEHICLE_SHOW_PLATE).optString(keyFor(vin), ""));
+    }
+
+    @Override
+    public void setVehicleShowPlate(String vin, boolean showPlate) {
+        writeVinMap(PREF_VEHICLE_SHOW_PLATE, vin, showPlate ? "true" : "");
+    }
+
+    @Override
+    public String getVehiclePlate(String vin) {
+        if (vin == null || vin.trim().isEmpty()) return "";
+        String plate = readVinMap(PREF_VEHICLE_PLATES).optString(keyFor(vin), "");
+        return plate != null ? plate.trim() : "";
+    }
+
+    @Override
+    public void setVehiclePlate(String vin, String plate) {
+        writeVinMap(PREF_VEHICLE_PLATES, vin, plate);
     }
 
     @Override

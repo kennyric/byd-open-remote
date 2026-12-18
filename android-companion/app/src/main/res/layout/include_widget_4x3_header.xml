@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 4x3 Top Micro Bar: Option A Icon + Preferred Car Model left, Status Pills right -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/widgetHeader"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -22,7 +23,7 @@
             android:layout_marginEnd="5dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/ic_ev_watch_logo"
-            android:tint="@color/accent_emerald" />
+            app:tint="@color/accent_emerald" />
 
         <TextView
             android:id="@+id/tvWidgetCarModel"
@@ -77,6 +78,21 @@
         android:paddingHorizontal="7dp"
         android:paddingVertical="3dp"
         android:text="AC Off"
+        android:textColor="@color/widget_on_surface_variant"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/tvWidgetBleStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:background="@drawable/bg_widget_chip"
+        android:maxLines="1"
+        android:paddingHorizontal="7dp"
+        android:paddingVertical="3dp"
+        android:text="@string/widget_ble_pill"
         android:textColor="@color/widget_on_surface_variant"
         android:textSize="10sp"
         android:textStyle="bold"

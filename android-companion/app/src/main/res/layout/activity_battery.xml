@@ -295,7 +295,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:letterSpacing="0.04"
-                        android:text="@string/battery_tile_health"
+                        android:text="@string/battery_tile_energy"
                         android:textAllCaps="true"
                         android:textColor="@color/text_muted"
                         android:textSize="10sp"
@@ -381,7 +381,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:letterSpacing="0.04"
-                        android:text="@string/battery_tile_cycles"
+                        android:text="@string/battery_tile_last_charge"
                         android:textAllCaps="true"
                         android:textColor="@color/text_muted"
                         android:textSize="10sp"
@@ -441,7 +441,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="@string/battery_last_full_caption"
+                        android:text="@string/battery_last_full_none"
                         android:textColor="@color/text_muted"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -453,25 +453,25 @@
                 android:layout_marginStart="4dp"
                 android:layout_marginBottom="6dp"
                 android:letterSpacing="0.05"
-                android:text="@string/battery_recent_charges"
+                android:text="@string/battery_activity"
                 android:textAllCaps="true"
                 android:textColor="@color/text_muted"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
             <LinearLayout
-                android:id="@+id/containerBatterySessions"
+                android:id="@+id/containerBatteryActivity"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
 
             <TextView
-                android:id="@+id/tvBatteryNoSessions"
+                android:id="@+id/tvBatteryNoActivity"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:paddingVertical="12dp"
-                android:text="@string/battery_no_charges"
+                android:text="@string/battery_no_activity"
                 android:textColor="@color/text_muted"
                 android:textSize="12sp"
                 android:visibility="gone" />
@@ -513,7 +513,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShareJson"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="40dp"
                     android:layout_marginStart="6dp"
@@ -523,7 +523,8 @@
                     android:paddingHorizontal="6dp"
                     android:text="@string/battery_share_json"
                     android:textAllCaps="false"
-                    android:textSize="11sp" />
+                    android:textSize="11sp"
+                    app:cornerRadius="999dp" />
             </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>

@@ -15,7 +15,7 @@ import {
 } from '../../wearengine/wearengine.js';
 
 export const COMPANION_PKG = 'com.bydopenremote.app';
-export const COMPANION_FINGERPRINT = 'd1670d073c1a8542b780802adfcc41de58875bc598adcc7644d8cc8f155cb899';
+export const COMPANION_FINGERPRINT = 'D1670D073C1A8542B780802ADFCC41DE58875BC598ADCC7644D8CC8F155CB899';
 export const COMPANION_URL = 'https://github.com';
 export const DISCLAIMER_STORAGE_KEY = 'ev_link_disclaimer_v1';
 export const COMMAND_TIMEOUT_MS = 15000;

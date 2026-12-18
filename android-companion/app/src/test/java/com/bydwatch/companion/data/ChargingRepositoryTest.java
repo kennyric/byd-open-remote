@@ -1,7 +1,9 @@
 package com.bydwatch.companion.data;
 
 import com.bydwatch.companion.model.ChargingSchedule;
+import com.bydwatch.companion.model.ChargingStatus;
 import com.bydwatch.companion.model.VehicleSummary;
+import com.overdrive.app.byd.cloud.BydCloudClient;
 
 import org.json.JSONObject;
 import org.junit.Before;
@@ -92,6 +94,81 @@ public class ChargingRepositoryTest {
         }
     }
 
+    @Test
+    public void chargingStatusReadsPluggedWaitingStateFromHomePage() throws Exception {
+        gateway.pages.put("VIN_A", pageWithState(1, 15, 42));
+
+        ChargingStatus status = repository.getChargingStatus("VIN_A");
+
+        assertTrue(status.isPluggedIn());
+        assertFalse(status.isCharging());
+        assertEquals(Integer.valueOf(42), status.soc());
+    }
+
+    @Test
+    public void chargingStatusRejectsUnknownVin() {
+        try {
+            repository.getChargingStatus("VIN_X");
+            fail("expected UNKNOWN_VEHICLE");
+        } catch (ChargingException expected) {
+            assertEquals(ChargingException.Kind.UNKNOWN_VEHICLE, expected.kind());
+        }
+    }
+
+    @Test
+    public void chargingStatusMissingStateFieldsIsUnsupported() {
+        gateway.pages.put("VIN_A", page("22:00", "full", "1", "e"));
+        try {
+            repository.getChargingStatus("VIN_A");
+            fail("expected UNSUPPORTED");
+        } catch (ChargingException expected) {
+            assertEquals(ChargingException.Kind.UNSUPPORTED, expected.kind());
+        }
+    }
+
+    @Test
+    public void startChargingNowCallsGatewayWithVinAndReturnsApplied() throws Exception {
+        gateway.startedVins.clear();
+
+        ChargingSaveResult result = repository.startChargingNow("VIN_B");
+
+        assertEquals(ChargingSaveResult.APPLIED, result);
+        assertEquals(Arrays.asList("VIN_B"), gateway.startedVins);
+    }
+
+    @Test
+    public void startChargingNowReturnsNotConfirmedWhenCarDoesNotConfirm() throws Exception {
+        gateway.startResult = false;
+
+        ChargingSaveResult result = repository.startChargingNow("VIN_A");
+
+        assertEquals(ChargingSaveResult.NOT_CONFIRMED, result);
+    }
+
+    @Test
+    public void startChargingNowMapsUnreachableVehicle() {
+        gateway.startFailure = new BydCloudClient.SmartChargeVehicleUnreachableException(
+                "immediate charge start", "offline");
+        try {
+            repository.startChargingNow("VIN_A");
+            fail("expected UNREACHABLE");
+        } catch (ChargingException expected) {
+            assertEquals(ChargingException.Kind.UNREACHABLE, expected.kind());
+        }
+    }
+
+    @Test
+    public void startChargingNowRejectsUnknownVin() {
+        gateway.startedVins.clear();
+        try {
+            repository.startChargingNow("VIN_X");
+            fail("expected UNKNOWN_VEHICLE");
+        } catch (ChargingException expected) {
+            assertEquals(ChargingException.Kind.UNKNOWN_VEHICLE, expected.kind());
+        }
+        assertTrue(gateway.startedVins.isEmpty());
+    }
+
     private static JSONObject page(String start, String end, String status, String way) {
         JSONObject dto = new JSONObject();
         JSONObject page = new JSONObject();
@@ -106,13 +183,27 @@ public class ChargingRepositoryTest {
         return page;
     }
 
+    private static JSONObject pageWithState(int connectState, int chargingState, int soc) {
+        JSONObject page = page("22:00", "full", "1", "e");
+        try {
+            page.put("connectState", connectState);
+            page.put("chargingState", chargingState);
+            page.put("soc", soc);
+        } catch (Exception ignored) {
+        }
+        return page;
+    }
+
     private static final class ChargingGateway extends BydRepositoryTest.FakeBydGateway {
         final Map<String, JSONObject> pages = new HashMap<>();
         final List<String> savedVins = new ArrayList<>();
+        final List<String> startedVins = new ArrayList<>();
         String lastStart;
         String lastEnd;
         String lastWay;
         boolean lastEnabled;
+        boolean startResult = true;
+        Exception startFailure;
 
         @Override
         public JSONObject fetchSmartChargingStatus(String vin) {
@@ -129,6 +220,13 @@ public class ChargingRepositoryTest {
             lastWay = chargeWay;
             lastEnabled = enabled;
             return true;
+        }
+
+        @Override
+        public boolean startChargingNow(String vin) throws Exception {
+            startedVins.add(vin);
+            if (startFailure != null) throw startFailure;
+            return startResult;
         }
     }
 }

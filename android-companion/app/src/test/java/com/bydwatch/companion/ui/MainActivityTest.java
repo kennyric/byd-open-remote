@@ -24,6 +24,7 @@ import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.model.VehicleStatus;
+import com.bydwatch.companion.model.VehicleSummary;
 import com.bydwatch.companion.wear.WearBridgeService;
 import com.bydwatch.companion.wear.WearEngineBridge;
 import com.bydwatch.companion.wear.WearEngineBridgeTest;
@@ -2084,6 +2085,71 @@ public class MainActivityTest {
         btnUnlock.performClick();
         awaitAsyncWork();
         assertEquals(1, fakeGateway.unlockCalls.get());
+    }
+
+    @Test
+    public void staleActionResponseForOldSelectedVinIsIgnoredWhileSameVinResponseApplies()
+            throws Exception {
+        String vinA = "LC0TESTVIN1234567";
+        String vinB = "LC0SECONDVIN99999";
+        configStore.setVehicles(java.util.Arrays.asList(
+                new VehicleSummary(vinA, "Atto 1", "B1", "EV"),
+                new VehicleSummary(vinB, "Seal U", "B2", "EV")));
+        configStore.setVin(vinA);
+
+        java.lang.reflect.Method updateTelemetry = MainActivity.class.getDeclaredMethod(
+                "updateTelemetryUi", VehicleStatus.class);
+        updateTelemetry.setAccessible(true);
+
+        Button btnLock = activity.findViewById(R.id.btnLock);
+        TextView tvSoc = activity.findViewById(R.id.tvSoc);
+        TextView tvLockState = activity.findViewById(R.id.tvLockState);
+        fakeGateway.lockStartedLatch = new java.util.concurrent.CountDownLatch(1);
+        fakeGateway.releaseLockLatch = new java.util.concurrent.CountDownLatch(1);
+
+        btnLock.performClick();
+        assertTrue(fakeGateway.lockStartedLatch.await(5, TimeUnit.SECONDS));
+        assertFalse(btnLock.isEnabled());
+
+        // The user switches to car B while A's lock response is still in flight.
+        configStore.setVin(vinB);
+        VehicleStatus statusB = new VehicleStatus.Builder(
+                42, 210, false, false, 24, 18, 1700000002L).vin(vinB).build();
+        repository.setCachedStatus(statusB);
+        activity.runOnUiThread(() -> {
+            try {
+                updateTelemetry.invoke(activity, statusB);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        ShadowLooper.idleMainLooper();
+        assertEquals("42%", tvSoc.getText().toString());
+        assertEquals("Unlocked", tvLockState.getText().toString());
+
+        fakeGateway.releaseLockLatch.countDown();
+        awaitAsyncWork();
+
+        assertTrue("stale completion must still re-enable controls", btnLock.isEnabled());
+        assertEquals(vinA, fakeGateway.lastLockVin);
+        assertEquals("stale response must not repaint selected car B",
+                "42%", tvSoc.getText().toString());
+        assertEquals("stale response must not repaint selected car B",
+                "Unlocked", tvLockState.getText().toString());
+        assertEquals(vinB, repository.getCachedStatus().vin);
+        assertEquals(42, repository.getCachedStatus().soc);
+        assertFalse(repository.getCachedStatus().locked);
+
+        // A response for the currently selected VIN still applies normally.
+        fakeGateway.lockStartedLatch = null;
+        fakeGateway.releaseLockLatch = null;
+        btnLock.performClick();
+        awaitAsyncWork();
+
+        assertEquals(vinB, fakeGateway.lastLockVin);
+        assertEquals("Locked", tvLockState.getText().toString());
+        assertEquals(42, repository.getCachedStatus().soc);
+        assertTrue(repository.getCachedStatus().locked);
     }
 
     @Test

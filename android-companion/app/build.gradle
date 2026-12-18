@@ -74,8 +74,8 @@ android {
         applicationId 'com.bydopenremote.app'
         minSdk 26
         targetSdk 34
-        versionCode 19
-        versionName '1.6.0'
+        versionCode 20
+        versionName '1.6.1'
 
         buildConfigField "String", "CANONICAL_CERT_SHA256", "\"${canonicalCertSha256}\""
 
@@ -179,6 +179,8 @@ dependencies {
     implementation 'androidx.biometric:biometric:1.1.0'
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
     implementation 'com.huawei.hms:wearengine:5.0.3.304'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'no.nordicsemi.android:ble:2.7.2'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.13'

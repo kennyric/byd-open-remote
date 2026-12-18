@@ -27,7 +27,8 @@ final class VehicleIconStore {
             "⚡", "🌟", "🛞", "🚀", "🛸", "❤️"
     };
 
-    private static final int TARGET_PX = 256;
+    static final int TARGET_PX = 1024;
+    static final int SOURCE_MAX_PX = 2048;
 
     private VehicleIconStore() {
     }
@@ -59,6 +60,59 @@ final class VehicleIconStore {
             return out.getAbsolutePath();
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    /** Writes a square bitmap as the car's photo (downscaled to 1024 px max). Returns path or "". */
+    static String saveSquareBitmap(Context context, String vin, Bitmap bitmap) {
+        if (context == null || vin == null || bitmap == null) return "";
+        File out = photoFile(context, vin);
+        if (out == null) return "";
+        Bitmap toWrite = bitmap;
+        try {
+            int max = Math.max(bitmap.getWidth(), bitmap.getHeight());
+            if (max > TARGET_PX) {
+                float scale = TARGET_PX / (float) max;
+                int w = Math.max(1, Math.round(bitmap.getWidth() * scale));
+                int h = Math.max(1, Math.round(bitmap.getHeight() * scale));
+                toWrite = Bitmap.createScaledBitmap(bitmap, w, h, true);
+            }
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                toWrite.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+            }
+            return out.getAbsolutePath();
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (toWrite != bitmap) toWrite.recycle();
+        }
+    }
+
+    /** Decodes a picked gallery image, downsampled so its longest side is at most maxPx. */
+    static Bitmap decodeSource(Context context, Uri uri, int maxPx) {
+        if (context == null || uri == null || maxPx <= 0) return null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            int w = bounds.outWidth;
+            int h = bounds.outHeight;
+            if (w <= 0 || h <= 0) return null;
+
+            int longest = Math.max(w, h);
+            int sample = 1;
+            while (longest / (sample * 2) >= maxPx) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                return BitmapFactory.decodeStream(in, null, opts);
+            }
+        } catch (Exception e) {
+            return null;
         }
     }
 

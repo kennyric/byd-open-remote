@@ -21,7 +21,9 @@ import java.util.Locale;
 
 /**
  * SOC line chart on a fixed 0-100 scale. Charging sessions are drawn as translucent accent
- * bands, and missing SOC samples break the line into gaps. All colours come from colors.xml.
+ * bands, and missing SOC samples break the line and fill into separate segments. Valid SOC
+ * samples stay connected across telemetry gaps with the same solid line and fill. All
+ * colours come from colors.xml.
  */
 public final class SocChartView extends View {
 
@@ -34,9 +36,7 @@ public final class SocChartView extends View {
     private final Paint dotFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dotStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bandPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bandCapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF plot = new RectF();
-    private final RectF bandCap = new RectF();
     private final Path linePath = new Path();
     private final Path fillPath = new Path();
 
@@ -75,11 +75,7 @@ public final class SocChartView extends View {
 
         bandPaint.setStyle(Paint.Style.FILL);
         bandPaint.setColor(accent);
-        bandPaint.setAlpha(26);
-
-        bandCapPaint.setStyle(Paint.Style.FILL);
-        bandCapPaint.setColor(accent);
-        bandCapPaint.setAlpha(140);
+        bandPaint.setAlpha(64);
 
         labelPaint.setColor(label);
         labelPaint.setTextSize(10f * getResources().getDisplayMetrics().scaledDensity);
@@ -138,8 +134,6 @@ public final class SocChartView extends View {
 
     private void drawChargingBands(Canvas canvas, long firstTs, float span, float density) {
         float minWidth = 2f * density;
-        float capHeight = 3f * density;
-        float capRadius = capHeight / 2f;
         for (BatteryStats.ChargeSession session : sessions) {
             if (session == null) continue;
             float x1 = xFor(session.startTs, firstTs, span);
@@ -159,8 +153,6 @@ public final class SocChartView extends View {
             }
             if (x2 <= x1) continue;
             canvas.drawRect(x1, plot.top, x2, plot.bottom, bandPaint);
-            bandCap.set(x1, plot.top, x2, plot.top + capHeight);
-            canvas.drawRoundRect(bandCap, capRadius, capRadius, bandCapPaint);
         }
     }
 
@@ -170,7 +162,6 @@ public final class SocChartView extends View {
         boolean inSegment = false;
         boolean hasValid = false;
         float lastX = plot.left;
-        float lastY = plot.bottom;
         float lastValidX = plot.left;
         float lastValidY = plot.bottom;
 
@@ -197,7 +188,6 @@ public final class SocChartView extends View {
                 fillPath.lineTo(x, y);
             }
             lastX = x;
-            lastY = y;
             lastValidX = x;
             lastValidY = y;
             hasValid = true;

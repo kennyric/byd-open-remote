@@ -122,6 +122,35 @@
                         android:focusable="true"
                         android:importantForAccessibility="yes"
                         android:longClickable="false" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnChargeNow"
+                        style="@style/Widget.Material3.Button"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="@dimen/card_gap_compact"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="@string/battery_charge_now"
+                        android:textAllCaps="false"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        app:cornerRadius="999dp"
+                        app:icon="@drawable/ic_slot_bolt"
+                        app:iconGravity="textStart"
+                        app:iconPadding="8dp"
+                        app:iconSize="18dp" />
+
+                    <TextView
+                        android:id="@+id/tvChargeNowStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/card_inner_gap_small"
+                        android:gravity="center"
+                        android:textColor="@color/accent_emerald"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

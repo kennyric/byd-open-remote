@@ -20,6 +20,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,7 +30,6 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.Base64;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -48,17 +50,94 @@ public final class BackupManager {
     private static final String ICONS = "icons";
 
     /**
-     * Session/device-bound keys never travel to another phone: they are re-minted on the next
-     * Overdrive login and a stale token would only cause confusing failures there.
+     * Explicit allowlist of non-secret preferences that may cross devices. Credentials, Overdrive
+     * secrets, biometric auth/grace state and unknown future keys are deliberately absent.
      */
-    private static final Set<String> EXCLUDED_SECURE_KEYS = new HashSet<>();
+    private static final Set<String> SAFE_SECURE_KEYS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "byd_username",
+                    "byd_vin",
+                    "byd_region",
+                    "byd_country_code",
+                    "byd_vehicle_name",
+                    "byd_custom_vehicle_name",
+                    "byd_vehicles_json",
+                    "byd_vehicles_fetched_at",
+                    "byd_vehicle_custom_names",
+                    "byd_widget_vehicles",
+                    "byd_vehicle_icons_emoji",
+                    "byd_vehicle_icons_photo",
+                    "byd_vehicle_show_plate",
+                    "byd_vehicle_plates",
+                    "byd_vehicle_swipe_hint_dismissed",
+                    "byd_default_temp_c",
+                    "byd_default_temp_gear",
+                    "byd_default_fan_level",
+                    "byd_default_wind_mode",
+                    "byd_default_ac_duration_min",
+                    "byd_manual_ac_override",
+                    "byd_manual_ac_detected",
+                    "byd_vehicle_manual_ac_map",
+                    "byd_dist_unit",
+                    "byd_temp_unit",
+                    "byd_pres_unit",
+                    "byd_overlay_offset_top",
+                    "byd_overlay_offset_bottom",
+                    "byd_overlay_offset_right",
+                    "byd_overlay_offset_preset",
+                    "byd_watch_target",
+                    "byd_vehicle_status_target",
+                    "byd_alerts_enabled",
+                    "byd_disclaimer_accepted",
+                    "byd_widget_sync_minutes",
+                    "byd_drive_tracking",
+                    "byd_drive_interval_minutes",
+                    "byd_last_vehicle_on",
+                    "byd_last_vehicle_on_ts",
+                    "byd_session_ttl_minutes",
+                    "byd_battery_capacity_kwh",
+                    "byd_ac_tariff_per_kwh",
+                    "byd_dc_tariff_per_kwh",
+                    "byd_widget_style",
+                    "byd_hide_extra_controls",
+                    "hide_seat_ventilation",
+                    "byd_verbose_logs",
+                    "byd_mini_map_enabled",
+                    "byd_show_watch_bridge_menu",
+                    "byd_show_overdrive_menu",
+                    "byd_debug_preview_zoom",
+                    "byd_debug_context_zoom",
+                    "byd_app_language",
+                    "byd_widget_status_json",
+                    "byd_widget_last_sync_ms",
+                    "byd_action_combos_json",
+                    "byd_widget_slots_json",
+                    "byd_home_custom_buttons_json",
+                    "byd_show_home_climate",
+                    "byd_show_home_alerts",
+                    "byd_show_home_location",
+                    "byd_show_home_health",
+                    "byd_last_update_check_ms",
+                    "timelapse_branding",
+                    "timelapse_export_seconds",
+                    "timelapse_preview_seconds",
+                    "byd_drive_burst_until_ms",
+                    "byd_support_card_dismissed",
+                    "journey_tracking_prompt_dismissed",
+                    "byd_single_flight_action")));
 
-    static {
-        EXCLUDED_SECURE_KEYS.add("byd_overdrive_jwt");
-        EXCLUDED_SECURE_KEYS.add("byd_overdrive_jwt_expiry");
-        EXCLUDED_SECURE_KEYS.add("byd_overdrive_device_id");
-        EXCLUDED_SECURE_KEYS.add("byd_overdrive_origin");
-    }
+    private static final Set<String> SAFE_WIDGET_KEYS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "last_status_json",
+                    "last_sync_ms",
+                    "banner_text",
+                    "banner_expires_ms")));
+
+    private static final String[] SAFE_WIDGET_PREFIXES = {
+            "widget_status_",
+            "widget_status_vin_",
+            "widget_sync_ms_"
+    };
 
     /** Progress is reported on the caller's worker thread; the UI marshals it itself. */
     public interface ProgressListener {
@@ -153,7 +232,7 @@ public final class BackupManager {
         preview.appVersionCode = payload.optInt("appVersionCode", 0);
         preview.appVersionName = payload.optString("appVersionName", "");
         JSONObject secure = payload.optJSONObject(SECURE_PREFS);
-        preview.settingsKeys = secure != null ? secure.length() : 0;
+        preview.settingsKeys = countSafeSecureKeys(secure);
         JSONArray pings = payload.optJSONArray(PINGS);
         preview.pings = pings != null ? pings.length() : 0;
         JSONArray icons = payload.optJSONArray(ICONS);
@@ -165,21 +244,25 @@ public final class BackupManager {
     /** Apply a decrypted payload: prefs, widget prefs, pings (idempotent) and photos. */
     public static RestoreResult apply(Context context, JSONObject payload) throws Exception {
         Context app = appContext(context);
+        return apply(app, payload, new SecureConfigStore(app));
+    }
+
+    /** Same as {@link #apply(Context, JSONObject)} with an injectable store for tests. */
+    static RestoreResult apply(Context context, JSONObject payload, SecureConfigStore secureStore)
+            throws Exception {
+        Context app = appContext(context);
         RestoreResult result = new RestoreResult();
 
         JSONObject secure = payload.optJSONObject(SECURE_PREFS);
         if (secure != null) {
-            Map<String, Object> prefs = decodePrefs(secure);
-            for (String excluded : EXCLUDED_SECURE_KEYS) {
-                prefs.remove(excluded);
-            }
-            result.settingsRestored = new SecureConfigStore(app).restoreAllPrefs(prefs);
+            Map<String, Object> prefs = safeSecurePrefs(decodePrefs(secure));
+            result.settingsRestored = secureStore.restoreAllPrefs(prefs);
         }
 
         JSONObject widget = payload.optJSONObject(WIDGET_PREFS);
         if (widget != null) {
             result.widgetPrefsRestored =
-                    VehicleWidgetProvider.restorePrefs(app, decodePrefs(widget));
+                    VehicleWidgetProvider.restorePrefs(app, safeWidgetPrefs(decodePrefs(widget)));
         }
 
         JSONArray pings = payload.optJSONArray(PINGS);
@@ -200,23 +283,27 @@ public final class BackupManager {
 
     private static JSONObject buildPayload(Context context, ExportSummary summary,
                                            ProgressListener listener) throws Exception {
+        return buildPayload(context, summary, listener, new SecureConfigStore(context));
+    }
+
+    /** Same as the private overload, with an injectable store for tests. */
+    static JSONObject buildPayload(Context context, ExportSummary summary,
+                                   ProgressListener listener, SecureConfigStore secureStore)
+            throws Exception {
         JSONObject payload = new JSONObject();
         payload.put("createdAt", System.currentTimeMillis());
         payload.put("appVersionCode", BuildConfig.VERSION_CODE);
         payload.put("appVersionName", BuildConfig.VERSION_NAME);
         payload.put("dbVersion", BACKUP_DB_VERSION);
 
-        Map<String, ?> securePrefs = new SecureConfigStore(context).dumpAllPrefs();
-        Map<String, Object> exportSecure = new HashMap<>();
-        for (Map.Entry<String, ?> entry : securePrefs.entrySet()) {
-            if (entry.getKey() == null || EXCLUDED_SECURE_KEYS.contains(entry.getKey())) continue;
-            exportSecure.put(entry.getKey(), entry.getValue());
-        }
+        Map<String, ?> securePrefs = secureStore.dumpAllPrefs();
+        Map<String, Object> exportSecure = safeSecurePrefs(securePrefs);
         payload.put(SECURE_PREFS, encodePrefs(exportSecure));
         summary.settingsKeys = exportSecure.size();
         notify(listener, 25);
 
-        Map<String, ?> widgetPrefs = VehicleWidgetProvider.dumpPrefs(context);
+        Map<String, Object> widgetPrefs =
+                safeWidgetPrefs(VehicleWidgetProvider.dumpPrefs(context));
         payload.put(WIDGET_PREFS, encodePrefs(widgetPrefs));
         summary.widgetKeys = widgetPrefs.size();
         notify(listener, 40);
@@ -236,6 +323,60 @@ public final class BackupManager {
         summary.photos = icons.length();
         notify(listener, 68);
         return payload;
+    }
+
+    static Map<String, Object> safeSecurePrefs(Map<String, ?> prefs) {
+        Map<String, Object> out = new HashMap<>();
+        if (prefs == null) return out;
+        for (Map.Entry<String, ?> entry : prefs.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key != null && value != null && SAFE_SECURE_KEYS.contains(key)) {
+                out.put(key, value);
+            }
+        }
+        return out;
+    }
+
+    static Map<String, Object> safeWidgetPrefs(Map<String, ?> prefs) {
+        Map<String, Object> out = new HashMap<>();
+        if (prefs == null) return out;
+        for (Map.Entry<String, ?> entry : prefs.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key != null && value != null && isSafeWidgetKey(key)) {
+                out.put(key, value);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isSafeWidgetKey(String key) {
+        if (SAFE_WIDGET_KEYS.contains(key)) return true;
+        for (String prefix : SAFE_WIDGET_PREFIXES) {
+            if (key.startsWith(prefix) && key.length() > prefix.length()) {
+                String suffix = key.substring(prefix.length());
+                boolean digits = true;
+                for (int i = 0; i < suffix.length(); i++) {
+                    if (!Character.isDigit(suffix.charAt(i))) {
+                        digits = false;
+                        break;
+                    }
+                }
+                if (digits) return true;
+            }
+        }
+        return false;
+    }
+
+    private static int countSafeSecureKeys(JSONObject secure) {
+        if (secure == null) return 0;
+        int count = 0;
+        Iterator<String> keys = secure.keys();
+        while (keys.hasNext()) {
+            if (SAFE_SECURE_KEYS.contains(keys.next())) count++;
+        }
+        return count;
     }
 
     private static JSONObject encodePrefs(Map<String, ?> prefs) throws JSONException {

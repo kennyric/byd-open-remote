@@ -102,6 +102,13 @@ public interface ConfigStore {
     default void setVehicleIconEmoji(String vin, String emoji) {}
     default String getVehicleIconPhoto(String vin) { return ""; }
     default void setVehicleIconPhoto(String vin, String path) {}
+    /** Per-car choice between the masked VIN and the fetched plate number under the car name. */
+    default boolean isVehicleShowPlate(String vin) { return false; }
+    default void setVehicleShowPlate(String vin, boolean showPlate) {}
+
+    /** Manual plate number typed by the user for a car (empty means no override). */
+    default String getVehiclePlate(String vin) { return ""; }
+    default void setVehiclePlate(String vin, String plate) {}
 
     /** True once the user has swiped the Controls carousel at least once. */
     default boolean isVehicleSwipeHintDismissed() { return false; }

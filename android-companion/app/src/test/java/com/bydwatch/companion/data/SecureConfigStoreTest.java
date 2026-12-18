@@ -105,6 +105,45 @@ public class SecureConfigStoreTest {
     }
 
     @Test
+    public void vehiclePlateBadgePreferenceDefaultsOffAndPersistsPerVin() {
+        assertFalse(store.isVehicleShowPlate("VIN_A"));
+        assertFalse(store.isVehicleShowPlate("VIN_B"));
+
+        store.setVehicleShowPlate("VIN_A", true);
+        assertTrue(store.isVehicleShowPlate("VIN_A"));
+        assertFalse(store.isVehicleShowPlate("VIN_B"));
+
+        store.setVehicleShowPlate("VIN_A", false);
+        assertFalse(store.isVehicleShowPlate("VIN_A"));
+        store.setVehicleShowPlate("", true);
+        assertFalse(store.isVehicleShowPlate(""));
+    }
+
+    @Test
+    public void vehiclePlatePersistsPerVinTrimsAndClearsWhenBlank() {
+        assertEquals("", store.getVehiclePlate("VIN_A"));
+        assertEquals("", store.getVehiclePlate("VIN_B"));
+
+        store.setVehiclePlate("VIN_A", "  B 1234 XYZ  ");
+        assertEquals("B 1234 XYZ", store.getVehiclePlate("VIN_A"));
+        assertEquals("", store.getVehiclePlate("VIN_B"));
+
+        store.setVehiclePlate("VIN_A", "B 9999 ZZZ");
+        assertEquals("B 9999 ZZZ", store.getVehiclePlate("VIN_A"));
+
+        store.setVehiclePlate("VIN_A", "   ");
+        assertEquals("", store.getVehiclePlate("VIN_A"));
+
+        store.setVehiclePlate("VIN_B", "B 5555 ABC");
+        store.setVehiclePlate("VIN_B", null);
+        assertEquals("", store.getVehiclePlate("VIN_B"));
+
+        store.setVehiclePlate("", "B 1234 XYZ");
+        assertEquals("", store.getVehiclePlate(""));
+        assertEquals("", store.getVehiclePlate(null));
+    }
+
+    @Test
     public void batteryTariffsDefaultAndPersist() {
         assertEquals(2050f, store.getAcTariffPerKwh(), 0.001f);
         assertEquals(2466f, store.getDcTariffPerKwh(), 0.001f);
