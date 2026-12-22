@@ -184,6 +184,7 @@ public class BackupRoundTripTest {
         store.setOverdriveDeviceId("DEVICE-ID");
         store.setOverdriveOrigin("ORIGIN");
         store.setOverdriveJwtExpiry(123456789L);
+        store.setOverdriveVehiclesJson("{\"VIN_A\":{\"accessCode\":\"PER-VIN-SECRET\",\"jwt\":\"PER-VIN-JWT\",\"deviceId\":\"dev-a\",\"origin\":\"http://10.0.0.10:8080/\"}}");
         store.setBiometricScope("both");
         store.setBiometricGraceMinutes(30);
         store.setBiometricWidgetSyncRequired(true);
@@ -205,6 +206,7 @@ public class BackupRoundTripTest {
         assertFalse(secure.has("byd_overdrive_jwt_expiry"));
         assertFalse(secure.has("byd_overdrive_device_id"));
         assertFalse(secure.has("byd_overdrive_origin"));
+        assertFalse(secure.has("byd_overdrive_vehicles_json"));
         assertFalse(secure.has("byd_biometric_scope"));
         assertFalse(secure.has("byd_biometric_grace_minutes"));
         assertFalse(secure.has("byd_biometric_widget_sync"));
@@ -215,6 +217,8 @@ public class BackupRoundTripTest {
         assertFalse(payload.toString().contains("654321"));
         assertFalse(payload.toString().contains("OVERDRIVE-CODE"));
         assertFalse(payload.toString().contains("JWT-TOKEN"));
+        assertFalse(payload.toString().contains("PER-VIN-SECRET"));
+        assertFalse(payload.toString().contains("PER-VIN-JWT"));
         assertEquals(secure.length(), summary.settingsKeys);
     }
 

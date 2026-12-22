@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.media.MediaCodec;
@@ -36,8 +35,8 @@ import java.util.Map;
  * Turns a journey into a vertical MP4 without screen recording.
  *
  * <p>One map snapshot is captured up front and reused as the background; only the trail and the car
- * move. Frames are drawn onto the encoder's input surface and paced at 30 fps, so the encoder's
- * wall-clock timestamps produce a correctly timed video.
+ * move. Frames are drawn onto the encoder's input surface and muxed with a fixed frame-index
+ * presentation-timestamp timeline, so slow rendering cannot stretch the video duration.
  */
 public final class TimelapseExporter {
 
@@ -45,6 +44,8 @@ public final class TimelapseExporter {
     public static final int HEIGHT = 1280;
     public static final int FPS = 30;
     private static final int BIT_RATE = 6_000_000;
+    private static final long EOS_DRAIN_TIMEOUT_US = 10_000L;
+    private static final long EOS_DRAIN_DEADLINE_NANOS = 10_000_000_000L;
     /** Smallest span a snapshot region may cover, so a two-point drive is not a hairline crop. */
     private static final double MIN_REGION_SPAN = 0.008d;
 
@@ -74,7 +75,7 @@ public final class TimelapseExporter {
 
     /** Physical draw order; tests assert it instead of inspecting pixels. */
     enum DrawLayer {
-        MAP, GHOST_ROUTE, TRAVELLED_TRAIL, PARKED_STOPS, CAR_MARKER, START_END_PINS, END_CARD
+        MAP, TRAVELLED_TRAIL, PARKED_STOPS, CAR_MARKER, START_END_PINS, END_CARD
     }
 
     static final List<DrawLayer> DRAW_ORDER =
@@ -91,7 +92,6 @@ public final class TimelapseExporter {
     static final float TRAIL_SPEED_FAST_KMH = 40f;
 
     /** Low-alpha green hint for the road ahead. */
-    static final int GHOST_ROUTE_COLOR = 0x331E8E63;
 
     /**
      * Static arrival tail reserved at the end of the video. The animation ends at
@@ -421,21 +421,6 @@ public final class TimelapseExporter {
         return 1f;
     }
 
-    /** The full route as separate legs, the same source as partialLegsAt(endTs). */
-    static List<List<RoutedJourney.Vertex>> ghostRoute(RoutedJourney journey) {
-        if (journey == null || journey.isEmpty()) return Collections.emptyList();
-        return journey.partialLegsAt(journey.endTs());
-    }
-
-    /** Sum of ghost-route vertices, used to prove the ghost uses the full leg set. */
-    static int ghostVertexCount(RoutedJourney journey) {
-        int count = 0;
-        for (List<RoutedJourney.Vertex> leg : ghostRoute(journey)) {
-            count += leg.size();
-        }
-        return count;
-    }
-
     /** Overall 0..1 position on the speed ramp, monotonic with speed. */
     static float trailSpeedRampT(float speedKmh) {
         return clamp01((Math.max(0f, speedKmh) - TRAIL_SPEED_SLOW_KMH)
@@ -707,11 +692,35 @@ public final class TimelapseExporter {
                 centreLng + eastExtent / cos};
     }
 
+    static final double HEADING_SMOOTH_ALPHA = 0.25d;
+    static final double HEADING_MAX_STEP_DEG = 10d;
+    static final double CALMER_FOLLOW_HEADING_MAX_STEP_DEG = 5d;
+
+    static double followHeadingMaxStepDeg(boolean calmerFollow) {
+        return calmerFollow ? CALMER_FOLLOW_HEADING_MAX_STEP_DEG : HEADING_MAX_STEP_DEG;
+    }
+
     /**
      * One smoothed heading per frame, degrees clockwise from north. Holds the last heading while the
      * car is parked and snaps on a trip break, so the cone never spins through a whole day's gap.
      */
     static float[] computeSmoothHeadings(RoutedJourney journey, int totalFrames, int fps) {
+        return computeSmoothHeadings(journey, totalFrames, fps, HEADING_MAX_STEP_DEG);
+    }
+
+    static float[] computeSmoothHeadings(RoutedJourney journey, int totalFrames, int fps,
+                                         double maxStepDeg) {
+        return computeSmoothHeadings(journey, totalFrames, fps, HEADING_SMOOTH_ALPHA, maxStepDeg);
+    }
+
+    static float[] computeFollowHeadings(RoutedJourney journey, FollowCamera.Plan plan,
+                                         int totalFrames, int fps) {
+        return computeSmoothHeadings(journey, totalFrames, fps,
+                plan.profile.headingAlpha, plan.profile.headingMaxStepDeg);
+    }
+
+    private static float[] computeSmoothHeadings(RoutedJourney journey, int totalFrames, int fps,
+                                                  double alpha, double maxStepDeg) {
         float[] headings = new float[Math.max(0, totalFrames)];
         if (journey == null || journey.isEmpty()) return headings;
 
@@ -728,7 +737,7 @@ public final class TimelapseExporter {
                 tripIndex = trip;
                 started = true;
             } else {
-                heading = LocationMath.smoothHeading(heading, target, 0.25d, 10d);
+                heading = LocationMath.smoothHeading(heading, target, alpha, maxStepDeg);
             }
             headings[frame] = (float) heading;
         }
@@ -777,6 +786,10 @@ public final class TimelapseExporter {
                 distanceUnit, null, listener);
     }
 
+    private interface FrameRenderer {
+        void render(Canvas canvas, Paint paint, int frame, float progress, float headingDeg);
+    }
+
     /**
      * As above, with the persisted overlay offsets read through the same geometry helper the
      * preview uses.
@@ -795,40 +808,167 @@ public final class TimelapseExporter {
                 ? cropBoundsForAspect(bounds, mapSnapshot.getWidth(), mapSnapshot.getHeight(),
                         WIDTH, height)
                 : bounds;
-        int totalFrames = Math.max(1, seconds * FPS);
-        float[] headings = computeSmoothHeadings(journey, totalFrames, FPS);
-
-        MediaCodec codec = MediaCodec.createEncoderByType("video/avc");
-        MediaFormat format = MediaFormat.createVideoFormat("video/avc", WIDTH, height);
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-
-        Surface input = codec.createInputSurface();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                input.setFrameRate(FPS, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-            } catch (RuntimeException ignored) {
-                // Advisory only; pacing below still gives the right duration.
-            }
-        }
-        codec.start();
-
-        MediaMuxer muxer = new MediaMuxer(outFile.getAbsolutePath(),
-                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-        boolean muxerStarted = false;
-        int trackIndex = -1;
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-
         String brandLineOne = showBranding
                 ? resolveBrandString(context, R.string.timelapse_brand_line_one) : null;
         String brandLineTwo = showBranding
                 ? resolveBrandString(context, R.string.timelapse_brand_line_two) : null;
+        int totalFrames = Math.max(1, seconds * FPS);
+        return runEncoder(totalFrames, outFile, height,
+                computeSmoothHeadings(journey, totalFrames, FPS), listener,
+                (canvas, paint, frame, progress, headingDeg) -> drawFrame(
+                        canvas, paint, mapSnapshot, srcRect, croppedBounds, journey, progress,
+                        height, headingDeg, brandLineOne, brandLineTwo, distanceUnit, chrome));
+    }
+
+    /**
+     * Renders {@code seconds} of Follow car video using a validated bounded atlas or patch set.
+     * Caller owns {@code patches} and must recycle them after this method returns.
+     */
+    static File exportFollow(Context context, FollowCamera.Plan plan,
+                             List<FollowCamera.CapturedPatch> patches,
+                             RoutedJourney journey, int seconds, File outFile,
+                             boolean showBranding, String distanceUnit,
+                             @Nullable ConfigStore configStore,
+                             Progress listener) throws Exception {
+        return exportFollow(context, plan, patches, null, journey, seconds, outFile,
+                showBranding, distanceUnit, configStore, listener);
+    }
+
+    /**
+     * Renders {@code seconds} of Follow car video with an optional dedicated whole-route ending
+     * atlas used for the pullback zoom-out and settled hold inside the existing tail.
+     */
+    static File exportFollow(Context context, FollowCamera.Plan plan,
+                             List<FollowCamera.CapturedPatch> patches,
+                             @Nullable FollowCamera.CapturedPatch endingPatch,
+                             RoutedJourney journey, int seconds, File outFile,
+                             boolean showBranding, String distanceUnit,
+                             @Nullable ConfigStore configStore,
+                             Progress listener) throws Exception {
+        int totalFrames = Math.max(1, seconds * FPS);
+        if (plan == null || patches == null || patches.isEmpty()) {
+            throw new IllegalArgumentException("Follow export requires a valid plan and patches");
+        }
+        if (plan.framePatchIndex.length != totalFrames
+                || plan.frameViewports.length != totalFrames
+                || plan.frameEndingProgress.length != totalFrames) {
+            throw new IllegalArgumentException("Follow plan frame count mismatch");
+        }
+        if (plan.endingPatch != null
+                && (endingPatch == null || endingPatch.bitmap == null
+                || endingPatch.bitmap.isRecycled())) {
+            throw new IllegalStateException("Follow ending atlas bitmap missing or recycled");
+        }
+        for (int f = 0; f < totalFrames; f++) {
+            int patchIdx = plan.framePatchIndex[f];
+            if (patchIdx < 0 || patchIdx >= patches.size()) {
+                throw new IllegalStateException("Follow patch index out of range: " + patchIdx);
+            }
+            FollowCamera.CapturedPatch patch = patches.get(patchIdx);
+            if (patch == null || patch.bitmap == null || patch.bitmap.isRecycled()) {
+                throw new IllegalStateException("Follow patch bitmap missing or recycled at " + patchIdx);
+            }
+        }
+        int height = HEIGHT;
+        ChromeLayout chrome = chromeLayoutForExport(configStore, WIDTH, height);
+        String brandLineOne = showBranding
+                ? resolveBrandString(context, R.string.timelapse_brand_line_one) : null;
+        String brandLineTwo = showBranding
+                ? resolveBrandString(context, R.string.timelapse_brand_line_two) : null;
+        String attribution = resolveBrandString(context, R.string.timelapse_map_attribution);
+        return runEncoder(totalFrames, outFile, height,
+                computeFollowHeadings(journey, plan, totalFrames, FPS), listener,
+                (canvas, paint, frame, progress, headingDeg) -> drawFollowFrame(
+                        canvas, paint, patches.get(plan.framePatchIndex[frame]), endingPatch,
+                        plan.frameViewports[frame], plan.frameEndingProgress[frame],
+                        journey, progress, height, headingDeg,
+                        brandLineOne, brandLineTwo, distanceUnit, chrome, attribution));
+    }
+
+    private static File runEncoder(int totalFrames, File outFile, int height, float[] headings,
+                                   Progress listener, FrameRenderer renderer) throws Exception {
+
+        MediaCodec codec = null;
+        Surface input = null;
+        MediaMuxer muxer = null;
+        final boolean[] muxerStarted = new boolean[1];
+        boolean muxerStopped = false;
+        boolean exportSucceeded = false;
+        int trackIndex = -1;
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        FixedFrameTimeline timeline = new FixedFrameTimeline(totalFrames, FPS);
 
         try {
+            if (outFile == null) {
+                throw new IllegalArgumentException("Output file must not be null");
+            }
+            codec = MediaCodec.createEncoderByType("video/avc");
+            MediaFormat format = MediaFormat.createVideoFormat("video/avc", WIDTH, height);
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE);
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            }
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+
+            input = codec.createInputSurface();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    input.setFrameRate(FPS, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                } catch (RuntimeException ignored) {
+                    // Advisory only; fixed frame-index timestamps give the exact duration.
+                }
+            }
+            codec.start();
+
+            muxer = new MediaMuxer(outFile.getAbsolutePath(),
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            final MediaCodec activeCodec = codec;
+            final MediaMuxer activeMuxer = muxer;
+            EncoderSource encoderSource = new EncoderSource() {
+                @Override
+                public int dequeueOutputBuffer(MediaCodec.BufferInfo bufferInfo, long timeoutUs) {
+                    return activeCodec.dequeueOutputBuffer(bufferInfo, timeoutUs);
+                }
+
+                @Override
+                public MediaFormat getOutputFormat() {
+                    return activeCodec.getOutputFormat();
+                }
+
+                @Nullable
+                @Override
+                public ByteBuffer getOutputBuffer(int index) {
+                    return activeCodec.getOutputBuffer(index);
+                }
+
+                @Override
+                public void releaseOutputBuffer(int index, boolean render) {
+                    activeCodec.releaseOutputBuffer(index, render);
+                }
+            };
+            MuxerSink muxerSink = new MuxerSink() {
+                @Override
+                public int addTrack(MediaFormat outputFormat) {
+                    return activeMuxer.addTrack(outputFormat);
+                }
+
+                @Override
+                public void start() {
+                    activeMuxer.start();
+                    muxerStarted[0] = true;
+                }
+
+                @Override
+                public void writeSampleData(int targetTrack, ByteBuffer byteBuf,
+                                            MediaCodec.BufferInfo bufferInfo) {
+                    activeMuxer.writeSampleData(targetTrack, byteBuf, bufferInfo);
+                }
+            };
+
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             long frameNanos = 1_000_000_000L / FPS;
             long nextFrameAt = System.nanoTime();
@@ -838,17 +978,14 @@ public final class TimelapseExporter {
                 float heading = headings.length > frame ? headings[frame] : 0f;
                 Canvas canvas = input.lockCanvas(null);
                 if (canvas != null) {
-                    drawFrame(canvas, paint, mapSnapshot, srcRect, croppedBounds, journey, progress,
-                            height, heading, brandLineOne, brandLineTwo, distanceUnit, chrome);
+                    renderer.render(canvas, paint, frame, progress, heading);
                     input.unlockCanvasAndPost(canvas);
                 }
                 if (listener != null) {
                     if (frame == 0) {
                         // The result sheet needs a face for the video; one frame is enough.
                         Bitmap first = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888);
-                        drawFrame(new Canvas(first), paint, mapSnapshot, srcRect, croppedBounds,
-                                journey, 0f, height, heading, brandLineOne, brandLineTwo,
-                                distanceUnit, chrome);
+                        renderer.render(new Canvas(first), paint, 0, 0f, heading);
                         listener.onFirstFrame(
                                 Bitmap.createScaledBitmap(first, WIDTH / 2, height / 2, true));
                     }
@@ -858,8 +995,7 @@ public final class TimelapseExporter {
                         listener.onProgress(percent, left);
                     }
                 }
-                trackIndex = drain(codec, muxer, trackIndex, muxerStarted, info);
-                muxerStarted = muxerStarted || trackIndex >= 0;
+                trackIndex = drain(encoderSource, muxerSink, trackIndex, timeline, info, 0L);
 
                 nextFrameAt += frameNanos;
                 long sleep = nextFrameAt - System.nanoTime();
@@ -869,51 +1005,268 @@ public final class TimelapseExporter {
             }
 
             codec.signalEndOfInputStream();
-            for (int i = 0; i < 200; i++) {
-                trackIndex = drain(codec, muxer, trackIndex, muxerStarted, info);
-                muxerStarted = muxerStarted || trackIndex >= 0;
-                Thread.sleep(5L);
+            trackIndex = drainUntilEos(encoderSource, muxerSink, trackIndex, timeline, info,
+                    EOS_DRAIN_TIMEOUT_US, EOS_DRAIN_DEADLINE_NANOS);
+            timeline.finish(muxerSink, trackIndex);
+            muxer.stop();
+            muxerStopped = true;
+            if (!outFile.exists() || outFile.length() <= 0L) {
+                throw new IllegalStateException("Export produced an empty MP4 file");
             }
+            exportSucceeded = true;
         } finally {
-            try {
-                codec.stop();
-            } catch (Exception ignored) {
+            if (codec != null) {
+                try {
+                    codec.stop();
+                } catch (Exception ignored) {
+                }
+                try {
+                    codec.release();
+                } catch (Exception ignored) {
+                }
             }
-            codec.release();
-            input.release();
-            try {
-                if (muxerStarted) muxer.stop();
-            } catch (Exception ignored) {
+            if (input != null) {
+                try {
+                    input.release();
+                } catch (Exception ignored) {
+                }
             }
-            muxer.release();
+            if (muxer != null) {
+                if (muxerStarted[0] && !muxerStopped) {
+                    try {
+                        muxer.stop();
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    muxer.release();
+                } catch (Exception ignored) {
+                }
+            }
+            cleanupIncompleteOutput(outFile, exportSucceeded, muxer != null);
         }
         return outFile;
     }
 
-    /** Returns the track index once known, else the previous value. */
-    private static int drain(MediaCodec codec, MediaMuxer muxer, int trackIndex,
-                             boolean muxerStarted, MediaCodec.BufferInfo info) {
+    /** Adapter over {@link MediaCodec} output operations so draining is directly unit-testable. */
+    interface EncoderSource {
+        int dequeueOutputBuffer(MediaCodec.BufferInfo info, long timeoutUs);
+
+        MediaFormat getOutputFormat();
+
+        @Nullable
+        ByteBuffer getOutputBuffer(int index);
+
+        void releaseOutputBuffer(int index, boolean render);
+    }
+
+    /** Adapter over {@link MediaMuxer} output operations so muxing is directly unit-testable. */
+    interface MuxerSink {
+        int addTrack(MediaFormat format);
+
+        void start();
+
+        void writeSampleData(int trackIndex, ByteBuffer byteBuf, MediaCodec.BufferInfo info);
+    }
+
+    /** Exact microsecond timestamp for {@code frameIndex} on a fixed-rate timeline. */
+    static long framePtsUs(int frameIndex, int fps) {
+        if (frameIndex < 0) {
+            throw new IllegalArgumentException("Frame index must not be negative: " + frameIndex);
+        }
+        if (fps <= 0) {
+            throw new IllegalArgumentException("FPS must be positive: " + fps);
+        }
+        return Math.floorDiv((long) frameIndex * 1_000_000L, fps);
+    }
+
+    /**
+     * Tracks a single fixed-rate output timeline across all drain calls. Codec config and empty
+     * buffers are skipped by the caller; every real video frame receives {@code floor(i*1e6/fps)}
+     * while preserving encoder order, offsets, sizes, and non-EOS flags.
+     */
+    static final class FixedFrameTimeline {
+        private final int totalFrames;
+        private final int fps;
+        private int writtenFrames;
+        private boolean hasLastCodecPts;
+        private long lastCodecPtsUs;
+        private long lastWrittenPtsUs = -1L;
+        private boolean eosSeen;
+        private boolean eosWritten;
+
+        FixedFrameTimeline(int totalFrames, int fps) {
+            if (totalFrames <= 0) {
+                throw new IllegalArgumentException("Total frames must be positive: " + totalFrames);
+            }
+            if (fps <= 0) {
+                throw new IllegalArgumentException("FPS must be positive: " + fps);
+            }
+            this.totalFrames = totalFrames;
+            this.fps = fps;
+        }
+
+        int totalFrames() {
+            return totalFrames;
+        }
+
+        int writtenFrames() {
+            return writtenFrames;
+        }
+
+        boolean eosSeen() {
+            return eosSeen;
+        }
+
+        long endPtsUs() {
+            return framePtsUs(totalFrames, fps);
+        }
+
+        void markEosSeen() {
+            eosSeen = true;
+        }
+
+        MediaCodec.BufferInfo nextSampleInfo(MediaCodec.BufferInfo codecInfo) {
+            if (codecInfo == null) {
+                throw new IllegalArgumentException("BufferInfo must not be null");
+            }
+            if ((codecInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                throw new IllegalArgumentException(
+                        "Codec config buffer must not be assigned a frame timestamp");
+            }
+            if ((codecInfo.flags & MediaCodec.BUFFER_FLAG_PARTIAL_FRAME) != 0) {
+                throw new IllegalStateException("Unsupported partial encoded frame buffer");
+            }
+            if (codecInfo.offset < 0 || codecInfo.size <= 0) {
+                throw new IllegalArgumentException("Invalid encoded frame bounds: offset="
+                        + codecInfo.offset + ", size=" + codecInfo.size);
+            }
+            if (eosWritten) {
+                throw new IllegalStateException("Video sample received after EOS was written");
+            }
+            if (writtenFrames >= totalFrames) {
+                throw new IllegalStateException(
+                        "Unexpected extra encoded frame: expected " + totalFrames + " frames");
+            }
+            long codecPtsUs = codecInfo.presentationTimeUs;
+            if (hasLastCodecPts && codecPtsUs < lastCodecPtsUs) {
+                throw new IllegalStateException("Unexpected out-of-order encoded frame PTS: "
+                        + codecPtsUs + " < " + lastCodecPtsUs);
+            }
+            hasLastCodecPts = true;
+            lastCodecPtsUs = codecPtsUs;
+
+            long ptsUs = framePtsUs(writtenFrames, fps);
+            int flags = codecInfo.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM;
+            MediaCodec.BufferInfo sampleInfo = new MediaCodec.BufferInfo();
+            sampleInfo.set(codecInfo.offset, codecInfo.size, ptsUs, flags);
+            lastWrittenPtsUs = ptsUs;
+            writtenFrames++;
+            return sampleInfo;
+        }
+
+        void finish(MuxerSink muxer, int trackIndex) {
+            if (trackIndex < 0) {
+                throw new IllegalStateException("No video track was added before end of export");
+            }
+            if (!eosSeen) {
+                throw new IllegalStateException("Encoder end-of-stream was not received");
+            }
+            if (writtenFrames != totalFrames) {
+                throw new IllegalStateException("Encoded frame count mismatch: wrote "
+                        + writtenFrames + ", expected " + totalFrames);
+            }
+            if (eosWritten) {
+                return;
+            }
+            long endPtsUs = endPtsUs();
+            if (lastWrittenPtsUs >= endPtsUs) {
+                throw new IllegalStateException("EOS timestamp " + endPtsUs
+                        + " must exceed last frame timestamp " + lastWrittenPtsUs);
+            }
+            MediaCodec.BufferInfo eosInfo = new MediaCodec.BufferInfo();
+            eosInfo.set(0, 0, endPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+            muxer.writeSampleData(trackIndex, ByteBuffer.allocateDirect(0), eosInfo);
+            eosWritten = true;
+        }
+    }
+
+    /** Drains available encoder buffers until retry-later or EOS. Returns the track index. */
+    static int drain(EncoderSource codec, MuxerSink muxer, int trackIndex,
+                     FixedFrameTimeline timeline, MediaCodec.BufferInfo info, long timeoutUs) {
         int returned = trackIndex;
+        long waitUs = timeoutUs;
         while (true) {
-            int status = codec.dequeueOutputBuffer(info, 0);
+            int status = codec.dequeueOutputBuffer(info, waitUs);
+            waitUs = 0L;
             if (status == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 return returned;
             } else if (status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                returned = muxer.addTrack(codec.getOutputFormat());
-                if (!muxerStarted) muxer.start();
-            } else if (status >= 0) {
-                ByteBuffer buffer = codec.getOutputBuffer(status);
-                boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
-                if (buffer != null && info.size > 0 && !config && returned >= 0) {
-                    buffer.position(info.offset);
-                    buffer.limit(info.offset + info.size);
-                    muxer.writeSampleData(returned, buffer, info);
+                if (returned >= 0) {
+                    throw new IllegalStateException("Encoder output format changed more than once");
                 }
-                codec.releaseOutputBuffer(status, false);
-                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                int addedTrack = muxer.addTrack(codec.getOutputFormat());
+                if (addedTrack < 0) {
+                    throw new IllegalStateException(
+                            "Muxer returned invalid track index: " + addedTrack);
+                }
+                muxer.start();
+                returned = addedTrack;
+            } else if (status >= 0) {
+                boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+                try {
+                    if (info.size < 0) {
+                        throw new IllegalStateException(
+                                "Encoder returned negative buffer size: " + info.size);
+                    }
+                    if (!config && info.size > 0) {
+                        if (returned < 0) {
+                            throw new IllegalStateException(
+                                    "Encoder output sample before output format was set");
+                        }
+                        ByteBuffer buffer = codec.getOutputBuffer(status);
+                        if (buffer == null) {
+                            throw new IllegalStateException(
+                                    "Encoder returned null output buffer for non-empty frame");
+                        }
+                        MediaCodec.BufferInfo sampleInfo = timeline.nextSampleInfo(info);
+                        buffer.position(sampleInfo.offset);
+                        buffer.limit(sampleInfo.offset + sampleInfo.size);
+                        muxer.writeSampleData(returned, buffer, sampleInfo);
+                    }
+                } finally {
+                    codec.releaseOutputBuffer(status, false);
+                }
+                if (eos) {
+                    timeline.markEosSeen();
                     return returned;
                 }
             }
+        }
+    }
+
+    /** Drains encoder output until EOS is seen or {@code deadlineNanos} expires. */
+    static int drainUntilEos(EncoderSource codec, MuxerSink muxer, int trackIndex,
+                             FixedFrameTimeline timeline, MediaCodec.BufferInfo info,
+                             long timeoutUs, long deadlineNanos) {
+        long deadline = System.nanoTime() + Math.max(0L, deadlineNanos);
+        int returned = trackIndex;
+        while (!timeline.eosSeen()) {
+            returned = drain(codec, muxer, returned, timeline, info, timeoutUs);
+            if (!timeline.eosSeen() && System.nanoTime() >= deadline) {
+                throw new IllegalStateException("Timed out waiting for encoder end-of-stream after "
+                        + timeline.writtenFrames() + "/" + timeline.totalFrames() + " frames");
+            }
+        }
+        return returned;
+    }
+
+    static void cleanupIncompleteOutput(@Nullable File outFile, boolean exportSucceeded,
+                                        boolean muxerCreated) {
+        if (!exportSucceeded && muxerCreated && outFile != null && outFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
         }
     }
 
@@ -936,8 +1289,8 @@ public final class TimelapseExporter {
                     new android.graphics.Rect(0, 0, WIDTH, height), paint);
         }
 
-        drawGhostRoute(canvas, paint, journey, viewBounds, height, scale);
-        drawTravelledTrail(canvas, paint, journey, momentSec, progress, viewBounds, height, scale);
+        drawTravelledTrail(canvas, paint, journey, momentSec, progress, viewBounds, height, scale,
+                false);
 
         // Parked stops: where a previous trip ended and the car sat until the next one began.
         for (double[] stop : journey.parkedStopsAt(momentSec)) {
@@ -951,72 +1304,172 @@ public final class TimelapseExporter {
 
         // Car marker and heading cone, then the pins, so the destination disc is never hidden by
         // the car parked on it at the end of the drive.
-        double[] position = carPosition;
-        if (position != null) {
-            float[] at = project(position[0], position[1], viewBounds, WIDTH, height);
+        drawCarMarker(canvas, paint, carPosition, viewBounds, height, scale, headingDeg, false);
 
-            // Heading cone: the same smoothed heading the live preview uses, so the car never snaps
-            // back to north on a frame where the fix happens to be stationary.
-            float coneTip = Math.max(28f, 70f * scale);
-            float coneBase = Math.max(12f, 26f * scale);
-            Path cone = new Path();
-            cone.moveTo(coneTip, 0f);
-            cone.lineTo(0f, -coneBase / 2f);
-            cone.lineTo(0f, coneBase / 2f);
-            cone.close();
-            canvas.save();
-            canvas.translate(at[0], at[1]);
-            // 0° heading points up on screen, and the cone's tip points along +x.
-            canvas.rotate(headingDeg - 90f);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x7A1E8E63);
-            canvas.drawPath(cone, paint);
-            canvas.restore();
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x661E8E63);
-            canvas.drawCircle(at[0], at[1], Math.max(16f, 46f * scale), paint);
-            paint.setColor(Color.WHITE);
-            canvas.drawCircle(at[0], at[1], Math.max(10f, 30f * scale), paint);
-            paint.setColor(0xFF1E8E63);
-            canvas.drawCircle(at[0], at[1], Math.max(7f, 22f * scale), paint);
-        }
-
-        drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress);
+        drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress, false);
 
         drawEndCard(canvas, paint, journey, momentSec, progress, distanceUnit,
                 brandLineOne, brandLineTwo, chrome);
     }
 
     /**
-     * The whole route, dashed and faint, one polyline per leg so a parked break is never bridged.
-     * The travelled trail is drawn on top, so a driven section is fully covered.
+     * Draws one north-up Follow car frame by cropping the validated atlas/patch at sub-pixel
+     * precision so the car remains anchored at {@code (0.5 * W, 0.43 * H)}, overlays stay aligned,
+     * licensed map attribution stays visible, and the HUD card does not move or change.
      */
-    private static void drawGhostRoute(Canvas canvas, Paint paint, RoutedJourney journey,
-                                       double[] bounds, int height, float scale) {
-        List<List<RoutedJourney.Vertex>> legs = ghostRoute(journey);
-        if (legs.isEmpty()) return;
+    static void drawFollowFrame(Canvas canvas, Paint paint,
+                                FollowCamera.CapturedPatch patch,
+                                FollowCamera.Viewport viewport,
+                                RoutedJourney journey, float progress, int height,
+                                float headingDeg, @Nullable String brandLineOne,
+                                @Nullable String brandLineTwo, String distanceUnit,
+                                ChromeLayout chrome, @Nullable String attribution) {
+        drawFollowFrame(canvas, paint, patch, null, viewport, 0d, journey, progress, height,
+                headingDeg, brandLineOne, brandLineTwo, distanceUnit, chrome, attribution);
+    }
 
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setPathEffect(new DashPathEffect(new float[]{
-                Math.max(8f, 16f * scale), Math.max(7f, 14f * scale)}, 0f));
-        paint.setColor(GHOST_ROUTE_COLOR);
-        paint.setStrokeWidth(Math.max(4.5f, 12.5f * scale));
+    /**
+     * Draws one north-up Follow car frame, optionally transitioning smoothly from the crisp
+     * near-destination Follow patch onto a geographically aligned wide ending atlas using the
+     * exact shared {@code viewport.bounds} transform for map, car, pins, stops, and trail.
+     */
+    static void drawFollowFrame(Canvas canvas, Paint paint,
+                                FollowCamera.CapturedPatch patch,
+                                @Nullable FollowCamera.CapturedPatch endingPatch,
+                                FollowCamera.Viewport viewport,
+                                double endingRaw,
+                                RoutedJourney journey, float progress, int height,
+                                float headingDeg, @Nullable String brandLineOne,
+                                @Nullable String brandLineTwo, String distanceUnit,
+                                ChromeLayout chrome, @Nullable String attribution) {
+        canvas.drawColor(0xFFF4F6F5);
+        double momentSec = journey.timestampAtPlaybackProgress(progress);
+        double[] viewBounds = viewport.bounds;
+        float scale = zoomScaleForBounds(viewBounds);
 
-        for (List<RoutedJourney.Vertex> leg : legs) {
-            if (leg.size() < 2) continue;
-            Path path = new Path();
-            float[] first = project(leg.get(0).lat, leg.get(0).lng, bounds, WIDTH, height);
-            path.moveTo(first[0], first[1]);
-            for (int i = 1; i < leg.size(); i++) {
-                float[] to = project(leg.get(i).lat, leg.get(i).lng, bounds, WIDTH, height);
-                path.lineTo(to[0], to[1]);
+        android.graphics.RectF dst = new android.graphics.RectF(0f, 0f, WIDTH, height);
+        if (endingPatch != null && endingRaw > 0d) {
+            drawAlignedPatch(canvas, paint, endingPatch, viewBounds, dst, 255);
+            float detailAlpha = FollowCamera.endingDetailBlendAlpha(patch, viewBounds, endingRaw);
+            int alphaByte = Math.round(detailAlpha * 255f);
+            if (alphaByte > 0) {
+                drawAlignedPatch(canvas, paint, patch, viewBounds, dst, alphaByte);
             }
-            canvas.drawPath(path, paint);
+        } else {
+            drawAlignedPatch(canvas, paint, patch, viewBounds, dst, 255);
         }
-        paint.setPathEffect(null);
+
+        drawTravelledTrail(canvas, paint, journey, momentSec, progress, viewBounds, height, scale,
+                true);
+
+        for (double[] stop : journey.parkedStopsAt(momentSec)) {
+            float[] at = projectPoint(stop[0], stop[1], viewBounds, WIDTH, height, true);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            canvas.drawCircle(at[0], at[1], Math.max(7f, 12f * scale), paint);
+            paint.setColor(0xCC2E3D37);
+            canvas.drawCircle(at[0], at[1], Math.max(4f, 7f * scale), paint);
+        }
+
+        drawCarMarker(canvas, paint, journey.positionAt(momentSec), viewBounds, height, scale,
+                headingDeg, true);
+        drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress, true);
+        drawFollowAttribution(canvas, paint, chrome, attribution);
+        drawEndCard(canvas, paint, journey, momentSec, progress, distanceUnit,
+                brandLineOne, brandLineTwo, chrome);
+    }
+
+    private static void drawAlignedPatch(Canvas canvas, Paint paint,
+                                         @Nullable FollowCamera.CapturedPatch patch,
+                                         double[] viewBounds, android.graphics.RectF dst,
+                                         int alpha) {
+        if (patch == null || patch.bitmap == null || patch.bitmap.isRecycled() || alpha <= 0) {
+            return;
+        }
+        android.graphics.RectF src = FollowCamera.cropRectForViewport(
+                patch.measuredBounds, patch.bitmap.getWidth(), patch.bitmap.getHeight(),
+                viewBounds);
+        android.graphics.Matrix matrix = new android.graphics.Matrix();
+        matrix.setRectToRect(src, dst, android.graphics.Matrix.ScaleToFit.FILL);
+        boolean prevFilter = paint.isFilterBitmap();
+        int prevAlpha = paint.getAlpha();
+        paint.setFilterBitmap(true);
+        paint.setAlpha(alpha);
+        canvas.drawBitmap(patch.bitmap, matrix, paint);
+        paint.setAlpha(prevAlpha);
+        paint.setFilterBitmap(prevFilter);
+    }
+
+    private static float[] projectPoint(double lat, double lng, double[] bounds, int width,
+                                        int height, boolean unwrap) {
+        return unwrap
+                ? FollowCamera.project(lat, lng, bounds, width, height)
+                : project(lat, lng, bounds, width, height);
+    }
+
+    private static void drawCarMarker(Canvas canvas, Paint paint, @Nullable double[] position,
+                                      double[] viewBounds, int height, float scale,
+                                      float headingDeg, boolean unwrap) {
+        if (position == null) return;
+        float[] at = projectPoint(position[0], position[1], viewBounds, WIDTH, height, unwrap);
+
+        float coneTip = Math.max(28f, 70f * scale);
+        float coneBase = Math.max(12f, 26f * scale);
+        Path cone = new Path();
+        cone.moveTo(coneTip, 0f);
+        cone.lineTo(0f, -coneBase / 2f);
+        cone.lineTo(0f, coneBase / 2f);
+        cone.close();
+        canvas.save();
+        canvas.translate(at[0], at[1]);
+        // 0° heading points up on screen, and the cone's tip points along +x.
+        canvas.rotate(headingDeg - 90f);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x7A1E8E63);
+        canvas.drawPath(cone, paint);
+        canvas.restore();
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x661E8E63);
+        canvas.drawCircle(at[0], at[1], Math.max(16f, 46f * scale), paint);
+        paint.setColor(Color.WHITE);
+        canvas.drawCircle(at[0], at[1], Math.max(10f, 30f * scale), paint);
+        paint.setColor(0xFF1E8E63);
+        canvas.drawCircle(at[0], at[1], Math.max(7f, 22f * scale), paint);
+    }
+
+    /** Bounds of the subtle licensed map attribution pill drawn above the HUD in Follow exports. */
+    static android.graphics.RectF followAttributionRect(ChromeLayout chrome) {
+        float s = chrome.scale;
+        float pillH = 26f * s;
+        float pillW = Math.min(chrome.bottomCard.width(), 370f * s);
+        float right = chrome.bottomCard.right;
+        float bottom = chrome.bottomCard.top - 8f * s;
+        return new android.graphics.RectF(right - pillW, bottom - pillH, right, bottom);
+    }
+
+    private static void drawFollowAttribution(Canvas canvas, Paint paint, ChromeLayout chrome,
+                                              @Nullable String attribution) {
+        if (attribution == null || attribution.trim().isEmpty()) return;
+        float s = chrome.scale;
+        float textSize = 13f * s;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setFakeBoldText(false);
+        paint.setTextSize(textSize);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        android.graphics.RectF bounds = followAttributionRect(chrome);
+        float measured = paint.measureText(attribution);
+        float padX = 10f * s;
+        float pillLeft = Math.max(chrome.bottomCard.left, bounds.right - measured - padX * 2f);
+        android.graphics.RectF pill = new android.graphics.RectF(
+                pillLeft, bounds.top, bounds.right, bounds.bottom);
+        paint.setColor(0xD9FFFFFF);
+        canvas.drawRoundRect(pill, 13f * s, 13f * s, paint);
+        paint.setColor(0xFF333E39);
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        float baseline = pill.centerY() - (fm.ascent + fm.descent) * 0.5f;
+        canvas.drawText(attribution, pill.right - padX, baseline, paint);
+        paint.setTextAlign(Paint.Align.LEFT);
     }
 
     /**
@@ -1026,7 +1479,7 @@ public final class TimelapseExporter {
      */
     private static void drawTravelledTrail(Canvas canvas, Paint paint, RoutedJourney journey,
                                            double momentSec, float progress, double[] bounds,
-                                           int height, float scale) {
+                                           int height, float scale, boolean unwrap) {
         if (journey == null || journey.isEmpty()) return;
         List<RoutedJourney.TrailLeg> trailLegs = journey.partialTrailLegsAt(momentSec);
         int currentTripIndex = trailLegs.isEmpty()
@@ -1050,8 +1503,8 @@ public final class TimelapseExporter {
             for (int i = 1; i < count; i++) {
                 RoutedJourney.Vertex a = leg.vertices.get(i - 1);
                 RoutedJourney.Vertex b = leg.vertices.get(i);
-                float[] from = project(a.lat, a.lng, bounds, WIDTH, height);
-                float[] to = project(b.lat, b.lng, bounds, WIDTH, height);
+                float[] from = projectPoint(a.lat, a.lng, bounds, WIDTH, height, unwrap);
+                float[] to = projectPoint(b.lat, b.lng, bounds, WIDTH, height, unwrap);
 
                 int bucket = fadeBucket(leg, i, currentTripIndex, progress);
                 int color = trailSpeedColor(trailSegmentSpeedKmh(journey, leg, i)) & 0xFFFFFF;
@@ -1228,10 +1681,11 @@ public final class TimelapseExporter {
 
     /** Start disc + destination disc, so the video reads even before the car has moved. */
     private static void drawEndpoints(Canvas canvas, Paint paint, RoutedJourney journey,
-                                      double[] bounds, int height, float scale, float progress) {
+                                      double[] bounds, int height, float scale, float progress,
+                                      boolean unwrap) {
         double[] start = journey.startPoint();
         if (start != null) {
-            float[] at = project(start[0], start[1], bounds, WIDTH, height);
+            float[] at = projectPoint(start[0], start[1], bounds, WIDTH, height, unwrap);
             float outer = endpointRadius(scale);
             float halo = Math.max(24f, 40f * scale);
             float inner = Math.max(8f, 14f * scale);
@@ -1246,7 +1700,7 @@ public final class TimelapseExporter {
 
         double[] end = journey.endPoint();
         if (end != null) {
-            float[] at = project(end[0], end[1], bounds, WIDTH, height);
+            float[] at = projectPoint(end[0], end[1], bounds, WIDTH, height, unwrap);
             float outer = endpointRadius(scale);
             float halo = Math.max(24f, 40f * scale);
             float inner = Math.max(8f, 14f * scale);

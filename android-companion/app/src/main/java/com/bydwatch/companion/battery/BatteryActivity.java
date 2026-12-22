@@ -40,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -78,6 +79,7 @@ public final class BatteryActivity extends AppCompatActivity {
     private long rangeSeconds = 24 * HOUR;
     private String rangeKey = RANGE_24H;
     private boolean allRange;
+    private float ratedCapacityKwh;
     private List<BatteryPoint> points = new ArrayList<>();
     private List<BatteryStats.ChargeSession> sessions = new ArrayList<>();
 
@@ -176,6 +178,7 @@ public final class BatteryActivity extends AppCompatActivity {
         points = store != null ? store.batteryPoints(vin, since, now) : new ArrayList<>();
 
         float capacity = configStore != null ? configStore.getBatteryCapacityKwh() : 0f;
+        ratedCapacityKwh = capacity;
         float acTariff = configStore != null
                 ? configStore.getAcTariffPerKwh() : ConfigStore.DEFAULT_AC_TARIFF_PER_KWH;
         float dcTariff = configStore != null
@@ -365,6 +368,7 @@ public final class BatteryActivity extends AppCompatActivity {
         TextView title = row.findViewById(R.id.tvSessionTitle);
         TextView sub = row.findViewById(R.id.tvSessionSub);
         TextView soc = row.findViewById(R.id.tvSessionSoc);
+        TextView meta = row.findViewById(R.id.tvSessionMeta);
         TextView delta = row.findViewById(R.id.tvSessionDelta);
         TextView kwh = row.findViewById(R.id.tvSessionKwh);
         TextView cost = row.findViewById(R.id.tvSessionCost);
@@ -385,6 +389,10 @@ public final class BatteryActivity extends AppCompatActivity {
             kwh.setText(getString(R.string.battery_session_kwh_fmt, formatOne(session.kwh)));
             cost.setVisibility(View.VISIBLE);
             cost.setText(formatRupiah(session.costRp));
+            if (meta != null) {
+                meta.setVisibility(View.GONE);
+                meta.setText("");
+            }
 
             int accent = ContextCompat.getColor(this, R.color.accent_emerald);
             icon.setImageResource(R.drawable.ic_slot_bolt);
@@ -402,9 +410,23 @@ public final class BatteryActivity extends AppCompatActivity {
             soc.setText(getString(R.string.battery_row_soc_fmt,
                     session.startSoc, session.endSoc));
             delta.setText(getString(R.string.battery_discharge_soc_fmt, session.socDrop));
-            kwh.setText(getString(R.string.battery_discharge_kwh_fmt, formatOne(session.kwh)));
+            if (ratedCapacityKwh > 0f && session.kwh > 0.0) {
+                kwh.setText(getString(R.string.battery_discharge_kwh_fmt, formatOne(session.kwh)));
+            } else {
+                kwh.setText(R.string.battery_no_value);
+            }
             cost.setVisibility(View.GONE);
             cost.setText("");
+            if (meta != null) {
+                String metaText = formatDischargeRowMeta(session);
+                if (metaText != null) {
+                    meta.setText(metaText);
+                    meta.setVisibility(View.VISIBLE);
+                } else {
+                    meta.setVisibility(View.GONE);
+                    meta.setText("");
+                }
+            }
 
             int amber = ContextCompat.getColor(this, R.color.accent_amber);
             icon.setImageResource(R.drawable.ic_trending_down);
@@ -413,9 +435,9 @@ public final class BatteryActivity extends AppCompatActivity {
                     ContextCompat.getColor(this, R.color.accent_amber_bg)));
             delta.setTextColor(amber);
             kwh.setTextColor(amber);
-            row.setClickable(false);
-            row.setFocusable(false);
-            row.setOnClickListener(null);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> showDischargeDialog(session));
         }
     }
 
@@ -453,13 +475,7 @@ public final class BatteryActivity extends AppCompatActivity {
         title.setText(session.dc ? R.string.battery_dc_fast : R.string.battery_ac_charge);
         sub.setText(formatSessionSub(session));
 
-        List<BatteryPoint> sessionPoints = new ArrayList<>();
-        for (BatteryPoint point : points) {
-            if (point != null && point.ts >= session.startTs && point.ts <= session.endTs) {
-                sessionPoints.add(point);
-            }
-        }
-        dialogChart.setData(sessionPoints, Collections.emptyList());
+        dialogChart.setData(pointsInRange(session.startTs, session.endTs), Collections.emptyList());
 
         chips.removeAllViews();
         String duration = formatDuration(session.durationMin);
@@ -481,6 +497,83 @@ public final class BatteryActivity extends AppCompatActivity {
                 .setView(view)
                 .setPositiveButton(R.string.btn_done, null)
                 .show();
+    }
+
+    private String formatDischargeSub(BatteryStats.DischargeSession session) {
+        Locale locale = Locale.getDefault();
+        Calendar start = Calendar.getInstance(locale);
+        start.setTimeInMillis(session.startTs * 1000L);
+        Calendar end = Calendar.getInstance(locale);
+        end.setTimeInMillis(session.endTs * 1000L);
+        SimpleDateFormat dayFormat = new SimpleDateFormat("EEE", locale);
+        SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", locale);
+        String startDay = dayFormat.format(start.getTime());
+        String endDay = dayFormat.format(end.getTime());
+        String startTime = timeFormat.format(start.getTime());
+        String endTime = timeFormat.format(end.getTime());
+        if (start.get(Calendar.YEAR) == end.get(Calendar.YEAR)
+                && start.get(Calendar.DAY_OF_YEAR) == end.get(Calendar.DAY_OF_YEAR)) {
+            return getString(R.string.battery_session_time_fmt, startDay, startTime, endTime,
+                    session.startSoc, session.endSoc);
+        }
+        return getString(R.string.battery_session_time_cross_fmt, startDay, startTime,
+                endDay, endTime, session.startSoc, session.endSoc);
+    }
+
+    private String formatDischargeRowMeta(BatteryStats.DischargeSession session) {
+        if (session.distanceKm == null) {
+            return null;
+        }
+        String distanceText = getString(R.string.battery_discharge_distance_fmt, session.distanceKm);
+        if (ratedCapacityKwh > 0f && session.estimatedKwhPer100Km != null) {
+            String estText = getString(R.string.battery_discharge_consumption_est_fmt,
+                    formatOne(session.estimatedKwhPer100Km));
+            return getString(R.string.battery_discharge_row_metrics_fmt, distanceText, estText);
+        }
+        return distanceText;
+    }
+
+    private void showDischargeDialog(BatteryStats.DischargeSession session) {
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_battery_session, null);
+        TextView title = view.findViewById(R.id.tvSessionDialogTitle);
+        TextView sub = view.findViewById(R.id.tvSessionDialogSub);
+        SocChartView dialogChart = view.findViewById(R.id.dialogSocChart);
+        ChipGroup chips = view.findViewById(R.id.chipGroupSession);
+
+        title.setText(R.string.battery_discharge);
+        sub.setText(formatDischargeSub(session));
+        dialogChart.setData(pointsInRange(session.startTs, session.endTs), Collections.emptyList());
+
+        chips.removeAllViews();
+        addChip(chips, formatDuration(session.durationMin));
+        addChip(chips, getString(R.string.battery_discharge_soc_fmt, session.socDrop));
+        if (ratedCapacityKwh > 0f && session.kwh > 0.0) {
+            addChip(chips, getString(R.string.battery_discharge_kwh_fmt, formatOne(session.kwh)));
+        } else {
+            addChip(chips, getString(R.string.battery_chip_energy_set_capacity));
+        }
+        if (session.distanceKm != null) {
+            addChip(chips, getString(R.string.battery_discharge_distance_fmt, session.distanceKm));
+        }
+        if (ratedCapacityKwh > 0f && session.estimatedKwhPer100Km != null) {
+            addChip(chips, getString(R.string.battery_discharge_consumption_est_fmt,
+                    formatOne(session.estimatedKwhPer100Km)));
+        }
+
+        new AlertDialog.Builder(this)
+                .setView(view)
+                .setPositiveButton(R.string.btn_done, null)
+                .show();
+    }
+
+    private List<BatteryPoint> pointsInRange(long startTs, long endTs) {
+        List<BatteryPoint> sessionPoints = new ArrayList<>();
+        for (BatteryPoint point : points) {
+            if (point != null && point.ts >= startTs && point.ts <= endTs) {
+                sessionPoints.add(point);
+            }
+        }
+        return sessionPoints;
     }
 
     private void addChip(ChipGroup group, String text) {

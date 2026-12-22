@@ -3,14 +3,18 @@ package com.bydwatch.companion.lab;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** Persisted settings for the Overdrive WebView and its Advanced screen. */
+/**
+ * Global presentation preferences for OverDrive UI.
+ *
+ * <p>Per-vehicle endpoints, device bindings, access codes, and JWTs live strictly in
+ * {@link OverdriveSession} (encrypted and VIN-keyed). Legacy singleton keys in {@code car_web}
+ * are kept readable only through {@link OverdriveLegacy} for explicit owner-confirmed import.
+ */
 public final class CarWebPrefs {
 
     private static final String PREFS = "car_web";
     private static final String KEY_SHOW = "show_overdrive_entry";
     private static final String KEY_HIDE_URL = "hide_url_bar";
-    private static final String KEY_BASE = "car_base_url";
-    private static final String KEY_PAGE = "default_page";
     // Kept as the old key name so an existing toggle survives the rename.
     private static final String KEY_CONTROLS = "overdrive_shortcuts_enabled";
     private static final String KEY_CONTROLS_VISIBILITY = "overdrive_controls_visibility";
@@ -36,35 +40,6 @@ public final class CarWebPrefs {
 
     public static void setHideUrlBar(Context context, boolean hide) {
         prefs(context).edit().putBoolean(KEY_HIDE_URL, hide).apply();
-    }
-
-    public static String baseUrl(Context context) {
-        // Native Overdrive calls (login, status, controls) need the server root only.
-        return CarWebUrl.origin(prefs(context).getString(KEY_BASE, ""));
-    }
-
-    /** The address exactly as entered, for the WebView entry point. */
-    public static String entryUrl(Context context) {
-        return CarWebUrl.normalize(prefs(context).getString(KEY_BASE, ""));
-    }
-
-    public static void setBaseUrl(Context context, String url) {
-        String previous = baseUrl(context);
-        String normalized = CarWebUrl.normalize(url);
-        prefs(context).edit().putString(KEY_BASE, normalized).apply();
-        String next = CarWebUrl.origin(normalized);
-        if (!previous.isEmpty() && !previous.equalsIgnoreCase(next)) {
-            // The session was minted for the old host; never carry it to a new one.
-            OverdriveSession.clear(context);
-        }
-    }
-
-    public static String defaultPage(Context context) {
-        return prefs(context).getString(KEY_PAGE, "/vehicle-control.html");
-    }
-
-    public static void setDefaultPage(Context context, String page) {
-        prefs(context).edit().putString(KEY_PAGE, page != null ? page : "/vehicle-control.html").apply();
     }
 
     public static boolean overdriveControlsEnabled(Context context) {
@@ -106,12 +81,11 @@ public final class CarWebPrefs {
         prefs(context).edit()
                 .remove(KEY_SHOW)
                 .remove(KEY_HIDE_URL)
-                .remove(KEY_BASE)
-                .remove(KEY_PAGE)
                 .remove(KEY_CONTROLS)
                 .remove(KEY_CONTROLS_VISIBILITY)
                 .apply();
-        OverdriveSession.clear(context);
+        OverdriveLegacy.clearLegacy(context, null);
+        OverdriveSession.clearAll(context);
     }
 
     private static SharedPreferences prefs(Context context) {

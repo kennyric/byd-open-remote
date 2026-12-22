@@ -62,6 +62,7 @@ public class AdvancedEntryTest {
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         NavigationView nav = activity.findViewById(R.id.navView);
+        nav.getMenu().performIdentifierAction(R.id.nav_more, 0);
         MenuItem item = nav.getMenu().findItem(R.id.nav_car_web);
         assertNotNull(item);
         assertTrue(item.isVisible());
@@ -81,7 +82,10 @@ public class AdvancedEntryTest {
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         NavigationView nav = activity.findViewById(R.id.navView);
 
+        nav.getMenu().performIdentifierAction(R.id.nav_settings, 0);
         assertTrue(nav.getMenu().findItem(R.id.nav_advanced).isVisible());
+
+        activity.setMoreExpanded(true);
         assertFalse(nav.getMenu().findItem(R.id.nav_car_web).isVisible());
     }
 
@@ -91,6 +95,7 @@ public class AdvancedEntryTest {
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         NavigationView nav = activity.findViewById(R.id.navView);
+        nav.getMenu().performIdentifierAction(R.id.nav_more, 0);
 
         assertTrue(nav.getMenu().findItem(R.id.nav_car_web).isVisible());
     }

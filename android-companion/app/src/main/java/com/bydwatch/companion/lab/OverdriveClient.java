@@ -74,6 +74,45 @@ public final class OverdriveClient {
             .followSslRedirects(false)
             .build();
 
+    /**
+     * Mutating requests must never be retried automatically on connection/route failures or
+     * transient 408/503 responses. All other networking defaults match {@link #CLIENT}.
+     */
+    private static final OkHttpClient MUTATING_CLIENT = CLIENT.newBuilder()
+            .retryOnConnectionFailure(false)
+            .build();
+
+    static OkHttpClient clientForMethod(String method) {
+        return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)
+                ? CLIENT : MUTATING_CLIENT;
+    }
+
+    static RequestBody nonReplayableJsonBody(String body) {
+        final byte[] bytes = (body != null ? body : "{}")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return new RequestBody() {
+            @Override
+            public MediaType contentType() {
+                return JSON;
+            }
+
+            @Override
+            public long contentLength() {
+                return bytes.length;
+            }
+
+            @Override
+            public boolean isOneShot() {
+                return true;
+            }
+
+            @Override
+            public void writeTo(okio.BufferedSink sink) throws IOException {
+                sink.write(bytes);
+            }
+        };
+    }
+
     /** Upper bound for a car response; the real payloads are a few KB. */
     private static final int MAX_BODY_BYTES = 256 * 1024;
 
@@ -82,12 +121,13 @@ public final class OverdriveClient {
         if (jwt != null && !jwt.isEmpty()) {
             builder.header("Authorization", "Bearer " + jwt);
         }
-        if ("POST".equals(method)) {
-            builder.post(RequestBody.create(body != null ? body : "{}", JSON));
+        if ("POST".equalsIgnoreCase(method)) {
+            builder.post(nonReplayableJsonBody(body));
         } else {
             builder.get();
         }
-        try (okhttp3.Response response = CLIENT.newCall(builder.build()).execute()) {
+        OkHttpClient client = clientForMethod(method);
+        try (okhttp3.Response response = client.newCall(builder.build()).execute()) {
             return new Response(response.code(), readBody(response.body()));
         }
     };
@@ -253,8 +293,15 @@ public final class OverdriveClient {
     public static Outcome<OverdriveApi.Schedule> setSchedule(
             String base, String jwt, String start, String end,
             OverdriveApi.Repeat repeat, boolean enabled) {
+        return setSchedule(base, jwt, start, end, OverdriveApi.chargeWayFor(repeat), enabled);
+    }
+
+    /** Writes a schedule while preserving arbitrary raw {@code chargeWay} values verbatim. */
+    public static Outcome<OverdriveApi.Schedule> setSchedule(
+            String base, String jwt, String start, String end,
+            String chargeWay, boolean enabled) {
         Outcome<Response> raw = call("POST", OverdriveApi.scheduleUrl(base), jwt,
-                OverdriveApi.scheduleBodyJson(start, end, repeat, enabled));
+                OverdriveApi.scheduleBodyJson(start, end, chargeWay, enabled));
         return interpretSchedule(raw, "The car did not accept that schedule");
     }
 

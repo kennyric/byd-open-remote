@@ -27,17 +27,57 @@ public class JourneyTimelineSocTest {
         assertEquals(3, timeline.size());
         assertEquals(Integer.valueOf(37), timeline.get(0).soc);
         assertNotEquals(Integer.valueOf(52), timeline.get(0).soc);
+        assertEquals(Integer.valueOf(52), timeline.get(1).soc);
         assertEquals(Integer.valueOf(52), timeline.get(2).soc);
     }
 
     @Test
-    public void stayClosingPointMatchesArrivalSoc() {
+    public void departurePointUsesFinalObservedSocNotArrivalSoc() {
         JourneyTimeline timeline = timeline(
                 new Ping(1_000L, 9_000L, 0d, 0d, null, 5, 52, 37),
                 new Ping(9_100L, 9_100L, 0d, 0.01d, null, 1, 52, 52));
 
         assertEquals(Integer.valueOf(37), timeline.get(0).soc);
-        assertEquals(timeline.get(0).soc, timeline.get(1).soc);
+        assertEquals(Integer.valueOf(52), timeline.get(1).soc);
+    }
+
+    @Test
+    public void overnightChargeDepartureAndFirstMovingLegStayAt100() {
+        JourneyTimeline timeline = timeline(
+                new Ping(1_000L, 50_000L, 0d, 0d, null, 5, 100, 55),
+                new Ping(50_180L, 50_180L, 0.01d, 0d, null, 1, 100, 100));
+
+        assertEquals(3, timeline.size());
+        assertEquals(2, timeline.legCount());
+        assertEquals(Integer.valueOf(55), timeline.get(0).soc);
+        assertEquals(Integer.valueOf(100), timeline.get(1).soc);
+        assertEquals(Integer.valueOf(100), timeline.get(2).soc);
+
+        RoutedJourney journey = RoutedJourney.of(timeline, null);
+        assertEquals(Integer.valueOf(100), journey.socAt(50_000L));
+        assertEquals(Integer.valueOf(100), journey.socAt(50_090L));
+    }
+
+    @Test
+    public void unknownFinalSocLeavesDepartureUnknownButKeepsArrival() {
+        JourneyTimeline timeline = timeline(
+                new Ping(1_000L, 9_000L, 0d, 0d, null, 5, 0, 55),
+                new Ping(9_100L, 9_100L, 0d, 0.01d, null, 1, 0, 0));
+
+        assertEquals(Integer.valueOf(55), timeline.get(0).soc);
+        assertNull(timeline.get(1).soc);
+        assertNull(timeline.get(2).soc);
+    }
+
+    @Test
+    public void legacyStayWithoutAnySocKeepsDepartureUnknown() {
+        JourneyTimeline timeline = timeline(
+                new Ping(1_000L, 9_000L, 0d, 0d, null, 5),
+                new Ping(9_100L, 9_100L, 0d, 0.01d, null, 1));
+
+        assertNull(timeline.get(0).soc);
+        assertNull(timeline.get(1).soc);
+        assertNull(timeline.get(2).soc);
     }
 
     @Test
@@ -87,7 +127,7 @@ public class JourneyTimelineSocTest {
                 new Ping(9_100L, 9_100L, 0d, 0.01d, null, 1, 52, null));
 
         assertEquals(Integer.valueOf(37), timeline.get(0).soc);
-        assertEquals(Integer.valueOf(37), timeline.get(1).soc);
+        assertEquals(Integer.valueOf(52), timeline.get(1).soc);
     }
 
     @Test

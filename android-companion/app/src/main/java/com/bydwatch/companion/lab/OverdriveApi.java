@@ -211,16 +211,29 @@ public final class OverdriveApi {
     }
 
     public static String scheduleBodyJson(String start, String end, Repeat repeat, boolean enabled) {
+        return scheduleBodyJson(start, end, chargeWayFor(repeat), enabled);
+    }
+
+    /** Preserves raw {@code chargeWay} strings (custom weekday lists, arbitrary days) verbatim. */
+    public static String scheduleBodyJson(String start, String end, String chargeWay, boolean enabled) {
         JSONObject body = new JSONObject();
         try {
             body.put("startChargeTime", start);
             body.put("endChargeTime", end);
-            body.put("chargeWay", chargeWayFor(repeat));
+            body.put("chargeWay", chargeWay != null && !chargeWay.trim().isEmpty()
+                    ? chargeWay.trim() : "e");
             body.put("enabled", enabled);
         } catch (Exception ignored) {
             // JSONObject.put only rejects non-finite doubles; strings and booleans are safe.
         }
         return body.toString();
+    }
+
+    /** True when the raw wire string matches one of the three standard presets exactly. */
+    public static boolean isStandardChargeWay(String chargeWay) {
+        if (chargeWay == null) return false;
+        String trimmed = chargeWay.trim();
+        return "s".equals(trimmed) || "e".equals(trimmed) || WEEKDAY_CHARGE_WAY.equals(trimmed);
     }
 
     /** A 401/403 means the stored Overdrive session is gone, not a transport failure. */

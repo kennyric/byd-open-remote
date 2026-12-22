@@ -18,7 +18,25 @@ public class CarWebUrlTest {
     @Test
     public void keepsExplicitPortAndPath() {
         assertEquals("http://192.168.1.50:9090/login", CarWebUrl.normalize("192.168.1.50:9090/login"));
-        assertEquals("https://car.local:8080/", CarWebUrl.normalize("https://car.local"));
+        assertEquals("https://car.local:443/", CarWebUrl.normalize("https://car.local"));
+    }
+
+    @Test
+    public void httpsWithoutPortUsesImplicit443() {
+        assertEquals("https://car.local:443/", CarWebUrl.normalize("https://car.local"));
+        assertEquals("https://car.local:443/", CarWebUrl.normalize("https://car.local/"));
+        assertEquals("https://car.local:443/login.html?redirect=/index.html",
+                CarWebUrl.normalize("https://car.local/login.html?redirect=/index.html"));
+        assertEquals("http://car.local:8080/", CarWebUrl.normalize("http://car.local"));
+        assertEquals("http://car.local:8080/", CarWebUrl.normalize("car.local"));
+    }
+
+    @Test
+    public void httpsKeepsExplicitPort() {
+        assertEquals("https://car.local:443/", CarWebUrl.normalize("https://car.local:443"));
+        assertEquals("https://car.local:8443/", CarWebUrl.normalize("https://car.local:8443"));
+        assertEquals("https://car.local:8080/", CarWebUrl.normalize("https://car.local:8080"));
+        assertEquals("http://car.local:8080/", CarWebUrl.normalize("http://car.local:8080"));
     }
 
     @Test
@@ -40,6 +58,11 @@ public class CarWebUrlTest {
         assertEquals("http://192.168.1.50:8080/", CarWebUrl.origin("192.168.1.50"));
         assertEquals("", CarWebUrl.origin(""));
         assertEquals("", CarWebUrl.origin("not a host"));
+        assertEquals("https://car.local:443/", CarWebUrl.origin("https://car.local"));
+        assertEquals("https://car.local:443/",
+                CarWebUrl.origin("https://car.local/login.html?redirect=/index.html"));
+        assertEquals("https://car.local:8443/", CarWebUrl.origin("https://car.local:8443/x"));
+        assertEquals("https://car.local:8080/", CarWebUrl.origin("https://car.local:8080/x"));
     }
 
     @Test
@@ -95,6 +118,35 @@ public class CarWebUrlTest {
         assertFalse(CarWebUrl.sameOrigin("http://evil.example/login", "192.168.1.50:8080"));
         assertFalse(CarWebUrl.sameOrigin("", "192.168.1.50:8080"));
         assertFalse(CarWebUrl.sameOrigin("http://192.168.1.50:8080", ""));
+    }
+
+    @Test
+    public void httpsDefaultAndExplicit443AreSameOrigin() {
+        assertTrue(CarWebUrl.sameOrigin("https://car.local/login.html", "https://car.local"));
+        assertTrue(CarWebUrl.sameOrigin("https://car.local/login.html", "https://car.local:443"));
+        assertTrue(CarWebUrl.sameOrigin("https://car.local:443/a?b=c", "https://car.local"));
+        assertFalse("custom port is not stripped",
+                CarWebUrl.sameOrigin("https://car.local:8443/login", "https://car.local"));
+        assertFalse("custom port is not stripped",
+                CarWebUrl.sameOrigin("https://car.local:8443/login", "https://car.local:443"));
+        assertFalse("explicit :8080 is not rewritten",
+                CarWebUrl.sameOrigin("https://car.local:8080/login", "https://car.local"));
+        assertFalse(CarWebUrl.sameOrigin("https://car.local/login", "http://car.local:8080"));
+        assertFalse(CarWebUrl.sameOrigin("http://car.local:8080/login", "https://car.local"));
+    }
+
+    @Test
+    public void httpsBareAddressResolvesDefaultPageOn443() {
+        assertFalse(CarWebUrl.hasPage("https://car.local"));
+        assertEquals("https://car.local:443/vehicle-control.html",
+                CarWebUrl.entry("https://car.local", "/vehicle-control.html"));
+        assertEquals("https://car.local:443/events.html",
+                CarWebUrl.resolve("https://car.local", "events.html"));
+        assertEquals("https://car.local:8443/events.html",
+                CarWebUrl.resolve("https://car.local:8443", "/events.html"));
+        String pasted = "https://car.local:8443/login.html?redirect=/index.html";
+        assertTrue(CarWebUrl.hasPage(pasted));
+        assertEquals(pasted, CarWebUrl.entry(pasted, "/vehicle-control.html"));
     }
 
     @Test

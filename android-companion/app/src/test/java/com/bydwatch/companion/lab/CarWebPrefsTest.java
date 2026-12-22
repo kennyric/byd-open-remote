@@ -2,6 +2,10 @@ package com.bydwatch.companion.lab;
 
 import android.content.Context;
 
+import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.data.BydRepositoryTest;
+
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -22,47 +26,29 @@ public class CarWebPrefsTest {
     @Before
     public void setUp() {
         context = RuntimeEnvironment.getApplication();
+        BydWatchApp.setTestDependencies(new BydRepositoryTest.InMemoryConfigStore(), null, null);
         CarWebPrefs.reset(context);
     }
 
-    @Test
-    public void defaultsAreHiddenOverdriveAndHiddenUrlBar() {
-        assertFalse(CarWebPrefs.showOverdrive(context));
-        assertTrue(CarWebPrefs.hideUrlBar(context));
-        assertEquals("", CarWebPrefs.baseUrl(context));
-        assertEquals("/vehicle-control.html", CarWebPrefs.defaultPage(context));
+    @After
+    public void tearDown() {
+        CarWebPrefs.reset(context);
+        BydWatchApp.resetForTesting();
     }
 
     @Test
-    public void settersPersist() {
+    public void presentationDefaultsAreHiddenOverdriveAndHiddenUrlBar() {
+        assertFalse(CarWebPrefs.showOverdrive(context));
+        assertTrue(CarWebPrefs.hideUrlBar(context));
+    }
+
+    @Test
+    public void presentationSettersPersist() {
         CarWebPrefs.setShowOverdrive(context, true);
         CarWebPrefs.setHideUrlBar(context, false);
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
-        CarWebPrefs.setDefaultPage(context, "/vehicle-control.html");
 
         assertTrue(CarWebPrefs.showOverdrive(context));
         assertFalse(CarWebPrefs.hideUrlBar(context));
-        assertEquals("http://192.168.1.50:8080/", CarWebPrefs.baseUrl(context));
-        assertEquals("/vehicle-control.html", CarWebPrefs.defaultPage(context));
-    }
-
-    @Test
-    public void baseUrlKeepsOnlyTheServerRoot() {
-        String pasted = "http://100.84.59.94:8080/login.html?redirect=/index.html";
-        CarWebPrefs.setBaseUrl(context, pasted);
-        assertEquals("http://100.84.59.94:8080/", CarWebPrefs.baseUrl(context));
-        assertEquals(pasted, CarWebPrefs.entryUrl(context));
-    }
-
-    @Test
-    public void legacyBaseWithPagePathReadsAsOrigin() {
-        String pasted = "http://100.84.59.94:8080/login.html?redirect=/index.html";
-        context.getSharedPreferences("car_web", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putString("car_base_url", pasted)
-                .commit();
-        assertEquals("http://100.84.59.94:8080/", CarWebPrefs.baseUrl(context));
-        assertEquals(pasted, CarWebPrefs.entryUrl(context));
     }
 
     @Test
@@ -86,12 +72,12 @@ public class CarWebPrefsTest {
 
     @Test
     public void oldOnOffToggleIsReadAsOnlyWhenConnected() {
-        context.getSharedPreferences("car_web", android.content.Context.MODE_PRIVATE)
+        context.getSharedPreferences("car_web", Context.MODE_PRIVATE)
                 .edit().putBoolean("overdrive_shortcuts_enabled", true).commit();
         assertEquals(CarWebPrefs.CONTROLS_CONNECTED,
                 CarWebPrefs.overdriveControlsVisibility(context));
 
-        context.getSharedPreferences("car_web", android.content.Context.MODE_PRIVATE)
+        context.getSharedPreferences("car_web", Context.MODE_PRIVATE)
                 .edit().putBoolean("overdrive_shortcuts_enabled", false).commit();
         assertEquals(CarWebPrefs.CONTROLS_HIDDEN,
                 CarWebPrefs.overdriveControlsVisibility(context));

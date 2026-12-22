@@ -992,9 +992,66 @@ public class VehicleWidgetProviderTest {
                 View.GONE, unknownPill.getVisibility());
     }
 
+    @Test
+    public void bleUnlockAndLockFromWidgetUpdateStateWithoutViaBluetoothBanner() throws Exception {
+        AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+        ShadowAppWidgetManager shadowMgr = Shadows.shadowOf(mgr);
+        VehicleWidgetProvider provider = new VehicleWidgetProvider();
+
+        Bundle wide4x2 = new Bundle();
+        wide4x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280);
+        wide4x2.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120);
+        mgr.updateAppWidgetOptions(compactWidgetId, wide4x2);
+
+        repository.setCachedStatus(fakeGateway.currentStatus);
+        bleTransport.state = BleLockTransport.SessionState.CONNECTED;
+        bleTransport.executeResult = true;
+        provider.onAppWidgetOptionsChanged(app, mgr, compactWidgetId, wide4x2);
+
+        WidgetActionReceiver actionReceiver = new WidgetActionReceiver();
+
+        actionReceiver.onReceive(app, new Intent(app, WidgetActionReceiver.class)
+                .setAction(VehicleWidgetProvider.ACTION_WIDGET_UNLOCK));
+        awaitRepo();
+
+        assertEquals(1, bleTransport.executeCalls);
+        assertEquals(Boolean.FALSE, bleTransport.lastTargetLocked);
+        assertEquals(0, fakeGateway.unlockCalls.get());
+        assertFalse(repository.getCachedStatus().locked);
+
+        View unlockedView = shadowMgr.getViewFor(compactWidgetId);
+        assertEquals("Unlocked",
+                ((TextView) unlockedView.findViewById(R.id.tvWidgetLockStatus)).getText().toString());
+        assertEquals(View.VISIBLE, unlockedView.findViewById(R.id.tvWidgetBleStatus).getVisibility());
+        assertNull(VehicleWidgetProvider.getActiveBanner(app));
+        TextView unlockBanner = unlockedView.findViewById(R.id.tvWidgetBanner);
+        assertEquals(View.GONE, unlockBanner.getVisibility());
+        assertFalse(unlockBanner.getText().toString().contains("via Bluetooth"));
+
+        actionReceiver.onReceive(app, new Intent(app, WidgetActionReceiver.class)
+                .setAction(VehicleWidgetProvider.ACTION_WIDGET_LOCK));
+        awaitRepo();
+
+        assertEquals(2, bleTransport.executeCalls);
+        assertEquals(Boolean.TRUE, bleTransport.lastTargetLocked);
+        assertEquals(0, fakeGateway.lockCalls.get());
+        assertTrue(repository.getCachedStatus().locked);
+
+        View lockedView = shadowMgr.getViewFor(compactWidgetId);
+        assertEquals("Locked",
+                ((TextView) lockedView.findViewById(R.id.tvWidgetLockStatus)).getText().toString());
+        assertNull(VehicleWidgetProvider.getActiveBanner(app));
+        TextView lockBanner = lockedView.findViewById(R.id.tvWidgetBanner);
+        assertEquals(View.GONE, lockBanner.getVisibility());
+        assertFalse(lockBanner.getText().toString().contains("via Bluetooth"));
+    }
+
     private static final class FakeBleLockTransport implements BleLockTransport {
         SessionState state = SessionState.NOT_PAIRED;
         String pairedVin;
+        boolean executeResult = false;
+        int executeCalls = 0;
+        Boolean lastTargetLocked = null;
 
         @Override
         public boolean isPaired() {
@@ -1027,7 +1084,9 @@ public class VehicleWidgetProviderTest {
 
         @Override
         public boolean execute(boolean targetLocked) {
-            return false;
+            executeCalls++;
+            lastTargetLocked = targetLocked;
+            return executeResult;
         }
     }
 

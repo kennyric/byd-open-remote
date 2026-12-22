@@ -2,6 +2,7 @@ package com.bydwatch.companion.lab;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -22,15 +23,37 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.data.VehicleStatusBroadcaster;
+import com.bydwatch.companion.model.VehicleMeta;
+import com.bydwatch.companion.model.VehicleSummary;
+import com.bydwatch.companion.ui.VehicleCarouselView;
+import com.bydwatch.companion.ui.VehicleIconStore;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
-/** Advanced settings for the Overdrive WebView. */
+/**
+ * OverDrive setup & advanced settings.
+ *
+ * <p>Per-vehicle OverDrive endpoint, device binding, access code, and JWT are scoped strictly
+ * to the locally selected vehicle on the carousel. Swiping the carousel does NOT change the
+ * global active vehicle or home-screen widgets.
+ */
 public class AdvancedActivity extends AppCompatActivity {
+
+    public static final String EXTRA_VIN = "overdrive_vin";
+
+    private VehicleCarouselView carousel;
+    private TextView tvSelectedVehicle;
+    private View cardLegacyImport;
+    private TextView tvLegacySummary;
+    private View btnLegacyImport;
+    private View btnLegacyDismiss;
 
     private SwitchMaterial switchHideUrl;
     private SwitchMaterial switchMicrogMaps;
@@ -51,13 +74,24 @@ public class AdvancedActivity extends AppCompatActivity {
     private EditText etAccessCode;
     private MaterialButton btnAccessConnect;
     private MaterialButton btnAccessDisconnect;
+    private View btnAccessUnlink;
     private EditText etSessionTtl;
     private EditText etBatteryCapacity;
     private ConfigStore configStore;
     private int statusGeneration;
 
+    private final List<VehicleSummary> vehicles = new ArrayList<>();
+    private String selectedVin = "";
     private final Map<Integer, String> morePaths = new HashMap<>();
     private boolean binding;
+
+    public static Intent intent(Context context, String vin) {
+        Intent intent = new Intent(context, AdvancedActivity.class);
+        if (vin != null && !vin.trim().isEmpty()) {
+            intent.putExtra(EXTRA_VIN, OverdriveSession.normalizeVin(vin));
+        }
+        return intent;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +102,14 @@ public class AdvancedActivity extends AppCompatActivity {
         }
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_advanced);
+
+        configStore = resolveConfigStore();
+        carousel = findViewById(R.id.layoutAdvCarCarousel);
+        tvSelectedVehicle = findViewById(R.id.tvAdvSelectedVehicle);
+        cardLegacyImport = findViewById(R.id.cardAdvLegacyImport);
+        tvLegacySummary = findViewById(R.id.tvAdvLegacySummary);
+        btnLegacyImport = findViewById(R.id.btnAdvLegacyImport);
+        btnLegacyDismiss = findViewById(R.id.btnAdvLegacyDismiss);
 
         switchHideUrl = findViewById(R.id.switchAdvHideUrlBar);
         switchMicrogMaps = findViewById(R.id.switchAdvMicrogMaps);
@@ -99,63 +141,283 @@ public class AdvancedActivity extends AppCompatActivity {
         View save = findViewById(R.id.btnAdvSave);
         if (save != null) save.setOnClickListener(v -> save());
         if (btnOverdriveLogin != null) {
-            btnOverdriveLogin.setOnClickListener(v -> startActivity(
-                    CarWebActivity.intent(this, "/", null)));
+            btnOverdriveLogin.setOnClickListener(v -> {
+                if (!selectedVin.isEmpty()) {
+                    startActivity(CarWebActivity.intent(this, selectedVin, "/", null));
+                }
+            });
         }
         tvAccessDetail = findViewById(R.id.tvAdvAccessDetail);
         etAccessCode = findViewById(R.id.etAdvAccessCode);
         btnAccessConnect = findViewById(R.id.btnAdvAccessConnect);
         btnAccessDisconnect = findViewById(R.id.btnAdvAccessDisconnect);
+        btnAccessUnlink = findViewById(R.id.btnAdvAccessUnlink);
         if (btnAccessConnect != null) {
             btnAccessConnect.setOnClickListener(v -> connectAccess());
         }
         if (btnAccessDisconnect != null) {
             btnAccessDisconnect.setOnClickListener(v -> disconnectAccess());
         }
+        if (btnAccessUnlink != null) {
+            btnAccessUnlink.setOnClickListener(v -> unlinkAccess());
+        }
+        if (btnLegacyImport != null) {
+            btnLegacyImport.setOnClickListener(v -> confirmLegacyImport());
+        }
+        if (btnLegacyDismiss != null) {
+            btnLegacyDismiss.setOnClickListener(v -> {
+                OverdriveLegacy.dismiss(this);
+                renderLegacyCard();
+            });
+        }
 
         etSessionTtl = findViewById(R.id.etAdvSessionTtl);
         etBatteryCapacity = findViewById(R.id.etAdvBatteryCapacity);
-        configStore = resolveConfigStore();
 
+        initVehicles();
+        setupCarousel();
         populateMorePages();
         bindListeners();
         loadFromPrefs();
+        renderLegacyCard();
         updatePreview();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        renderLegacyCard();
         refreshOverdriveStatus();
     }
 
+    private void initVehicles() {
+        vehicles.clear();
+        if (configStore != null) {
+            List<VehicleSummary> stored = configStore.getVehicles();
+            if (stored != null) vehicles.addAll(stored);
+            if (vehicles.isEmpty() && configStore.getVin() != null
+                    && !configStore.getVin().trim().isEmpty()) {
+                vehicles.add(new VehicleSummary(
+                        OverdriveSession.normalizeVin(configStore.getVin()),
+                        configStore.getVehicleName(), "", ""));
+            }
+        }
+        String extraVin = OverdriveSession.normalizeVin(getIntent().getStringExtra(EXTRA_VIN));
+        String activeVin = configStore != null
+                ? OverdriveSession.normalizeVin(configStore.getVin()) : "";
+        if (!extraVin.isEmpty() && containsVin(extraVin)) {
+            selectedVin = extraVin;
+        } else if (!activeVin.isEmpty() && containsVin(activeVin)) {
+            selectedVin = activeVin;
+        } else if (!vehicles.isEmpty() && vehicles.get(0) != null) {
+            selectedVin = OverdriveSession.normalizeVin(vehicles.get(0).vin);
+        } else {
+            selectedVin = !extraVin.isEmpty() ? extraVin : activeVin;
+        }
+    }
+
+    private boolean containsVin(String vin) {
+        for (VehicleSummary car : vehicles) {
+            if (car != null && OverdriveSession.normalizeVin(car.vin).equals(vin)) return true;
+        }
+        return false;
+    }
+
+    private void setupCarousel() {
+        if (carousel == null) return;
+        carousel.setShowSwitchButton(false);
+        carousel.setSelectOnCardClick(true);
+        carousel.setSwipeHintDismissed(
+                configStore != null && configStore.isVehicleSwipeHintDismissed());
+        carousel.setOnVehicleSelectedListener(vin -> {
+            String next = OverdriveSession.normalizeVin(vin);
+            if (next.isEmpty() || next.equals(selectedVin)) return false;
+            // Local selection ONLY: never change global active VIN or widgets.
+            selectedVin = next;
+            statusGeneration++;
+            loadVehicleFields();
+            renderLegacyCard();
+            updatePreview();
+            refreshOverdriveStatus();
+            return true;
+        });
+        carousel.setCardBinder((car, photo, emoji, name, meta) -> {
+            name.setText(displayNameFor(car.vin));
+            meta.setText(getString(R.string.charging_car_meta_fmt, VehicleMeta.maskVin(car.vin)));
+            String path = configStore != null ? configStore.getVehicleIconPhoto(car.vin) : "";
+            Bitmap iconBitmap = path != null && !path.isEmpty()
+                    ? VehicleIconStore.loadPhoto(path) : null;
+            if (iconBitmap != null) {
+                photo.setImageBitmap(iconBitmap);
+                photo.setVisibility(View.VISIBLE);
+                emoji.setVisibility(View.GONE);
+            } else {
+                photo.setVisibility(View.GONE);
+                String stored = configStore != null
+                        ? configStore.getVehicleIconEmoji(car.vin) : "";
+                emoji.setText(VehicleIconStore.emojiOrDefault(stored));
+                emoji.setVisibility(View.VISIBLE);
+            }
+        });
+        renderCarousel();
+    }
+
+    private void renderCarousel() {
+        if (carousel != null) {
+            carousel.setCars(vehicles, selectedVin);
+            carousel.setVisibility(VehicleCarouselView.showCarousel(vehicles.size())
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (tvSelectedVehicle != null) {
+            if (selectedVin.isEmpty()) {
+                tvSelectedVehicle.setText(R.string.advanced_overdrive_no_vehicle);
+                tvSelectedVehicle.setVisibility(View.VISIBLE);
+            } else if (!VehicleCarouselView.showCarousel(vehicles.size())) {
+                tvSelectedVehicle.setText(getString(R.string.advanced_overdrive_vehicle_label)
+                        + ": " + displayNameFor(selectedVin)
+                        + " (" + VehicleMeta.maskVin(selectedVin) + ")");
+                tvSelectedVehicle.setVisibility(View.VISIBLE);
+            } else {
+                tvSelectedVehicle.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private String displayNameFor(String vin) {
+        String key = OverdriveSession.normalizeVin(vin);
+        if (configStore != null) {
+            String custom = configStore.getVehicleCustomName(key);
+            if (custom != null && !custom.trim().isEmpty()) return custom.trim();
+            for (VehicleSummary car : vehicles) {
+                if (car != null && OverdriveSession.normalizeVin(car.vin).equals(key)) {
+                    return VehicleSummary.formatDisplayModel(car.watchShortLabel());
+                }
+            }
+        }
+        return VehicleMeta.maskVin(key);
+    }
+
+    private void renderLegacyCard() {
+        if (cardLegacyImport == null) return;
+        OverdriveLegacy.LegacySnapshot snapshot = OverdriveLegacy.inspect(this, configStore);
+        if (snapshot == null || !OverdriveLegacy.hasRecoverable(this, configStore)) {
+            cardLegacyImport.setVisibility(View.GONE);
+            return;
+        }
+        cardLegacyImport.setVisibility(View.VISIBLE);
+        if (tvLegacySummary != null) {
+            String unknown = getString(R.string.advanced_legacy_unknown);
+            tvLegacySummary.setText(getString(R.string.advanced_legacy_summary,
+                    snapshot.origin.isEmpty() ? unknown : snapshot.origin,
+                    snapshot.deviceId.isEmpty() ? unknown : snapshot.deviceId,
+                    getString(snapshot.hasAccessCode
+                            ? R.string.advanced_legacy_yes : R.string.advanced_legacy_no),
+                    getString(snapshot.hasJwt
+                            ? R.string.advanced_legacy_yes : R.string.advanced_legacy_no)));
+        }
+        if (btnLegacyImport != null) {
+            btnLegacyImport.setEnabled(!selectedVin.isEmpty());
+        }
+    }
+
+    private void confirmLegacyImport() {
+        if (selectedVin.isEmpty()) {
+            Toast.makeText(this, R.string.advanced_overdrive_no_vehicle, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        OverdriveLegacy.LegacySnapshot snapshot = OverdriveLegacy.inspect(this, configStore);
+        if (snapshot == null) {
+            renderLegacyCard();
+            return;
+        }
+        String unknown = getString(R.string.advanced_legacy_unknown);
+        final String targetVin = selectedVin;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.advanced_legacy_confirm_title)
+                .setMessage(getString(R.string.advanced_legacy_confirm_message,
+                        displayNameFor(targetVin),
+                        VehicleMeta.maskVin(targetVin),
+                        snapshot.origin.isEmpty() ? unknown : snapshot.origin,
+                        snapshot.deviceId.isEmpty() ? unknown : snapshot.deviceId))
+                .setNegativeButton(R.string.charging_cancel, null)
+                .setPositiveButton(R.string.advanced_confirm_action, (dialog, which) -> {
+                    OverdriveSession.BindResult result =
+                            OverdriveLegacy.importToVin(this, configStore, targetVin);
+                    if (!result.ok()) {
+                        showBindError(result);
+                        return;
+                    }
+                    Toast.makeText(this, R.string.advanced_legacy_imported, Toast.LENGTH_SHORT).show();
+                    loadVehicleFields();
+                    renderLegacyCard();
+                    updatePreview();
+                    refreshOverdriveStatus();
+                })
+                .show();
+    }
+
     private void refreshOverdriveStatus() {
-        final String base = CarWebPrefs.baseUrl(this);
+        final String targetVin = selectedVin;
+        final String base = OverdriveSession.baseUrl(this, targetVin);
+        final long revision = OverdriveSession.revision(targetVin);
         final int generation = ++statusGeneration;
+
         if (tvOverdriveStatus != null) {
-            tvOverdriveStatus.setText(R.string.advanced_overdrive_checking);
-            tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            if (targetVin.isEmpty()) {
+                tvOverdriveStatus.setText(R.string.advanced_overdrive_no_vehicle);
+                tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            } else if (OverdriveSession.isBindingAmbiguous(this, targetVin)) {
+                tvOverdriveStatus.setText(R.string.advanced_overdrive_ambiguous);
+                tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose));
+            } else if (!OverdriveSession.isAccountValid(this, targetVin)) {
+                tvOverdriveStatus.setText(R.string.advanced_overdrive_account_changed);
+                tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber));
+            } else {
+                tvOverdriveStatus.setText(R.string.advanced_overdrive_checking);
+                tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            }
         }
         if (btnOverdriveLogin != null) btnOverdriveLogin.setVisibility(View.GONE);
         if (btnOverdriveRetry != null) btnOverdriveRetry.setVisibility(View.GONE);
         renderAccessDetail();
 
+        if (targetVin.isEmpty()
+                || OverdriveSession.isBindingAmbiguous(this, targetVin)
+                || !OverdriveSession.isAccountValid(this, targetVin)) {
+            return;
+        }
+
         final Context app = getApplicationContext();
         OverdriveWork.run(() -> {
-            boolean reachable = !base.trim().isEmpty() && OverdriveClient.isReachable(base);
-            boolean hasSession = reachable
-                    && OverdriveSession.hasJwt(app, System.currentTimeMillis());
+            String liveDeviceId = !base.trim().isEmpty() ? OverdriveClient.deviceId(base) : null;
+            boolean reachable = liveDeviceId != null;
+            String boundDevice = OverdriveSession.deviceId(app, targetVin);
+            boolean deviceMatches = boundDevice == null || liveDeviceId == null
+                    || boundDevice.equalsIgnoreCase(liveDeviceId);
+            boolean hasSession = reachable && deviceMatches
+                    && OverdriveSession.hasJwt(app, targetVin, System.currentTimeMillis());
             runOnUiThread(() -> {
-                if (generation != statusGeneration) return;
-                renderOverdriveStatus(reachable, hasSession);
+                if (generation != statusGeneration
+                        || !targetVin.equals(selectedVin)
+                        || revision != OverdriveSession.revision(targetVin)) {
+                    return;
+                }
+                renderOverdriveStatus(reachable, hasSession, deviceMatches);
             });
         });
     }
 
-    private void renderOverdriveStatus(boolean reachable, boolean hasSession) {
+    private void renderOverdriveStatus(boolean reachable, boolean hasSession, boolean deviceMatches) {
         if (tvOverdriveStatus == null) return;
         if (!reachable) {
             tvOverdriveStatus.setText(R.string.advanced_overdrive_unreachable);
+            tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose));
+            if (btnOverdriveLogin != null) btnOverdriveLogin.setVisibility(View.GONE);
+            if (btnOverdriveRetry != null) btnOverdriveRetry.setVisibility(View.VISIBLE);
+            return;
+        }
+        if (!deviceMatches) {
+            tvOverdriveStatus.setText(R.string.charging_od_device_mismatch);
             tvOverdriveStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_rose));
             if (btnOverdriveLogin != null) btnOverdriveLogin.setVisibility(View.GONE);
             if (btnOverdriveRetry != null) btnOverdriveRetry.setVisibility(View.VISIBLE);
@@ -176,92 +438,232 @@ public class AdvancedActivity extends AppCompatActivity {
 
     private void renderAccessDetail() {
         if (tvAccessDetail == null) return;
-        String device = OverdriveSession.deviceId(this);
-        if (device == null || device.isEmpty()) {
+        if (selectedVin.isEmpty()) {
+            tvAccessDetail.setText(R.string.advanced_overdrive_no_vehicle);
+            if (btnAccessConnect != null) btnAccessConnect.setEnabled(false);
+            if (btnAccessDisconnect != null) btnAccessDisconnect.setEnabled(false);
+            if (btnAccessUnlink != null) btnAccessUnlink.setEnabled(false);
+            return;
+        }
+        if (btnAccessConnect != null) btnAccessConnect.setEnabled(true);
+        OverdriveSession.Record rec = OverdriveSession.record(this, selectedVin);
+        String device = rec != null ? rec.deviceId : "";
+        boolean hasOrigin = rec != null && !rec.origin.isEmpty();
+        boolean hasCreds = OverdriveSession.hasAccessCode(this, selectedVin)
+                || OverdriveSession.hasJwt(this, selectedVin, System.currentTimeMillis());
+
+        if (OverdriveSession.isBindingAmbiguous(this, selectedVin)) {
+            tvAccessDetail.setText(R.string.advanced_overdrive_ambiguous);
+        } else if (device == null || device.isEmpty()) {
             tvAccessDetail.setText(R.string.advanced_access_detail_none);
+        } else if (rec.ownerAttested) {
+            tvAccessDetail.setText(getString(R.string.advanced_overdrive_owner_attested, device));
         } else {
             tvAccessDetail.setText(getString(R.string.overdrive_access_device, device));
         }
-        if (etAccessCode != null && etAccessCode.getText().length() == 0
-                && OverdriveSession.hasAccessCode(this)) {
-            etAccessCode.setHint(R.string.advanced_access_code_saved);
+        if (etAccessCode != null && etAccessCode.getText().length() == 0) {
+            etAccessCode.setHint(OverdriveSession.hasAccessCode(this, selectedVin)
+                    ? R.string.advanced_access_code_saved : R.string.advanced_access_code_label);
         }
         if (btnAccessDisconnect != null) {
-            btnAccessDisconnect.setEnabled(OverdriveSession.hasAccessCode(this));
+            btnAccessDisconnect.setEnabled(hasCreds || !device.isEmpty());
+        }
+        if (btnAccessUnlink != null) {
+            btnAccessUnlink.setEnabled(hasOrigin || hasCreds || !device.isEmpty());
         }
         if (btnAccessConnect != null) {
-            btnAccessConnect.setText(OverdriveSession.hasJwt(this, System.currentTimeMillis())
-                    ? R.string.advanced_access_reconnect : R.string.advanced_access_connect);
+            btnAccessConnect.setText(
+                    OverdriveSession.hasJwt(this, selectedVin, System.currentTimeMillis())
+                            ? R.string.advanced_access_reconnect : R.string.advanced_access_connect);
         }
     }
 
-    /** Exchange the typed access code for an Overdrive JWT. */
+    /** Probe the configured address, confirm owner-attested device link, and exchange code for JWT. */
     private void connectAccess() {
+        if (selectedVin.isEmpty()) {
+            Toast.makeText(this, R.string.advanced_overdrive_no_vehicle, Toast.LENGTH_SHORT).show();
+            return;
+        }
         String code = etAccessCode != null ? etAccessCode.getText().toString().trim() : "";
+        if (code.isEmpty()) {
+            String saved = OverdriveSession.accessCode(this, selectedVin);
+            if (saved != null) code = saved;
+        }
         if (!OverdriveSession.isPlausibleAccessCode(code)) {
             Toast.makeText(this, R.string.advanced_access_code_invalid, Toast.LENGTH_SHORT).show();
             return;
         }
-        final String base = CarWebPrefs.baseUrl(this);
-        if (base.trim().isEmpty()) {
+        final String rawBase = etBase != null ? etBase.getText().toString().trim() : "";
+        final String nextOrigin = CarWebUrl.origin(rawBase);
+        if (nextOrigin.isEmpty()) {
             Toast.makeText(this, R.string.advanced_invalid_address, Toast.LENGTH_SHORT).show();
             return;
         }
-        OverdriveSession.setAccessCode(this, code);
+        String originConflict = OverdriveSession.conflictingVinForOrigin(
+                this, selectedVin, nextOrigin);
+        if (originConflict != null) {
+            Toast.makeText(this, getString(R.string.advanced_overdrive_conflict_origin,
+                    VehicleMeta.maskVin(originConflict)), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        final String targetVin = selectedVin;
+        final String existingOrigin = OverdriveSession.origin(this, targetVin);
+        final String existingDevice = OverdriveSession.deviceId(this, targetVin);
+        final String finalCode = code;
+        final String selectedPage = selectedPage();
+
+        if (!existingOrigin.isEmpty() && !existingOrigin.equalsIgnoreCase(nextOrigin)) {
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.advanced_confirm_origin_title)
+                    .setMessage(getString(R.string.advanced_confirm_origin_message,
+                            displayNameFor(targetVin), VehicleMeta.maskVin(targetVin),
+                            existingOrigin, nextOrigin))
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(R.string.advanced_confirm_action, (d, w) ->
+                            probeAndConnect(targetVin, rawBase, nextOrigin, selectedPage,
+                                    finalCode, ""))
+                    .show();
+            return;
+        }
+        probeAndConnect(targetVin, rawBase, nextOrigin, selectedPage, finalCode,
+                existingDevice != null ? existingDevice : "");
+    }
+
+    private void probeAndConnect(String targetVin, String rawBase, String nextOrigin,
+                                 String defaultPage, String accessCode, String existingDevice) {
         if (btnAccessConnect != null) btnAccessConnect.setEnabled(false);
         if (tvAccessDetail != null) tvAccessDetail.setText(R.string.advanced_access_connecting);
         final int generation = ++statusGeneration;
 
-        final Context app = getApplicationContext();
         OverdriveWork.run(() -> {
-            String deviceId = OverdriveClient.deviceId(base);
-            if (deviceId == null) {
-                finishConnect(generation, false, R.string.advanced_overdrive_unreachable);
-                return;
-            }
-            OverdriveSession.setDeviceId(app, deviceId);
-            OverdriveClient.Outcome<String> outcome = OverdriveClient.login(base, deviceId, code);
-            if (!outcome.ok() || outcome.value == null) {
-                String message = outcome.error;
-                runOnUiThread(() -> {
-                    if (generation != statusGeneration) return;
-                    if (btnAccessConnect != null) btnAccessConnect.setEnabled(true);
+            String liveDeviceId = OverdriveClient.deviceId(nextOrigin);
+            runOnUiThread(() -> {
+                if (generation != statusGeneration || !targetVin.equals(selectedVin)) return;
+                if (btnAccessConnect != null) btnAccessConnect.setEnabled(true);
+                if (liveDeviceId == null) {
                     renderAccessDetail();
-                    Toast.makeText(app, message != null ? message
-                                    : getString(R.string.overdrive_controls_error_generic),
+                    Toast.makeText(this, R.string.advanced_overdrive_unreachable,
                             Toast.LENGTH_SHORT).show();
-                });
-                return;
-            }
-            OverdriveSession.setJwt(app, outcome.value, 30L * 24 * 60 * 60,
-                    System.currentTimeMillis());
-            finishConnect(generation, true, 0);
+                    return;
+                }
+                String conflict = OverdriveSession.conflictingVinForDevice(
+                        this, targetVin, liveDeviceId);
+                if (conflict != null) {
+                    renderAccessDetail();
+                    Toast.makeText(this, getString(R.string.advanced_overdrive_conflict_device,
+                            VehicleMeta.maskVin(conflict)), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                boolean deviceChanged = !existingDevice.isEmpty()
+                        && !existingDevice.equalsIgnoreCase(liveDeviceId);
+                int titleRes = deviceChanged
+                        ? R.string.advanced_confirm_device_title
+                        : R.string.advanced_confirm_connect_title;
+                String msg = deviceChanged
+                        ? getString(R.string.advanced_confirm_device_message,
+                                displayNameFor(targetVin), VehicleMeta.maskVin(targetVin),
+                                existingDevice, nextOrigin, liveDeviceId)
+                        : getString(R.string.advanced_confirm_connect_message,
+                                displayNameFor(targetVin), VehicleMeta.maskVin(targetVin),
+                                nextOrigin, liveDeviceId);
+
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(titleRes)
+                        .setMessage(msg)
+                        .setNegativeButton(R.string.charging_cancel, (d, w) -> renderAccessDetail())
+                        .setPositiveButton(R.string.advanced_confirm_action, (d, w) ->
+                                finishLogin(targetVin, rawBase, nextOrigin, defaultPage,
+                                        liveDeviceId, accessCode))
+                        .show();
+            });
         });
     }
 
-    private void finishConnect(int generation, boolean ok, int messageRes) {
-        runOnUiThread(() -> {
-            if (generation != statusGeneration) return;
-            if (btnAccessConnect != null) btnAccessConnect.setEnabled(true);
-            if (etAccessCode != null) etAccessCode.setText("");
-            renderAccessDetail();
-            if (messageRes != 0) {
-                Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show();
-            } else if (ok) {
+    private void finishLogin(String targetVin, String rawBase, String nextOrigin,
+                             String defaultPage, String liveDeviceId, String accessCode) {
+        if (!targetVin.equals(selectedVin)) return;
+        OverdriveSession.BindResult endpointResult =
+                OverdriveSession.saveEndpoint(this, targetVin, rawBase, defaultPage);
+        if (!endpointResult.ok()) {
+            showBindError(endpointResult);
+            return;
+        }
+        final long revision = OverdriveSession.revision(targetVin);
+        final int generation = ++statusGeneration;
+        if (btnAccessConnect != null) btnAccessConnect.setEnabled(false);
+        if (tvAccessDetail != null) tvAccessDetail.setText(R.string.advanced_access_connecting);
+
+        final Context app = getApplicationContext();
+        OverdriveWork.run(() -> {
+            OverdriveClient.Outcome<String> outcome =
+                    OverdriveClient.login(nextOrigin, liveDeviceId, accessCode);
+            runOnUiThread(() -> {
+                if (generation != statusGeneration
+                        || !targetVin.equals(selectedVin)
+                        || revision != OverdriveSession.revision(targetVin)) {
+                    return;
+                }
+                if (btnAccessConnect != null) btnAccessConnect.setEnabled(true);
+                if (!outcome.ok() || outcome.value == null) {
+                    renderAccessDetail();
+                    Toast.makeText(app, outcome.error != null ? outcome.error
+                                    : getString(R.string.overdrive_controls_error_generic),
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                OverdriveSession.BindResult saved = OverdriveSession.saveCredentials(
+                        app, targetVin, liveDeviceId, accessCode,
+                        outcome.value, 30L * 24 * 60 * 60, System.currentTimeMillis());
+                if (!saved.ok()) {
+                    showBindError(saved);
+                    renderAccessDetail();
+                    return;
+                }
+                if (etAccessCode != null) etAccessCode.setText("");
+                renderAccessDetail();
                 Toast.makeText(this, R.string.overdrive_access_connected, Toast.LENGTH_SHORT).show();
-            }
-            refreshOverdriveStatus();
+                refreshOverdriveStatus();
+            });
         });
     }
 
     private void disconnectAccess() {
-        OverdriveSession.clear(this);
+        if (selectedVin.isEmpty()) return;
+        OverdriveSession.disconnect(this, selectedVin);
         if (etAccessCode != null) {
             etAccessCode.setText("");
             etAccessCode.setHint(R.string.advanced_access_code_label);
         }
         Toast.makeText(this, R.string.overdrive_access_disconnected, Toast.LENGTH_SHORT).show();
         refreshOverdriveStatus();
+    }
+
+    private void unlinkAccess() {
+        if (selectedVin.isEmpty()) return;
+        OverdriveSession.unlink(this, selectedVin);
+        if (etAccessCode != null) {
+            etAccessCode.setText("");
+            etAccessCode.setHint(R.string.advanced_access_code_label);
+        }
+        loadVehicleFields();
+        updatePreview();
+        Toast.makeText(this, R.string.advanced_overdrive_unlinked, Toast.LENGTH_SHORT).show();
+        refreshOverdriveStatus();
+    }
+
+    private void showBindError(OverdriveSession.BindResult result) {
+        if (result.error == OverdriveSession.BindError.DUPLICATE_ORIGIN) {
+            Toast.makeText(this, getString(R.string.advanced_overdrive_conflict_origin,
+                    VehicleMeta.maskVin(result.conflictingVin)), Toast.LENGTH_LONG).show();
+        } else if (result.error == OverdriveSession.BindError.DUPLICATE_DEVICE) {
+            Toast.makeText(this, getString(R.string.advanced_overdrive_conflict_device,
+                    VehicleMeta.maskVin(result.conflictingVin)), Toast.LENGTH_LONG).show();
+        } else if (result.error == OverdriveSession.BindError.INVALID_VIN) {
+            Toast.makeText(this, R.string.advanced_overdrive_no_vehicle, Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, R.string.advanced_invalid_address, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void populateMorePages() {
@@ -352,12 +754,19 @@ public class AdvancedActivity extends AppCompatActivity {
             etBatteryCapacity.setText(formatBatteryCapacity(
                     configStore != null ? configStore.getBatteryCapacityKwh() : 0f));
         }
-        etBase.setText(CarWebPrefs.entryUrl(this));
+        binding = false;
+        loadVehicleFields();
+    }
+
+    private void loadVehicleFields() {
+        binding = true;
+        etBase.setText(OverdriveSession.entryUrl(this, selectedVin));
+        if (etAccessCode != null) etAccessCode.setText("");
         rgTop.clearCheck();
         rgMore.clearCheck();
         etManual.setText("");
 
-        String page = CarWebPrefs.defaultPage(this);
+        String page = OverdriveSession.defaultPage(this, selectedVin);
         int topId = topIdForPath(page);
         if (topId != 0) {
             rgTop.check(topId);
@@ -378,6 +787,7 @@ public class AdvancedActivity extends AppCompatActivity {
             }
         }
         binding = false;
+        renderAccessDetail();
     }
 
     private void resetForm() {
@@ -402,8 +812,8 @@ public class AdvancedActivity extends AppCompatActivity {
 
     private void save() {
         String rawBase = etBase.getText().toString().trim();
-        String base = CarWebUrl.origin(rawBase);
-        if (!rawBase.isEmpty() && base.isEmpty()) {
+        String nextOrigin = CarWebUrl.origin(rawBase);
+        if (!rawBase.isEmpty() && nextOrigin.isEmpty()) {
             Toast.makeText(this, R.string.advanced_invalid_address, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -429,6 +839,39 @@ public class AdvancedActivity extends AppCompatActivity {
                 return;
             }
         }
+
+        if (!selectedVin.isEmpty() && !nextOrigin.isEmpty()) {
+            String conflict = OverdriveSession.conflictingVinForOrigin(
+                    this, selectedVin, nextOrigin);
+            if (conflict != null) {
+                Toast.makeText(this, getString(R.string.advanced_overdrive_conflict_origin,
+                        VehicleMeta.maskVin(conflict)), Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+
+        final float finalCapacity = capacityKwh;
+        final int finalTtl = ttlMinutes;
+        String oldOrigin = !selectedVin.isEmpty() ? OverdriveSession.origin(this, selectedVin) : "";
+        if (!selectedVin.isEmpty() && !oldOrigin.isEmpty()
+                && !oldOrigin.equalsIgnoreCase(nextOrigin)) {
+            final String targetVin = selectedVin;
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.advanced_confirm_origin_title)
+                    .setMessage(getString(R.string.advanced_confirm_origin_message,
+                            displayNameFor(targetVin), VehicleMeta.maskVin(targetVin),
+                            oldOrigin, nextOrigin.isEmpty() ? "—" : nextOrigin))
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(R.string.advanced_confirm_action, (d, w) ->
+                            persistAndFinish(finalTtl, finalCapacity, targetVin, rawBase, page))
+                    .show();
+            return;
+        }
+        persistAndFinish(finalTtl, finalCapacity, selectedVin, rawBase, page);
+    }
+
+    private void persistAndFinish(int ttlMinutes, float capacityKwh,
+                                  String targetVin, String rawBase, String page) {
         CarWebPrefs.setHideUrlBar(this, switchHideUrl.isChecked());
         CarWebPrefs.setOverdriveControlsVisibility(this, selectedControlsVisibility());
         if (configStore != null) {
@@ -443,8 +886,14 @@ public class AdvancedActivity extends AppCompatActivity {
                     ? VehicleStatusBroadcaster.MICROG_TARGET_PACKAGE
                     : VehicleStatusBroadcaster.DEFAULT_TARGET_PACKAGE);
         }
-        CarWebPrefs.setBaseUrl(this, rawBase);
-        CarWebPrefs.setDefaultPage(this, page);
+        if (targetVin != null && !targetVin.isEmpty()) {
+            OverdriveSession.BindResult result =
+                    OverdriveSession.saveEndpoint(this, targetVin, rawBase, page);
+            if (!result.ok()) {
+                showBindError(result);
+                return;
+            }
+        }
         finish();
     }
 
@@ -458,7 +907,8 @@ public class AdvancedActivity extends AppCompatActivity {
         }
     }
 
-    private ConfigStore resolveConfigStore() {        try {
+    private ConfigStore resolveConfigStore() {
+        try {
             BydWatchApp app = BydWatchApp.getInstance();
             return app != null ? app.getConfigStore() : null;
         } catch (RuntimeException unavailable) {
@@ -500,7 +950,7 @@ public class AdvancedActivity extends AppCompatActivity {
             String path = morePaths.get(moreId);
             if (path != null) return path;
         }
-        return "/vehicle-control.html";
+        return OverdriveSession.DEFAULT_PAGE;
     }
 
     private void updatePreview() {

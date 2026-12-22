@@ -662,6 +662,7 @@ public class BydRepositoryTest {
         private long overdriveJwtExpiry = 0L;
         private String overdriveDeviceId = "";
         private String overdriveOrigin = "";
+        private String overdriveVehiclesJson = "";
 
         @Override public String getOverdriveAccessCode() { return overdriveAccessCode; }
         @Override public void setOverdriveAccessCode(String code) { this.overdriveAccessCode = code != null ? code : ""; }
@@ -673,6 +674,8 @@ public class BydRepositoryTest {
         @Override public void setOverdriveDeviceId(String deviceId) { this.overdriveDeviceId = deviceId != null ? deviceId : ""; }
         @Override public String getOverdriveOrigin() { return overdriveOrigin; }
         @Override public void setOverdriveOrigin(String origin) { this.overdriveOrigin = origin != null ? origin : ""; }
+        @Override public String getOverdriveVehiclesJson() { return overdriveVehiclesJson; }
+        @Override public void setOverdriveVehiclesJson(String json) { this.overdriveVehiclesJson = json != null ? json : ""; }
         @Override public void clearOverdriveSession() {
             overdriveAccessCode = "";
             overdriveJwt = "";

@@ -7,10 +7,8 @@ import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
-import com.bydwatch.companion.lab.CarWebActivity;
 import com.bydwatch.companion.lab.CarWebPrefs;
 import com.bydwatch.companion.lab.OverdriveClient;
-import com.bydwatch.companion.lab.OverdriveControlActivity;
 import com.bydwatch.companion.lab.OverdriveSession;
 import com.bydwatch.companion.lab.OverdriveWork;
 
@@ -27,10 +25,14 @@ import org.robolectric.shadows.ShadowLooper;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class OverdriveControlsCardTest {
+
+    private static final String VIN_A = "TESTVIN000000000A";
+    private static final String VIN_B = "TESTVIN000000000B";
 
     private Context context;
 
@@ -50,21 +52,27 @@ public class OverdriveControlsCardTest {
 
     private void seed() {
         BydRepositoryTest.InMemoryConfigStore store = new BydRepositoryTest.InMemoryConfigStore();
-        store.setUsername("test@byd.id");
+        store.setUsername("test@example.com");
         store.setPassword("ValidPass123");
         store.setPin("123456");
         store.setRegion("id");
-        store.setVin("VIN_TEST");
+        store.setVin(VIN_A);
         BydRepositoryTest.FakeBydGateway gateway = new BydRepositoryTest.FakeBydGateway();
         BydRepository repository = new BydRepository(gateway, store);
         BydWatchApp.setTestDependencies(store, gateway, repository);
     }
 
+    private void bindVinA() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN_A, "dev-alpha", "code-alpha-1",
+                "jwt-1", 3600L, System.currentTimeMillis());
+    }
+
     @Test
     public void cardHiddenWhenToggleOff() {
         seed();
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        withCar(true);
+        bindVinA();
+        withCar(true, "dev-alpha");
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         ShadowLooper.idleMainLooper();
@@ -77,9 +85,8 @@ public class OverdriveControlsCardTest {
     public void cardVisibleWhenEnabledAndConnected() {
         seed();
         CarWebPrefs.setOverdriveControlsEnabled(context, true);
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
-        withCar(true);
+        bindVinA();
+        withCar(true, "dev-alpha");
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         ShadowLooper.idleMainLooper();
@@ -89,12 +96,41 @@ public class OverdriveControlsCardTest {
     }
 
     @Test
+    public void cardHiddenWhenLiveDeviceIdMismatchesBoundDevice() {
+        seed();
+        CarWebPrefs.setOverdriveControlsEnabled(context, true);
+        bindVinA();
+        withCar(true, "dev-impostor");
+
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        ShadowLooper.idleMainLooper();
+
+        assertEquals(android.view.View.GONE,
+                activity.findViewById(R.id.cardOverdriveControls).getVisibility());
+    }
+
+    @Test
+    public void cardDoesNotUseAnotherCarsOverdriveConfig() {
+        seed();
+        CarWebPrefs.setOverdriveControlsEnabled(context, true);
+        OverdriveSession.saveEndpoint(context, VIN_B, "http://10.0.0.20:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN_B, "dev-bravo", "code-bravo-1",
+                "jwt-b", 3600L, System.currentTimeMillis());
+        withCar(true, "dev-bravo");
+
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        ShadowLooper.idleMainLooper();
+
+        assertEquals(android.view.View.GONE,
+                activity.findViewById(R.id.cardOverdriveControls).getVisibility());
+    }
+
+    @Test
     public void cardShowsCurrentLimitAndScheduleSummary() {
         seed();
         CarWebPrefs.setOverdriveControlsEnabled(context, true);
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
-        withCar(true);
+        bindVinA();
+        withCar(true, "dev-alpha");
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         ShadowLooper.idleMainLooper();
@@ -114,8 +150,8 @@ public class OverdriveControlsCardTest {
     public void cardHiddenWhenLoginNeeded() {
         seed();
         CarWebPrefs.setOverdriveControlsEnabled(context, true);
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        withCar(true);
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/");
+        withCar(true, "dev-alpha");
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         ShadowLooper.idleMainLooper();
@@ -128,9 +164,8 @@ public class OverdriveControlsCardTest {
     public void cardHiddenWhenCarUnreachable() {
         seed();
         CarWebPrefs.setOverdriveControlsEnabled(context, true);
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
-        withCar(false);
+        bindVinA();
+        withCar(false, "dev-alpha");
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         ShadowLooper.idleMainLooper();
@@ -140,26 +175,11 @@ public class OverdriveControlsCardTest {
     }
 
     @Test
-    public void cardHiddenWithoutAddress() {
+    public void openButtonRedirectsToUnifiedChargingWithOverdriveExpanded() {
         seed();
         CarWebPrefs.setOverdriveControlsEnabled(context, true);
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
-        withCar(true);
-
-        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
-        ShadowLooper.idleMainLooper();
-
-        assertEquals(android.view.View.GONE,
-                activity.findViewById(R.id.cardOverdriveControls).getVisibility());
-    }
-
-    @Test
-    public void openButtonStartsNativeControls() {
-        seed();
-        CarWebPrefs.setOverdriveControlsEnabled(context, true);
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
-        withCar(true);
+        bindVinA();
+        withCar(true, "dev-alpha");
 
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         ShadowLooper.idleMainLooper();
@@ -167,31 +187,28 @@ public class OverdriveControlsCardTest {
 
         Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
         assertNotNull(next);
-        assertEquals(OverdriveControlActivity.class.getName(), next.getComponent().getClassName());
+        assertEquals(ChargingActivity.class.getName(), next.getComponent().getClassName());
+        assertEquals(VIN_A, next.getStringExtra(ChargingActivity.EXTRA_VIN));
+        assertTrue(next.getBooleanExtra(ChargingActivity.EXTRA_EXPAND_OVERDRIVE, false));
     }
 
-    /** A reachable car with a stored session. */
-    private void withCar(boolean reachable) {
-        OverdriveClient.setTransportForTesting(new OverdriveClient.Transport() {
-            @Override
-            public OverdriveClient.Response execute(String method, String url, String jwt, String body)
-                    throws java.io.IOException {
-                if (!reachable) throw new java.io.IOException("no route");
-                if (url.endsWith("/auth/status")) {
-                    return new OverdriveClient.Response(200, "{\"deviceId\":\"byd-a1b2c3d4\"}");
-                }
-                if (url.endsWith("/ac-charge-current-limit")) {
-                    return new OverdriveClient.Response(200,
-                            "{\"success\":true,\"supported\":true,\"state\":5,\"label\":\"Max\"}");
-                }
-                if (url.endsWith("/charging-schedule")) {
-                    return new OverdriveClient.Response(200,
-                            "{\"success\":true,\"supported\":true,\"enabled\":true,"
-                                    + "\"startChargeTime\":\"23:00\",\"endChargeTime\":\"06:00\","
-                                    + "\"chargeWay\":\"e\",\"source\":\"cloud\"}");
-                }
-                return new OverdriveClient.Response(404, "{}");
+    private void withCar(boolean reachable, String deviceId) {
+        OverdriveClient.setTransportForTesting((method, url, jwt, body) -> {
+            if (!reachable) throw new java.io.IOException("no route");
+            if (url.endsWith("/auth/status")) {
+                return new OverdriveClient.Response(200, "{\"deviceId\":\"" + deviceId + "\"}");
             }
+            if (url.endsWith("/ac-charge-current-limit")) {
+                return new OverdriveClient.Response(200,
+                        "{\"success\":true,\"supported\":true,\"state\":5,\"label\":\"Max\"}");
+            }
+            if (url.endsWith("/charging-schedule")) {
+                return new OverdriveClient.Response(200,
+                        "{\"success\":true,\"supported\":true,\"enabled\":true,"
+                                + "\"startChargeTime\":\"23:00\",\"endChargeTime\":\"06:00\","
+                                + "\"chargeWay\":\"e\",\"source\":\"cloud\"}");
+            }
+            return new OverdriveClient.Response(404, "{}");
         });
         OverdriveWork.setExecutorForTesting(Runnable::run);
     }

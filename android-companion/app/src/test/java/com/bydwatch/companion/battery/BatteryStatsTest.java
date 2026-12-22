@@ -677,4 +677,275 @@ public class BatteryStatsTest {
         assertEquals(10, summary.discharges.get(1).socDrop);
         assertEquals(6.0, summary.discharges.get(1).kwh, 1e-9);
     }
+
+    @Test
+    public void nearNonChargingFollowUpFiveMinutesExtendsNinetyNineToHundred() {
+        List<BatteryPoint> points = Arrays.asList(
+                point(1000L, 55, VehicleStatus.CHARGING_ACTIVE, null, 26200),
+                point(5000L, 99, VehicleStatus.CHARGING_ACTIVE, null, 26200),
+                point(5308L, 100, VehicleStatus.CHARGING_NONE, null, 26200));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 30.08f, 2050f, 2500f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        assertEquals(55, session.startSoc);
+        assertEquals(100, session.endSoc);
+        assertEquals(5308L, session.endTs);
+        assertFalse(session.endEstimated);
+        assertFalse(session.hasPower);
+        assertEquals(0.45 * 30.08, session.kwh, 1e-6);
+    }
+
+    @Test
+    public void nearNonChargingFollowUpTenMinutesExtendsNinetyNineToHundred() {
+        List<BatteryPoint> connectedFollowUp = Arrays.asList(
+                point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 26250),
+                point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 26250),
+                point(2427L, 100, VehicleStatus.CHARGING_CONNECTED, null, 26250));
+
+        List<BatteryStats.ChargeSession> connectedSessions =
+                BatteryStats.sessions(connectedFollowUp, 60f, 2f, 5f);
+
+        assertEquals(1, connectedSessions.size());
+        BatteryStats.ChargeSession connected = connectedSessions.get(0);
+        assertEquals(100, connected.endSoc);
+        assertEquals(2427L, connected.endTs);
+        assertFalse(connected.endEstimated);
+        assertTrue(connected.hasPower);
+        assertEquals(3.5, connected.kwh, 1e-9);
+
+        List<BatteryPoint> noneFollowUp = Arrays.asList(
+                point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 26250),
+                point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 26250),
+                point(2427L, 100, VehicleStatus.CHARGING_NONE, null, 26250));
+
+        List<BatteryStats.ChargeSession> noneSessions =
+                BatteryStats.sessions(noneFollowUp, 60f, 2f, 5f);
+
+        assertEquals(1, noneSessions.size());
+        BatteryStats.ChargeSession none = noneSessions.get(0);
+        assertEquals(100, none.endSoc);
+        assertEquals(2427L, none.endTs);
+        assertFalse(none.endEstimated);
+        assertTrue(none.hasPower);
+        assertEquals(3.5, none.kwh, 1e-9);
+    }
+
+    @Test
+    public void nearNonChargingFollowUpWithZeroRatedCapacityKeepsPoweredSessionVisibleAtHundred() {
+        List<BatteryPoint> points = Arrays.asList(
+                point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                point(2108L, 100, VehicleStatus.CHARGING_NONE, null, 1000));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 0f, 2f, 5f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        assertEquals(100, session.endSoc);
+        assertEquals(2108L, session.endTs);
+        assertTrue(session.hasPower);
+        assertEquals(3.5, session.kwh, 1e-9);
+        assertFalse(session.endEstimated);
+    }
+
+    @Test
+    public void nearNonChargingFollowUpDoesNotExtendInvalidOrAmbiguousEndpoints() {
+        List<List<BatteryPoint>> negativeCases = Arrays.asList(
+                // Same SOC
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 99, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Lower SOC
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 98, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Invalid SOC: 0
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 0, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Invalid SOC: 101
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 101, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Invalid SOC: null
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, null, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Unknown charging state: -1
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 100, VehicleStatus.CHARGING_UNKNOWN, null, 1000)),
+                // Unknown charging state: null
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 100, null, null, 1000)),
+                // Missing odometer on last charging point
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, null),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, null),
+                        point(2108L, 100, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Missing odometer on follow-up point
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 100, VehicleStatus.CHARGING_NONE, null, null)),
+                // Missing odometer on both
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, null),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, null),
+                        point(2108L, 100, VehicleStatus.CHARGING_NONE, null, null)),
+                // Odometer increased
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 100, VehicleStatus.CHARGING_NONE, null, 1001)),
+                // Odometer decreased
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(2108L, 100, VehicleStatus.CHARGING_NONE, null, 999)),
+                // Non-positive gap: 0s
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 100, VehicleStatus.CHARGING_NONE, null, 1000)),
+                // Non-positive gap: -10s
+                Arrays.asList(
+                        point(0L, 80, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1800L, 99, VehicleStatus.CHARGING_ACTIVE, 7.0, 1000),
+                        point(1790L, 100, VehicleStatus.CHARGING_NONE, null, 1000)));
+
+        for (int i = 0; i < negativeCases.size(); i++) {
+            List<BatteryStats.ChargeSession> sessions =
+                    BatteryStats.sessions(negativeCases.get(i), 60f, 2f, 5f);
+            assertEquals("case " + i + " session count", 1, sessions.size());
+            BatteryStats.ChargeSession session = sessions.get(0);
+            assertEquals("case " + i + " endSoc", 99, session.endSoc);
+            assertEquals("case " + i + " endTs", 1800L, session.endTs);
+            assertFalse("case " + i + " endEstimated", session.endEstimated);
+        }
+    }
+
+    @Test
+    public void dischargesComputeDistanceAndEstimatedConsumptionFromMonotonicOdometer() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 100, 1000),
+                drive(1800L, 92, 1020),
+                drive(3600L, 85, 1040),
+                charge(5400L, 85, 10.0),
+                drive(7200L, 90, null),
+                drive(8000L, 88, 1000),
+                drive(8800L, 85, 0),
+                drive(9600L, 83, null),
+                drive(10400L, 80, 1025),
+                drive(11200L, 78, -5));
+
+        List<BatteryStats.DischargeSession> out =
+                BatteryStats.discharges(points, 60f);
+
+        assertEquals(2, out.size());
+
+        BatteryStats.DischargeSession first = out.get(0);
+        assertEquals(Integer.valueOf(40), first.distanceKm);
+        assertEquals(9.0, first.kwh, 1e-9);
+        assertNotNull(first.estimatedKwhPer100Km);
+        assertEquals(22.5, first.estimatedKwhPer100Km, 1e-9);
+
+        BatteryStats.DischargeSession second = out.get(1);
+        assertEquals(Integer.valueOf(25), second.distanceKm);
+        assertEquals(7.2, second.kwh, 1e-9);
+        assertNotNull(second.estimatedKwhPer100Km);
+        assertEquals(28.8, second.estimatedKwhPer100Km, 1e-9);
+    }
+
+    @Test
+    public void dischargesHandleZeroDistanceParkedDrainWithoutConsumption() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(1800L, 75, 1000));
+
+        List<BatteryStats.DischargeSession> out =
+                BatteryStats.discharges(points, 60f);
+
+        assertEquals(1, out.size());
+        BatteryStats.DischargeSession session = out.get(0);
+        assertEquals(Integer.valueOf(0), session.distanceKm);
+        assertEquals(3.0, session.kwh, 1e-9);
+        assertNull(session.estimatedKwhPer100Km);
+    }
+
+    @Test
+    public void dischargesLeaveDistanceAndConsumptionNullWhenOdometerMissingOrSingleSample() {
+        List<List<BatteryPoint>> cases = Arrays.asList(
+                // All null odometers
+                Arrays.asList(drive(0L, 80, null), drive(1800L, 70, null)),
+                // Non-positive odometers
+                Arrays.asList(drive(0L, 80, 0), drive(1800L, 70, 0)),
+                Arrays.asList(drive(0L, 80, -10), drive(1800L, 70, 0)),
+                // Single valid odometer (start only)
+                Arrays.asList(drive(0L, 80, 1000), drive(1800L, 70, null)),
+                // Single valid odometer (end only)
+                Arrays.asList(drive(0L, 80, null), drive(1800L, 70, 1000)));
+
+        for (int i = 0; i < cases.size(); i++) {
+            List<BatteryStats.DischargeSession> out =
+                    BatteryStats.discharges(cases.get(i), 60f);
+            assertEquals("case " + i + " size", 1, out.size());
+            assertNull("case " + i + " distanceKm", out.get(0).distanceKm);
+            assertNull("case " + i + " estimatedKwhPer100Km", out.get(0).estimatedKwhPer100Km);
+        }
+    }
+
+    @Test
+    public void dischargesLeaveDistanceAndConsumptionNullWhenOdometerDecreases() {
+        List<List<BatteryPoint>> cases = Arrays.asList(
+                // Strictly decreasing
+                Arrays.asList(drive(0L, 80, 1050), drive(1800L, 70, 1040)),
+                // Non-monotonic dip in middle even though end > start
+                Arrays.asList(
+                        drive(0L, 80, 1000),
+                        drive(600L, 76, 1050),
+                        drive(1200L, 73, 1020),
+                        drive(1800L, 70, 1060)));
+
+        for (int i = 0; i < cases.size(); i++) {
+            List<BatteryStats.DischargeSession> out =
+                    BatteryStats.discharges(cases.get(i), 60f);
+            assertEquals("case " + i + " size", 1, out.size());
+            assertNull("case " + i + " distanceKm", out.get(0).distanceKm);
+            assertNull("case " + i + " estimatedKwhPer100Km", out.get(0).estimatedKwhPer100Km);
+        }
+    }
+
+    @Test
+    public void dischargesKeepDistanceButOmitEstimatedConsumptionWhenCapacityUnset() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 100, 1000),
+                drive(1800L, 85, 1040));
+
+        List<BatteryStats.DischargeSession> zeroCapacity =
+                BatteryStats.discharges(points, 0f);
+        assertEquals(1, zeroCapacity.size());
+        assertEquals(Integer.valueOf(40), zeroCapacity.get(0).distanceKm);
+        assertEquals(0.0, zeroCapacity.get(0).kwh, 1e-9);
+        assertNull(zeroCapacity.get(0).estimatedKwhPer100Km);
+
+        List<BatteryStats.DischargeSession> negativeCapacity =
+                BatteryStats.discharges(points, -10f);
+        assertEquals(1, negativeCapacity.size());
+        assertEquals(Integer.valueOf(40), negativeCapacity.get(0).distanceKm);
+        assertEquals(0.0, negativeCapacity.get(0).kwh, 1e-9);
+        assertNull(negativeCapacity.get(0).estimatedKwhPer100Km);
+    }
 }

@@ -538,12 +538,7 @@ public class VehicleWidgetProvider extends AppWidgetProvider {
                                     : (" err=" + (resp != null ? resp.err : "null"))));
                     if (resp != null && resp.ok && resp.state != null) {
                         persistStatus(context, resp.state, true, appWidgetId);
-                        if (showProgressBanner && resp.msg != null
-                                && resp.msg.contains("via Bluetooth")) {
-                            setTransientBanner(context, resp.msg);
-                        } else {
-                            clearTransientBanner(context);
-                        }
+                        clearTransientBanner(context);
                     } else if (showProgressBanner) {
                         setTransientBanner(context, shortWidgetErrorBanner(resp));
                     }

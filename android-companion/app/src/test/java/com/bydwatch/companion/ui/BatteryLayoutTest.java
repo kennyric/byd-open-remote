@@ -119,6 +119,23 @@ public class BatteryLayoutTest {
                 shareJson.contains("app:cornerRadius=\"999dp\""));
     }
 
+    @Test
+    public void readHelperNormalizesCrLfLineEndings() throws Exception {
+        File temp = Files.createTempFile("battery-layout-crlf-", ".xml").toFile();
+        try {
+            Files.write(temp.toPath(),
+                    ("<com.google.android.material.button.MaterialButtonToggleGroup\r\n"
+                            + "                    android:id=\"@+id/groupBatteryRange\"\r\n")
+                            .getBytes(StandardCharsets.UTF_8));
+            assertEquals(
+                    "<com.google.android.material.button.MaterialButtonToggleGroup\n"
+                            + "                    android:id=\"@+id/groupBatteryRange\"\n",
+                    read(temp));
+        } finally {
+            Files.deleteIfExists(temp.toPath());
+        }
+    }
+
     private static int count(String source, String needle) {
         int total = 0;
         int index = 0;
@@ -141,6 +158,12 @@ public class BatteryLayoutTest {
         File file = new File(relative);
         if (!file.isFile()) file = new File("app/" + relative);
         assertTrue("missing " + relative, file.isFile());
-        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        return read(file);
+    }
+
+    private static String read(File file) throws Exception {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
+                .replace("\r\n", "\n")
+                .replace("\r", "\n");
     }
 }

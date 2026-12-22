@@ -219,6 +219,34 @@ public class OverdriveClientTest {
         assertEquals("byd-a1b2c3d4", OverdriveClient.deviceId(BASE));
     }
 
+    @Test
+    public void mutatingMethodsUseNoRetryClientAndPreserveDefaults() {
+        okhttp3.OkHttpClient read = OverdriveClient.clientForMethod("GET");
+        okhttp3.OkHttpClient write = OverdriveClient.clientForMethod("POST");
+
+        assertTrue(read.retryOnConnectionFailure());
+        assertFalse(write.retryOnConnectionFailure());
+        assertEquals(read.connectTimeoutMillis(), write.connectTimeoutMillis());
+        assertEquals(read.readTimeoutMillis(), write.readTimeoutMillis());
+        assertEquals(read.callTimeoutMillis(), write.callTimeoutMillis());
+        assertFalse(read.followRedirects());
+        assertFalse(write.followRedirects());
+        assertFalse(read.followSslRedirects());
+        assertFalse(write.followSslRedirects());
+    }
+
+    @Test
+    public void mutatingBodyIsNonReplayableOneShotJson() throws Exception {
+        okhttp3.RequestBody body = OverdriveClient.nonReplayableJsonBody("{\"state\":4}");
+        assertTrue(body.isOneShot());
+        assertEquals("{\"state\":4}".getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+                body.contentLength());
+        assertTrue(body.contentType().toString().startsWith("application/json"));
+        okio.Buffer buffer = new okio.Buffer();
+        body.writeTo(buffer);
+        assertEquals("{\"state\":4}", buffer.readUtf8());
+    }
+
     private static JSONObject json(String body) {
         try {
             return new JSONObject(body);

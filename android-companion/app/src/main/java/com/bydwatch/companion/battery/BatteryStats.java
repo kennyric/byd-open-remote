@@ -82,9 +82,20 @@ public final class BatteryStats {
         public final int socDrop;
         public final double durationMin;
         public final double kwh;
+        @Nullable
+        public final Integer distanceKm;
+        @Nullable
+        public final Double estimatedKwhPer100Km;
 
         DischargeSession(long startTs, long endTs, int startSoc, int endSoc,
                          int socDrop, double durationMin, double kwh) {
+            this(startTs, endTs, startSoc, endSoc, socDrop, durationMin, kwh, null, null);
+        }
+
+        DischargeSession(long startTs, long endTs, int startSoc, int endSoc,
+                         int socDrop, double durationMin, double kwh,
+                         @Nullable Integer distanceKm,
+                         @Nullable Double estimatedKwhPer100Km) {
             this.startTs = startTs;
             this.endTs = endTs;
             this.startSoc = startSoc;
@@ -92,6 +103,8 @@ public final class BatteryStats {
             this.socDrop = socDrop;
             this.durationMin = durationMin;
             this.kwh = kwh;
+            this.distanceKm = distanceKm;
+            this.estimatedKwhPer100Km = estimatedKwhPer100Km;
         }
     }
 
@@ -187,13 +200,18 @@ public final class BatteryStats {
         long endTs = 0L;
         int startSoc = 0;
         int endSoc = 0;
+        Integer firstOdo = null;
+        Integer lastOdo = null;
+        int validOdoCount = 0;
+        boolean odoMonotonic = true;
         for (BatteryPoint point : points) {
             if (point == null) continue;
             boolean charging = point.charging != null
                     && point.charging == VehicleStatus.CHARGING_ACTIVE;
             if (charging) {
                 if (active) {
-                    addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc);
+                    addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc,
+                            firstOdo, lastOdo, validOdoCount, odoMonotonic);
                     active = false;
                 }
                 continue;
@@ -205,13 +223,30 @@ public final class BatteryStats {
                 startSoc = point.soc;
                 endTs = point.ts;
                 endSoc = point.soc;
+                firstOdo = null;
+                lastOdo = null;
+                validOdoCount = 0;
+                odoMonotonic = true;
             } else {
                 endTs = point.ts;
                 endSoc = point.soc;
             }
+            if (point.odoKm != null && point.odoKm > 0) {
+                if (firstOdo == null) {
+                    firstOdo = point.odoKm;
+                    lastOdo = point.odoKm;
+                } else {
+                    if (point.odoKm < lastOdo) {
+                        odoMonotonic = false;
+                    }
+                    lastOdo = point.odoKm;
+                }
+                validOdoCount++;
+            }
         }
         if (active) {
-            addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc);
+            addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc,
+                    firstOdo, lastOdo, validOdoCount, odoMonotonic);
         }
         return out;
     }
@@ -222,13 +257,26 @@ public final class BatteryStats {
     }
 
     private static void addDischarge(List<DischargeSession> out, float ratedKwh,
-                                     long startTs, long endTs, int startSoc, int endSoc) {
+                                     long startTs, long endTs, int startSoc, int endSoc,
+                                     @Nullable Integer firstOdo, @Nullable Integer lastOdo,
+                                     int validOdoCount, boolean odoMonotonic) {
         if (endSoc >= startSoc) return;
         int drop = startSoc - endSoc;
         double durationMin = Math.max(0L, endTs - startTs) / 60.0;
         double kwh = ratedKwh > 0f ? drop / 100.0 * ratedKwh : 0.0;
+        Integer distanceKm = null;
+        if (odoMonotonic && validOdoCount >= 2 && firstOdo != null && lastOdo != null) {
+            int delta = lastOdo - firstOdo;
+            if (delta >= 0) {
+                distanceKm = delta;
+            }
+        }
+        Double estimatedKwhPer100Km = null;
+        if (ratedKwh > 0f && kwh > 0.0 && distanceKm != null && distanceKm > 0) {
+            estimatedKwhPer100Km = kwh / distanceKm * 100.0;
+        }
         out.add(new DischargeSession(startTs, endTs, startSoc, endSoc,
-                drop, durationMin, kwh));
+                drop, durationMin, kwh, distanceKm, estimatedKwhPer100Km));
     }
 
     private static boolean canContinueAcrossGap(SessionBuilder builder, BatteryPoint next) {
@@ -246,12 +294,26 @@ public final class BatteryStats {
 
     private static void maybeExtendAcrossGap(SessionBuilder builder, BatteryPoint next) {
         long gap = next.ts - builder.lastTs;
-        if (gap <= MAX_CHARGING_GAP_SEC) return;
-        if (next.soc == null || builder.endSoc == null || next.soc <= builder.endSoc) return;
+        if (gap <= 0L) return;
+        if (next.soc == null || next.soc <= 0 || next.soc > 100) return;
+        if (builder.endSoc == null || builder.endSoc <= 0 || next.soc <= builder.endSoc) return;
         if (builder.lastOdoKm == null || next.odoKm == null) return;
         int odoDelta = next.odoKm - builder.lastOdoKm;
+        if (gap <= MAX_CHARGING_GAP_SEC) {
+            if (!isKnownNonCharging(next.charging)) return;
+            if (odoDelta != 0) return;
+            builder.extendObservedEnd(next.ts, next.soc);
+            return;
+        }
         if (odoDelta < 0 || odoDelta > MAX_ESTIMATED_ODO_DELTA_KM) return;
         builder.extendEnd(next.ts, next.soc);
+    }
+
+    private static boolean isKnownNonCharging(@Nullable Integer charging) {
+        return charging != null
+                && charging != VehicleStatus.CHARGING_UNKNOWN
+                && charging >= 0
+                && charging != VehicleStatus.CHARGING_ACTIVE;
     }
 
     private static void addSession(List<ChargeSession> out, SessionBuilder builder,
@@ -326,6 +388,11 @@ public final class BatteryStats {
             endTs = point.ts;
             endSoc = point.soc;
             lastOdoKm = point.odoKm;
+        }
+
+        void extendObservedEnd(long ts, int soc) {
+            endTs = ts;
+            endSoc = soc;
         }
 
         void extendEnd(long ts, int soc) {

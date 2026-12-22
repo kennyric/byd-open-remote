@@ -58,13 +58,19 @@ public final class OverdriveConnection {
         return normalized.endsWith("/") ? normalized + "status" : normalized + "/status";
     }
 
-    public static void check(Context context, Callback callback) {
+    public static void check(Context context, String vin, Callback callback) {
         Status test = testStatus;
         if (test != null) {
             callback.onResult(test);
             return;
         }
-        String base = CarWebPrefs.baseUrl(context);
+        String key = OverdriveSession.normalizeVin(vin);
+        if (key.isEmpty() || !OverdriveSession.isAccountValid(context, key)
+                || OverdriveSession.isBindingAmbiguous(context, key)) {
+            callback.onResult(Status.UNREACHABLE);
+            return;
+        }
+        String base = OverdriveSession.baseUrl(context, key);
         String reachUrl = statusUrl(base);
         if (reachUrl.isEmpty()) {
             callback.onResult(Status.UNREACHABLE);

@@ -111,6 +111,12 @@ public interface MapSurface {
     void centerOn(double lat, double lng);
 
     /**
+     * Places the camera immediately north-up with zero tilt at an exact target and zoom without
+     * mutating viewport padding. Used by Follow car playback and scrubbing.
+     */
+    default void setFollowCamera(double targetLat, double targetLng, double zoom) {}
+
+    /**
      * Insets the camera so points land in the part of the map the user can actually see, not under
      * the header or the bottom sheet. Applied by the next {@link #fit(List)}.
      */
@@ -129,6 +135,20 @@ public interface MapSurface {
                                        ExportSnapshotCallback callback) {
         snapshot(bitmap -> callback.onSnapshot(bitmap, visibleBounds()));
     }
+
+    /**
+     * Strict region capture that never falls back to the live map view. Rejects invalid regions,
+     * missing style readiness, antimeridian crossings, or snapshot errors via {@code onError}.
+     */
+    default void captureStrictExportSnapshot(double south, double west, double north, double east,
+                                             int logicalWidth, int logicalHeight, float pixelRatio,
+                                             boolean showAttribution,
+                                             StrictExportSnapshotCallback callback) {
+        callback.onError("unsupported");
+    }
+
+    /** Cancels any in-flight export snapshotter safely. */
+    default void cancelExportSnapshot() {}
 
     /** Shows or hides map markers and route polylines (used to capture a clean snapshot). */
     void setOverlaysVisible(boolean visible);
@@ -179,5 +199,12 @@ public interface MapSurface {
     /** An export-resolution snapshot plus the bounds it really covers. */
     interface ExportSnapshotCallback {
         void onSnapshot(Bitmap bitmap, double[] bounds);
+    }
+
+    /** Strict export snapshot result without live-map fallback. */
+    interface StrictExportSnapshotCallback {
+        void onSnapshot(Bitmap bitmap, double[] bounds);
+
+        void onError(String reason);
     }
 }

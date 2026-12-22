@@ -54,6 +54,21 @@ public class VehicleIconStoreTest {
     }
 
     @Test
+    public void saveSquareBitmapCenterCropsNonSquareInputTo1024Square() {
+        Bitmap wide = Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888);
+        wide.eraseColor(Color.GREEN);
+
+        String path = VehicleIconStore.saveSquareBitmap(context, VIN, wide);
+
+        assertNotNull(path);
+        assertTrue(path.endsWith(".jpg"));
+        Bitmap saved = BitmapFactory.decodeFile(path);
+        assertNotNull(saved);
+        assertEquals(1024, saved.getWidth());
+        assertEquals(1024, saved.getHeight());
+    }
+
+    @Test
     public void decodeSourceScalesLargeImagesDownToWorkingSize() throws Exception {
         File inFile = new File(context.getCacheDir(), "icon-source-test.png");
         Bitmap source = Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888);

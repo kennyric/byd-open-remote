@@ -22,6 +22,8 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 34)
 public class OverdriveSessionTest {
 
+    private static final String VIN = "TESTVIN000000000A";
+
     private Context context;
     private BydRepositoryTest.InMemoryConfigStore configStore;
 
@@ -41,55 +43,82 @@ public class OverdriveSessionTest {
 
     @Test
     public void changingTheAddressInvalidatesTheSession() {
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
-        OverdriveSession.setAccessCode(context, "x7k9m2p5");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
 
-        CarWebPrefs.setBaseUrl(context, "http://10.0.0.9:8080");
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.99:8080", "/");
 
-        assertNull(OverdriveSession.accessCode(context));
-        assertFalse(OverdriveSession.hasJwt(context, System.currentTimeMillis()));
+        assertNull(OverdriveSession.accessCode(context, VIN));
+        assertFalse(OverdriveSession.hasJwt(context, VIN, System.currentTimeMillis()));
+    }
+
+    @Test
+    public void repastingHttpsAddressWithExplicit443KeepsTheSession() {
+        OverdriveSession.saveEndpoint(context, VIN, "https://car.local", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
+
+        OverdriveSession.saveEndpoint(context, VIN, "https://car.local:443", "/");
+
+        assertEquals("https://car.local:443/", OverdriveSession.baseUrl(context, VIN));
+        assertEquals("x7k9m2p5", OverdriveSession.accessCode(context, VIN));
+        assertTrue(OverdriveSession.hasJwt(context, VIN, System.currentTimeMillis()));
+    }
+
+    @Test
+    public void correctingStoredHttps8080ToImplicit443InvalidatesTheSession() {
+        OverdriveSession.saveEndpoint(context, VIN, "https://car.local:8080", "/");
+        assertEquals("https://car.local:8080/", OverdriveSession.baseUrl(context, VIN));
+        assertEquals("https://car.local:8080/", OverdriveSession.entryUrl(context, VIN));
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
+
+        OverdriveSession.saveEndpoint(context, VIN, "https://car.local", "/");
+
+        assertEquals("https://car.local:443/", OverdriveSession.baseUrl(context, VIN));
+        assertNull(OverdriveSession.accessCode(context, VIN));
+        assertFalse(OverdriveSession.hasJwt(context, VIN, System.currentTimeMillis()));
+    }
+
+    @Test
+    public void changingHttpsPortInvalidatesTheSession() {
+        OverdriveSession.saveEndpoint(context, VIN, "https://car.local", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
+
+        OverdriveSession.saveEndpoint(context, VIN, "https://car.local:8443", "/");
+
+        assertEquals("https://car.local:8443/", OverdriveSession.baseUrl(context, VIN));
+        assertNull(OverdriveSession.accessCode(context, VIN));
+        assertFalse(OverdriveSession.hasJwt(context, VIN, System.currentTimeMillis()));
     }
 
     @Test
     public void accessCodeIsStoredEncryptedNotInPlainPrefs() {
-        OverdriveSession.setAccessCode(context, "x7k9m2p5");
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
 
-        assertEquals("x7k9m2p5", configStore.getOverdriveAccessCode());
+        assertTrue(configStore.getOverdriveVehiclesJson().contains("x7k9m2p5"));
         assertNull(context.getSharedPreferences("car_web", Context.MODE_PRIVATE)
                 .getString("overdrive_access_code", null));
-    }
-
-    @Test
-    public void legacyPlaintextSessionIsMigratedAndRemoved() {
-        context.getSharedPreferences("car_web", Context.MODE_PRIVATE)
-                .edit()
-                .putString("overdrive_access_code", "legacy123")
-                .putString("overdrive_jwt", "legacy-jwt")
-                .putLong("overdrive_jwt_expiry", 1_800_000_000_000L)
-                .putString("overdrive_device_id", "byd-legacy")
-                .apply();
-
-        assertEquals("legacy123", OverdriveSession.accessCode(context));
-        assertEquals("byd-legacy", OverdriveSession.deviceId(context));
-        assertTrue(OverdriveSession.hasJwt(context, 1_700_000_000_000L));
-        assertNull(context.getSharedPreferences("car_web", Context.MODE_PRIVATE)
-                .getString("overdrive_access_code", null));
-        assertEquals("legacy123", configStore.getOverdriveAccessCode());
     }
 
     @Test
     public void startsEmpty() {
-        assertFalse(OverdriveSession.hasAccessCode(context));
-        assertNull(OverdriveSession.jwt(context));
-        assertFalse(OverdriveSession.hasJwt(context, 0L));
+        assertFalse(OverdriveSession.hasAccessCode(context, VIN));
+        assertNull(OverdriveSession.jwt(context, VIN));
+        assertFalse(OverdriveSession.hasJwt(context, VIN, 0L));
     }
 
     @Test
     public void storesAccessCodeTrimmed() {
-        OverdriveSession.setAccessCode(context, "  X7K9M2P5 ");
-        assertEquals("X7K9M2P5", OverdriveSession.accessCode(context));
-        assertTrue(OverdriveSession.hasAccessCode(context));
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "  X7K9M2P5 ",
+                "", 3600L, 1L);
+        assertEquals("X7K9M2P5", OverdriveSession.accessCode(context, VIN));
+        assertTrue(OverdriveSession.hasAccessCode(context, VIN));
     }
 
     @Test
@@ -101,36 +130,40 @@ public class OverdriveSessionTest {
     @Test
     public void storesJwtWithExpiry() {
         long now = 1_700_000_000_000L;
-        OverdriveSession.setJwt(context, "header.payload.sig", 3600L, now);
-        assertEquals("header.payload.sig", OverdriveSession.jwt(context));
-        assertTrue(OverdriveSession.hasJwt(context, now + 1000L));
-        assertFalse(OverdriveSession.hasJwt(context, now + 3601L * 1000L));
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.setJwt(context, VIN, "header.payload.sig", 3600L, now);
+        assertEquals("header.payload.sig", OverdriveSession.jwt(context, VIN));
+        assertTrue(OverdriveSession.hasJwt(context, VIN, now + 1000L));
+        assertFalse(OverdriveSession.hasJwt(context, VIN, now + 3601L * 1000L));
     }
 
     @Test
-    public void clearForgetsEverything() {
-        OverdriveSession.setAccessCode(context, "x7k9m2p5");
-        OverdriveSession.setDeviceId(context, "byd-a1b2c3d4");
-        OverdriveSession.setJwt(context, "a.b.c", 3600L, 1L);
-        OverdriveSession.clear(context);
-        assertFalse(OverdriveSession.hasAccessCode(context));
-        assertNull(OverdriveSession.deviceId(context));
-        assertNull(OverdriveSession.jwt(context));
+    public void disconnectForgetsCredentialsAndDevice() {
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "a.b.c", 3600L, 1L);
+        OverdriveSession.disconnect(context, VIN);
+        assertFalse(OverdriveSession.hasAccessCode(context, VIN));
+        assertNull(OverdriveSession.deviceId(context, VIN));
+        assertNull(OverdriveSession.jwt(context, VIN));
     }
 
     @Test
     public void clearJwtKeepsAccessCode() {
-        OverdriveSession.setAccessCode(context, "x7k9m2p5");
-        OverdriveSession.setJwt(context, "a.b.c", 3600L, 1L);
-        OverdriveSession.clearJwt(context);
-        assertNull(OverdriveSession.jwt(context));
-        assertTrue(OverdriveSession.hasAccessCode(context));
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "a.b.c", 3600L, 1L);
+        OverdriveSession.clearJwt(context, VIN);
+        assertNull(OverdriveSession.jwt(context, VIN));
+        assertTrue(OverdriveSession.hasAccessCode(context, VIN));
     }
 
     @Test
-    public void carWebResetAlsoForgetsSession() {
-        OverdriveSession.setAccessCode(context, "x7k9m2p5");
+    public void carWebResetClearsPerVinSessions() {
+        OverdriveSession.saveEndpoint(context, VIN, "http://10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN, "dev-alpha", "x7k9m2p5",
+                "a.b.c", 3600L, 1L);
         CarWebPrefs.reset(context);
-        assertFalse(OverdriveSession.hasAccessCode(context));
+        assertFalse(OverdriveSession.hasAccessCode(context, VIN));
     }
 }

@@ -26,18 +26,27 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.ChargingException;
 import com.bydwatch.companion.data.ChargingSaveResult;
 import com.bydwatch.companion.data.ConfigStore;
+import com.bydwatch.companion.lab.AdvancedActivity;
+import com.bydwatch.companion.lab.CarWebActivity;
+import com.bydwatch.companion.lab.OverdriveApi;
+import com.bydwatch.companion.lab.OverdriveClient;
+import com.bydwatch.companion.lab.OverdriveSession;
+import com.bydwatch.companion.lab.OverdriveStartEligibility;
+import com.bydwatch.companion.lab.OverdriveWork;
 import com.bydwatch.companion.model.ChargingSchedule;
 import com.bydwatch.companion.model.ChargingStatus;
 import com.bydwatch.companion.model.VehicleMeta;
 import com.bydwatch.companion.model.VehicleSummary;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.color.MaterialColors;
@@ -53,12 +62,18 @@ import java.util.List;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Smart-charging page. Built on real Material 3 components, bound to an explicit VIN, and
  * using the same vehicle carousel pattern as the Controls page.
  */
 public class ChargingActivity extends AppCompatActivity {
+
+    public static final String EXTRA_VIN = "charging_vin";
+    public static final String EXTRA_EXPAND_OVERDRIVE = "expand_overdrive";
 
     static final String TIME_PICKER_START = "charging-time-start";
     static final String TIME_PICKER_END = "charging-time-end";
@@ -113,6 +128,95 @@ public class ChargingActivity extends AppCompatActivity {
     private boolean chargeNowStarting;
     private int chargeNowRequestGeneration;
 
+    private static final class CloudStatusSnapshot {
+        final String vin;
+        final ChargingStatus status;
+
+        CloudStatusSnapshot(String vin, ChargingStatus status) {
+            this.vin = OverdriveSession.normalizeVin(vin);
+            this.status = status;
+        }
+    }
+
+    private final AtomicReference<CloudStatusSnapshot> lastCloudStatus = new AtomicReference<>();
+
+    /** Immutable permit captured on the UI thread and revalidated right before any OverDrive write. */
+    private static final class OverdriveWritePermit {
+        final String vin;
+        final String origin;
+        final String deviceId;
+        final String accountKey;
+        final long sessionRevision;
+        final int generation;
+        final int startGeneration;
+        final String jwt;
+        final boolean requireFreshStartCheck;
+        final OverdriveStartEligibility.FreshCheck freshCheck;
+        final ConfigStore store;
+
+        OverdriveWritePermit(String vin, String origin, String deviceId, String accountKey,
+                             long sessionRevision, int generation, int startGeneration,
+                             String jwt, boolean requireFreshStartCheck,
+                             OverdriveStartEligibility.FreshCheck freshCheck,
+                             ConfigStore store) {
+            this.vin = OverdriveSession.normalizeVin(vin);
+            this.origin = origin != null ? origin.trim() : "";
+            this.deviceId = deviceId != null ? deviceId.trim() : "";
+            this.accountKey = accountKey != null ? accountKey.trim() : "";
+            this.sessionRevision = sessionRevision;
+            this.generation = generation;
+            this.startGeneration = startGeneration;
+            this.jwt = jwt != null ? jwt.trim() : "";
+            this.requireFreshStartCheck = requireFreshStartCheck;
+            this.freshCheck = freshCheck;
+            this.store = store;
+        }
+    }
+
+    private volatile ConfigStore odConfigStore;
+    private final AtomicBoolean odDestroyed = new AtomicBoolean(false);
+    private final AtomicReference<String> activeOdVin = new AtomicReference<>("");
+    private final AtomicInteger activeOdGeneration = new AtomicInteger(0);
+    private final AtomicInteger activeOdStartGeneration = new AtomicInteger(0);
+    private final AtomicBoolean activeOdConnected = new AtomicBoolean(false);
+
+    // Unified OverDrive controls (secondary start + expandable AC current limit)
+    private MaterialButton btnStartOverdrive;
+    private TextView tvOverdriveStartStatus;
+    private View cardOverdriveSection;
+    private View rowOdHeader;
+    private View layoutOdBody;
+    private MaterialButton btnOdExpandToggle;
+    private TextView tvOdStatusBadge;
+    private TextView tvOdDetail;
+    private MaterialButton btnOdRefresh;
+    private MaterialButton btnOdSetup;
+    private MaterialButton btnOdOpenDashboard;
+    private MaterialButtonToggleGroup toggleOdCurrentLimit;
+    private TextView tvOdCurrentHint;
+    private TextView tvOdActionStatus;
+
+    private boolean odExpanded;
+    private boolean odBinding;
+    private int odGeneration;
+    private int odStartGeneration;
+    private boolean odStartInFlight;
+    private OverdriveStartEligibility.FreshCheck odFreshCheck;
+    private boolean odConnected;
+
+    private static volatile long testClockNowMs = -1L;
+
+    @androidx.annotation.VisibleForTesting
+    public static void setNowMsForTesting(long nowMs) {
+        if (!BuildConfig.DEBUG) return;
+        testClockNowMs = nowMs;
+    }
+
+    private static long nowMs() {
+        long test = testClockNowMs;
+        return test >= 0L ? test : System.currentTimeMillis();
+    }
+
     private ValueAnimator indicatorAnimator;
     private ValueAnimator dayRowAnimator;
     private boolean dayRowShown;
@@ -128,6 +232,20 @@ public class ChargingActivity extends AppCompatActivity {
 
     public static Intent intent(Context context) {
         return new Intent(context, ChargingActivity.class);
+    }
+
+    public static Intent intent(Context context, @Nullable String vin) {
+        Intent intent = new Intent(context, ChargingActivity.class);
+        if (vin != null && !vin.trim().isEmpty()) {
+            intent.putExtra(EXTRA_VIN, OverdriveSession.normalizeVin(vin));
+        }
+        return intent;
+    }
+
+    public static Intent intentForOverdrive(Context context, @Nullable String vin) {
+        Intent intent = intent(context, vin);
+        intent.putExtra(EXTRA_EXPAND_OVERDRIVE, true);
+        return intent;
     }
 
     static boolean showCarousel(int vehicleCount) {
@@ -170,6 +288,8 @@ public class ChargingActivity extends AppCompatActivity {
         BydWatchApp app = (BydWatchApp) getApplication();
         repository = app.getRepository();
         configStore = app.getConfigStore();
+        odConfigStore = configStore;
+        odDestroyed.set(false);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_charging);
         bindViews();
@@ -194,18 +314,25 @@ public class ChargingActivity extends AppCompatActivity {
             return;
         }
         selectedVin = preferredVin();
+        odExpanded = !BuildConfig.DEMO_BUILD
+                && getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_EXPAND_OVERDRIVE, false);
+        applyOdExpandedState();
         renderCarousel();
         load(selectedVin);
+        refreshOverdriveSection(false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         refreshChargeNow();
+        refreshOverdriveSection(false);
     }
 
     @Override
     protected void onDestroy() {
+        invalidateOverdriveOnDestroy();
         io.shutdownNow();
         super.onDestroy();
     }
@@ -283,6 +410,7 @@ public class ChargingActivity extends AppCompatActivity {
         if (chargeNowButton != null) {
             chargeNowButton.setOnClickListener(v -> confirmStartChargingNow());
         }
+        bindOverdriveViews();
 
         // First layout must place the pill without animating from x=0.
         segmentIndicator.getViewTreeObserver().addOnPreDrawListener(
@@ -388,6 +516,16 @@ public class ChargingActivity extends AppCompatActivity {
     }
 
     private String preferredVin() {
+        String requested = getIntent() != null
+                ? getIntent().getStringExtra(EXTRA_VIN) : null;
+        if (requested != null && !requested.trim().isEmpty()) {
+            String wanted = OverdriveSession.normalizeVin(requested);
+            for (VehicleSummary vehicle : vehicles) {
+                if (vehicle != null && wanted.equals(OverdriveSession.normalizeVin(vehicle.vin))) {
+                    return vehicle.vin;
+                }
+            }
+        }
         String active = configStore != null ? configStore.getVin() : null;
         if (active != null) {
             for (VehicleSummary vehicle : vehicles) {
@@ -407,7 +545,9 @@ public class ChargingActivity extends AppCompatActivity {
         saving = false;
         if (vinChanged) {
             invalidateChargeNowForVinChange();
+            invalidateOverdriveForVinChange();
         }
+        activeOdVin.set(OverdriveSession.normalizeVin(vin));
         loadedVin = null;
         dirty = false;
         renderCarousel();
@@ -415,6 +555,7 @@ public class ChargingActivity extends AppCompatActivity {
         updateSaveState();
         if (vinChanged) {
             refreshChargeNow();
+            refreshOverdriveSection(false);
         }
         io.execute(() -> {
             try {
@@ -868,24 +1009,45 @@ public class ChargingActivity extends AppCompatActivity {
         clearChargeNowStatus();
         final String vin = selectedVin;
         final BydRepository repo = repository;
-        if (repo == null || vin == null || vin.trim().isEmpty()) return;
+        if (repo == null || vin == null || vin.trim().isEmpty()) {
+            lastCloudStatus.set(null);
+            updateOverdriveStartButton();
+            return;
+        }
         repo.getExecutor().execute(() -> {
             try {
                 ChargingStatus status = repo.getChargingStatus(vin);
                 runOnUiThread(() -> {
                     if (!isCurrentChargeNow(generation, vin)) return;
-                    if (status.offersChargeNow()) {
+                    lastCloudStatus.set(new CloudStatusSnapshot(vin, status));
+                    if (!ChargingStartGuard.isInFlight(vin)) {
+                        ChargingStartGuard.reconcileIfProven(vin, status);
+                    }
+                    if (status.offersChargeNow()
+                            && !ChargingStartGuard.isInFlight(vin)
+                            && !ChargingStartGuard.isOutcomeUnknown(vin)) {
                         chargeNowButton.setText(R.string.battery_charge_now);
                         chargeNowButton.setEnabled(true);
                         chargeNowButton.setVisibility(View.VISIBLE);
                     } else {
                         chargeNowButton.setVisibility(View.GONE);
+                        if (ChargingStartGuard.isOutcomeUnknown(vin)) {
+                            showChargeNowStatus(
+                                    getString(R.string.charging_start_outcome_unknown), true);
+                        }
                     }
+                    updateOverdriveStartButton();
                 });
             } catch (ChargingException failure) {
                 runOnUiThread(() -> {
                     if (!isCurrentChargeNow(generation, vin)) return;
+                    lastCloudStatus.set(null);
                     chargeNowButton.setVisibility(View.GONE);
+                    if (ChargingStartGuard.isOutcomeUnknown(vin)) {
+                        showChargeNowStatus(
+                                getString(R.string.charging_start_outcome_unknown), true);
+                    }
+                    updateOverdriveStartButton();
                 });
             }
         });
@@ -894,6 +1056,7 @@ public class ChargingActivity extends AppCompatActivity {
     private void invalidateChargeNowForVinChange() {
         chargeNowRequestGeneration++;
         chargeNowStarting = false;
+        lastCloudStatus.set(null);
         if (chargeNowButton != null) {
             chargeNowButton.setEnabled(true);
             chargeNowButton.setText(R.string.battery_charge_now);
@@ -909,6 +1072,14 @@ public class ChargingActivity extends AppCompatActivity {
 
     private void confirmStartChargingNow() {
         if (chargeNowStarting) return;
+        if (ChargingStartGuard.isInFlight(selectedVin)) {
+            showChargeNowStatus(getString(R.string.charging_start_in_flight), true);
+            return;
+        }
+        if (ChargingStartGuard.isOutcomeUnknown(selectedVin)) {
+            showChargeNowStatus(getString(R.string.charging_start_outcome_unknown), true);
+            return;
+        }
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.charging_charge_now_confirm_title)
                 .setMessage(R.string.charging_charge_now_confirm_message)
@@ -922,15 +1093,26 @@ public class ChargingActivity extends AppCompatActivity {
         if (chargeNowStarting || repository == null) return;
         final String vin = selectedVin;
         if (vin == null || vin.trim().isEmpty()) return;
+        final ChargingStartGuard.Token guardToken =
+                ChargingStartGuard.begin(vin, ChargingStartGuard.Transport.CLOUD);
+        if (guardToken == null) {
+            showChargeNowStatus(getString(ChargingStartGuard.isOutcomeUnknown(vin)
+                    ? R.string.charging_start_outcome_unknown
+                    : R.string.charging_start_in_flight), true);
+            updateOverdriveStartButton();
+            return;
+        }
         final int generation = ++chargeNowRequestGeneration;
         chargeNowStarting = true;
         clearChargeNowStatus();
         chargeNowButton.setEnabled(false);
         chargeNowButton.setText(R.string.battery_charge_now_starting);
+        updateOverdriveStartButton();
         final BydRepository repo = repository;
         repo.getExecutor().execute(() -> {
             try {
                 ChargingSaveResult result = repo.startChargingNow(vin);
+                ChargingStartGuard.completeKnown(guardToken);
                 runOnUiThread(() -> {
                     if (!isCurrentChargeNow(generation, vin)) return;
                     chargeNowStarting = false;
@@ -941,13 +1123,23 @@ public class ChargingActivity extends AppCompatActivity {
                         restoreChargeNowButton();
                         showChargeNowStatus(getString(R.string.battery_charge_now_not_confirmed), true);
                     }
+                    updateOverdriveStartButton();
                 });
             } catch (ChargingException failure) {
+                boolean unknown = failure.kind() == ChargingException.Kind.UNREACHABLE;
+                if (unknown) {
+                    ChargingStartGuard.completeUnknown(guardToken);
+                } else {
+                    ChargingStartGuard.completeKnown(guardToken);
+                }
                 runOnUiThread(() -> {
                     if (!isCurrentChargeNow(generation, vin)) return;
                     chargeNowStarting = false;
                     restoreChargeNowButton();
-                    showChargeNowStatus(chargeNowErrorMessage(failure.kind()), true);
+                    showChargeNowStatus(unknown
+                            ? getString(R.string.charging_unreachable)
+                            : chargeNowErrorMessage(failure.kind()), true);
+                    updateOverdriveStartButton();
                 });
             }
         });
@@ -999,6 +1191,707 @@ public class ChargingActivity extends AppCompatActivity {
                         (dialog, which) -> finish())
                 .setNegativeButton(R.string.charging_cancel, null)
                 .show();
+    }
+
+    // ------------------------------------------------------------------ OverDrive integration
+
+    private void bindOverdriveViews() {
+        btnStartOverdrive = findViewById(R.id.btnStartOverdrive);
+        tvOverdriveStartStatus = findViewById(R.id.tvOverdriveStartStatus);
+        cardOverdriveSection = findViewById(R.id.cardOverdriveSection);
+        rowOdHeader = findViewById(R.id.rowOdHeader);
+        layoutOdBody = findViewById(R.id.layoutOdBody);
+        btnOdExpandToggle = findViewById(R.id.btnOdExpandToggle);
+        tvOdStatusBadge = findViewById(R.id.tvOdStatusBadge);
+        tvOdDetail = findViewById(R.id.tvOdDetail);
+        btnOdRefresh = findViewById(R.id.btnOdRefresh);
+        btnOdSetup = findViewById(R.id.btnOdSetup);
+        btnOdOpenDashboard = findViewById(R.id.btnOdOpenDashboard);
+        toggleOdCurrentLimit = findViewById(R.id.toggleOdCurrentLimit);
+        tvOdCurrentHint = findViewById(R.id.tvOdCurrentHint);
+        tvOdActionStatus = findViewById(R.id.tvOdActionStatus);
+
+        if (BuildConfig.DEMO_BUILD) {
+            if (cardOverdriveSection != null) cardOverdriveSection.setVisibility(View.GONE);
+            if (btnStartOverdrive != null) btnStartOverdrive.setVisibility(View.GONE);
+            if (tvOverdriveStartStatus != null) tvOverdriveStartStatus.setVisibility(View.GONE);
+            return;
+        }
+
+        if (btnStartOverdrive != null) {
+            btnStartOverdrive.setOnClickListener(v -> confirmStartOverdrive());
+        }
+        if (tvOverdriveStartStatus != null) {
+            tvOverdriveStartStatus.setOnClickListener(v -> confirmClearUnknownStartLock());
+        }
+        if (chargeNowStatus != null) {
+            chargeNowStatus.setOnClickListener(v -> confirmClearUnknownStartLock());
+        }
+        View.OnClickListener toggleExpand = v -> {
+            odExpanded = !odExpanded;
+            applyOdExpandedState();
+            if (odExpanded) refreshOverdriveSection(false);
+        };
+        if (rowOdHeader != null) rowOdHeader.setOnClickListener(toggleExpand);
+        if (btnOdExpandToggle != null) btnOdExpandToggle.setOnClickListener(toggleExpand);
+        if (btnOdRefresh != null) btnOdRefresh.setOnClickListener(v -> refreshOverdriveSection(true));
+        if (btnOdSetup != null) {
+            btnOdSetup.setOnClickListener(v -> startActivity(
+                    AdvancedActivity.intent(this, selectedVin)));
+        }
+        if (btnOdOpenDashboard != null) {
+            btnOdOpenDashboard.setOnClickListener(v -> startActivity(
+                    CarWebActivity.intent(this, selectedVin, null, null)));
+        }
+        if (toggleOdCurrentLimit != null) {
+            toggleOdCurrentLimit.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
+                if (odBinding || !isChecked) return;
+                int state = odStateForButton(checkedId);
+                if (state != 0) writeOdCurrentLimit(state);
+            });
+        }
+        applyOdExpandedState();
+    }
+
+    private void applyOdExpandedState() {
+        if (layoutOdBody != null) {
+            layoutOdBody.setVisibility(odExpanded ? View.VISIBLE : View.GONE);
+        }
+        if (btnOdExpandToggle != null) {
+            btnOdExpandToggle.setText(odExpanded ? "▴" : "▾");
+        }
+    }
+
+    private int bumpOdGeneration() {
+        odGeneration++;
+        return activeOdGeneration.incrementAndGet();
+    }
+
+    private int bumpOdStartGeneration() {
+        odStartGeneration++;
+        return activeOdStartGeneration.incrementAndGet();
+    }
+
+    private void setOdConnected(boolean connected) {
+        odConnected = connected;
+        activeOdConnected.set(connected);
+    }
+
+    private ChargingStatus cloudStatusFor(String vin) {
+        CloudStatusSnapshot snap = lastCloudStatus.get();
+        String norm = OverdriveSession.normalizeVin(vin);
+        if (snap == null || norm.isEmpty() || !norm.equals(snap.vin)) return null;
+        return snap.status;
+    }
+
+    private OverdriveWritePermit captureOdWritePermit(String vin, boolean forStart,
+                                                      @Nullable OverdriveStartEligibility.FreshCheck freshCheck) {
+        if (odDestroyed.get() || !activeOdConnected.get() || !odConnected) return null;
+        String norm = OverdriveSession.normalizeVin(vin);
+        if (norm.isEmpty() || !norm.equals(activeOdVin.get())) return null;
+        if (OverdriveSession.isBindingAmbiguous(this, norm)) return null;
+        if (!OverdriveSession.isAccountValid(this, norm)) return null;
+        String origin = OverdriveSession.origin(this, norm);
+        String deviceId = OverdriveSession.deviceId(this, norm);
+        long now = nowMs();
+        if (origin.isEmpty() || deviceId == null || deviceId.isEmpty()
+                || !OverdriveSession.hasJwt(this, norm, now)) {
+            return null;
+        }
+        String jwt = OverdriveSession.jwt(this, norm);
+        if (jwt == null || jwt.isEmpty()) return null;
+        ConfigStore store = odConfigStore;
+        String accountKey = OverdriveSession.currentAccountKey(store);
+        long revision = OverdriveSession.revision(norm);
+        int gen = activeOdGeneration.get();
+        int startGen = forStart ? activeOdStartGeneration.get() : -1;
+        OverdriveWritePermit permit = new OverdriveWritePermit(
+                norm, origin, deviceId, accountKey, revision, gen, startGen,
+                jwt, forStart, freshCheck, store);
+        return isWritePermitValid(getApplicationContext(), permit, now) ? permit : null;
+    }
+
+    /** Thread-safe pre-send validity gate checked on the worker immediately before any OverDrive write. */
+    private boolean isWritePermitValid(Context app, OverdriveWritePermit permit, long now) {
+        if (permit == null || app == null) return false;
+        if (odDestroyed.get() || !activeOdConnected.get()) return false;
+        if (permit.vin.isEmpty() || !permit.vin.equals(activeOdVin.get())) return false;
+        if (permit.generation != activeOdGeneration.get()) return false;
+        if (permit.startGeneration >= 0 && permit.startGeneration != activeOdStartGeneration.get()) {
+            return false;
+        }
+        if (permit.origin.isEmpty() || permit.deviceId.isEmpty() || permit.jwt.isEmpty()) {
+            return false;
+        }
+        if (permit.sessionRevision != OverdriveSession.revision(permit.vin)) return false;
+        String currentAccount = OverdriveSession.currentAccountKey(permit.store);
+        if (!permit.accountKey.equals(currentAccount)) return false;
+        if (!OverdriveSession.isAccountValid(app, permit.vin)) return false;
+        if (OverdriveSession.isBindingAmbiguous(app, permit.vin)) return false;
+        String currentOrigin = OverdriveSession.origin(app, permit.vin);
+        if (!permit.origin.equalsIgnoreCase(currentOrigin)) return false;
+        String currentDevice = OverdriveSession.deviceId(app, permit.vin);
+        if (currentDevice == null || !permit.deviceId.equalsIgnoreCase(currentDevice)) return false;
+        if (!OverdriveSession.hasJwt(app, permit.vin, now)) return false;
+        String currentJwt = OverdriveSession.jwt(app, permit.vin);
+        if (currentJwt == null || !permit.jwt.equals(currentJwt)) return false;
+        if (permit.requireFreshStartCheck) {
+            return OverdriveStartEligibility.canStart(
+                    permit.freshCheck,
+                    permit.vin,
+                    currentOrigin,
+                    currentDevice,
+                    currentAccount,
+                    permit.sessionRevision,
+                    true,
+                    false,
+                    OverdriveSession.isOwnerAttested(app, permit.vin),
+                    cloudStatusFor(permit.vin),
+                    false,
+                    false,
+                    BuildConfig.DEMO_BUILD,
+                    now);
+        }
+        return true;
+    }
+
+    private void invalidateOverdriveOnDestroy() {
+        odDestroyed.set(true);
+        bumpOdGeneration();
+        bumpOdStartGeneration();
+        setOdConnected(false);
+        activeOdVin.set("");
+        odFreshCheck = null;
+        odStartInFlight = false;
+    }
+
+    private void invalidateOverdriveForVinChange() {
+        bumpOdGeneration();
+        bumpOdStartGeneration();
+        activeOdVin.set("");
+        odFreshCheck = null;
+        setOdConnected(false);
+        odStartInFlight = false;
+        clearOdActionStatus();
+        clearOdStartStatus();
+        updateOverdriveStartButton();
+        setOdControlsEnabled(false);
+    }
+
+    private void refreshOverdriveSection(boolean userInitiated) {
+        if (BuildConfig.DEMO_BUILD || cardOverdriveSection == null) return;
+        final String vin = selectedVin;
+        final int run = bumpOdGeneration();
+        activeOdVin.set(OverdriveSession.normalizeVin(vin));
+        odFreshCheck = null;
+        setOdConnected(false);
+        if (btnOdOpenDashboard != null) {
+            boolean showDash = configStore != null && configStore.isShowOverdriveMenu()
+                    && vin != null && !OverdriveSession.baseUrl(this, vin).isEmpty();
+            btnOdOpenDashboard.setVisibility(showDash ? View.VISIBLE : View.GONE);
+        }
+        updateOverdriveStartButton();
+        setOdControlsEnabled(false);
+
+        if (userInitiated && vin != null && !vin.trim().isEmpty()
+                && ChargingStartGuard.isOutcomeUnknown(vin)) {
+            // OverDrive read probes cannot prove whether charging started;
+            // request a fresh BYD Cloud status read instead of unlocking blindly.
+            refreshChargeNow();
+        }
+
+        if (vin == null || vin.trim().isEmpty()) {
+            renderOdBadge(getString(R.string.charging_od_not_setup), R.color.text_muted,
+                    getString(R.string.advanced_overdrive_no_vehicle));
+            return;
+        }
+        if (OverdriveSession.isBindingAmbiguous(this, vin)) {
+            renderOdBadge(getString(R.string.charging_od_conflict), R.color.accent_rose,
+                    getString(R.string.advanced_overdrive_ambiguous));
+            return;
+        }
+        if (!OverdriveSession.isAccountValid(this, vin)) {
+            renderOdBadge(getString(R.string.overdrive_status_login_needed), R.color.accent_amber,
+                    getString(R.string.charging_od_account_changed));
+            return;
+        }
+        final String base = OverdriveSession.baseUrl(this, vin);
+        final String boundDevice = OverdriveSession.deviceId(this, vin);
+        if (base.isEmpty()) {
+            renderOdBadge(getString(R.string.charging_od_not_setup), R.color.text_muted,
+                    getString(R.string.overdrive_status_detail_unreachable));
+            return;
+        }
+        final long revision = OverdriveSession.revision(vin);
+        final String accountKey = OverdriveSession.currentAccountKey(configStore);
+        renderOdBadge(getString(R.string.overdrive_status_checking), R.color.text_muted,
+                getString(R.string.overdrive_controls_detail_loading));
+
+        final Context app = getApplicationContext();
+        OverdriveWork.run(() -> {
+            long checkTime = nowMs();
+            String liveDeviceId = OverdriveClient.deviceId(base);
+            if (liveDeviceId == null) {
+                postOd(run, vin, revision, () -> renderOdBadge(
+                        getString(R.string.overdrive_status_unreachable), R.color.accent_rose,
+                        getString(R.string.overdrive_status_detail_unreachable)));
+                return;
+            }
+            if (boundDevice != null && !boundDevice.isEmpty()
+                    && !boundDevice.equalsIgnoreCase(liveDeviceId)) {
+                postOd(run, vin, revision, () -> renderOdBadge(
+                        getString(R.string.overdrive_status_unreachable), R.color.accent_rose,
+                        getString(R.string.charging_od_device_mismatch)));
+                return;
+            }
+            String jwt = OverdriveSession.hasJwt(app, vin, checkTime)
+                    ? OverdriveSession.jwt(app, vin) : null;
+            if (jwt == null) {
+                postOd(run, vin, revision, () -> renderOdBadge(
+                        getString(R.string.overdrive_status_login_needed), R.color.accent_amber,
+                        getString(R.string.overdrive_status_detail_login_needed)));
+                return;
+            }
+
+            OverdriveClient.Outcome<OverdriveApi.CurrentLimit> current =
+                    OverdriveClient.currentLimit(base, jwt);
+            if (current.authFailed()) {
+                OverdriveSession.clearJwtIfMatches(app, vin, revision, jwt);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || run != odGeneration || !isSameTarget(vin, selectedVin)) {
+                        return;
+                    }
+                    odFreshCheck = null;
+                    setOdConnected(false);
+                    renderOdBadge(getString(R.string.overdrive_status_login_needed),
+                            R.color.accent_amber,
+                            getString(R.string.overdrive_status_detail_login_needed));
+                    updateOverdriveStartButton();
+                });
+                return;
+            }
+
+            boolean nativeAuthed = current.ok();
+            String probeError = current.error;
+            if (!nativeAuthed && !current.unreachable()) {
+                // Fallback auth-readiness probe only: OverdriveClient has no other authenticated
+                // read endpoint besides ac-charge-current-limit and charging-schedule. The
+                // schedule payload is intentionally discarded — never displayed, stored, or edited.
+                OverdriveClient.Outcome<OverdriveApi.Schedule> authProbe =
+                        probeOverdriveNativeAuthFallback(base, jwt);
+                if (authProbe.authFailed()) {
+                    OverdriveSession.clearJwtIfMatches(app, vin, revision, jwt);
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || run != odGeneration || !isSameTarget(vin, selectedVin)) {
+                            return;
+                        }
+                        odFreshCheck = null;
+                        setOdConnected(false);
+                        renderOdBadge(getString(R.string.overdrive_status_login_needed),
+                                R.color.accent_amber,
+                                getString(R.string.overdrive_status_detail_login_needed));
+                        updateOverdriveStartButton();
+                    });
+                    return;
+                }
+                nativeAuthed = authProbe.ok();
+                if (!nativeAuthed && probeError == null) {
+                    probeError = authProbe.error;
+                }
+            }
+
+            long verifiedAt = nowMs();
+            OverdriveStartEligibility.FreshCheck check = new OverdriveStartEligibility.FreshCheck(
+                    vin,
+                    base,
+                    boundDevice != null ? boundDevice : "",
+                    liveDeviceId,
+                    accountKey,
+                    revision,
+                    verifiedAt,
+                    true,
+                    nativeAuthed);
+
+            final boolean isAuthed = nativeAuthed;
+            final String finalError = probeError;
+            postOd(run, vin, revision, () -> {
+                odFreshCheck = check;
+                setOdConnected(isAuthed);
+                if (isAuthed) {
+                    renderOdBadge(getString(R.string.overdrive_status_connected),
+                            R.color.accent_emerald,
+                            getString(R.string.overdrive_status_detail_connected));
+                } else {
+                    renderOdBadge(getString(R.string.overdrive_status_unreachable),
+                            R.color.accent_rose,
+                            finalError != null ? finalError
+                                    : getString(R.string.overdrive_controls_error_generic));
+                }
+                applyOdCurrentLimit(current.ok() ? current.value : null);
+                updateOverdriveStartButton();
+            });
+        });
+    }
+
+    /**
+     * Isolated read-only native authentication fallback used solely when the AC current limit
+     * endpoint fails without an auth or transport error (e.g. unsupported on a vehicle model).
+     * Never exposes or mutates any charging schedule.
+     */
+    private static OverdriveClient.Outcome<OverdriveApi.Schedule> probeOverdriveNativeAuthFallback(
+            String base, String jwt) {
+        return OverdriveClient.schedule(base, jwt);
+    }
+
+    private void postOd(int run, String vin, long revision, Runnable action) {
+        runOnUiThread(() -> {
+            if (isDestroyed()
+                    || run != odGeneration
+                    || !isSameTarget(vin, selectedVin)
+                    || revision != OverdriveSession.revision(vin)) {
+                return;
+            }
+            action.run();
+        });
+    }
+
+    private void renderOdBadge(String badge, int colorRes, String detail) {
+        if (tvOdStatusBadge != null) {
+            tvOdStatusBadge.setText(badge);
+            tvOdStatusBadge.setTextColor(androidx.core.content.ContextCompat.getColor(this, colorRes));
+        }
+        if (tvOdDetail != null) {
+            tvOdDetail.setText(detail);
+        }
+    }
+
+    private boolean isOverdriveStartEligibleNow() {
+        if (BuildConfig.DEMO_BUILD || selectedVin == null || selectedVin.trim().isEmpty()) {
+            return false;
+        }
+        String vin = selectedVin;
+        long now = nowMs();
+        return OverdriveStartEligibility.canStart(
+                odFreshCheck,
+                vin,
+                OverdriveSession.origin(this, vin),
+                OverdriveSession.deviceId(this, vin),
+                OverdriveSession.currentAccountKey(configStore),
+                OverdriveSession.revision(vin),
+                OverdriveSession.hasJwt(this, vin, now),
+                OverdriveSession.isBindingAmbiguous(this, vin),
+                OverdriveSession.isOwnerAttested(this, vin),
+                cloudStatusFor(vin),
+                ChargingStartGuard.isInFlight(vin),
+                ChargingStartGuard.isOutcomeUnknown(vin),
+                BuildConfig.DEMO_BUILD,
+                now);
+    }
+
+    private void updateOverdriveStartButton() {
+        if (btnStartOverdrive == null) return;
+        if (odStartInFlight) {
+            btnStartOverdrive.setVisibility(View.VISIBLE);
+            btnStartOverdrive.setEnabled(false);
+            btnStartOverdrive.setText(R.string.charging_start_overdrive_starting);
+            return;
+        }
+        if (isOverdriveStartEligibleNow()) {
+            btnStartOverdrive.setVisibility(View.VISIBLE);
+            btnStartOverdrive.setEnabled(true);
+            btnStartOverdrive.setText(R.string.charging_start_overdrive);
+        } else {
+            btnStartOverdrive.setVisibility(View.GONE);
+        }
+        if (ChargingStartGuard.isOutcomeUnknown(selectedVin)) {
+            showOdStartStatus(getString(R.string.charging_start_outcome_unknown), true);
+        }
+    }
+
+    private void confirmStartOverdrive() {
+        if (!isOverdriveStartEligibleNow()) {
+            showOdStartStatus(getString(R.string.charging_od_starting_conflict), true);
+            updateOverdriveStartButton();
+            return;
+        }
+        final String targetVin = selectedVin;
+        final String origin = OverdriveSession.origin(this, targetVin);
+        final String deviceId = OverdriveSession.deviceId(this, targetVin);
+        final long revision = OverdriveSession.revision(targetVin);
+        final String carName = displayCarName(targetVin);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.charging_start_overdrive_confirm_title)
+                .setMessage(getString(R.string.charging_start_overdrive_confirm_message,
+                        carName,
+                        VehicleMeta.maskVin(targetVin),
+                        origin,
+                        deviceId != null ? deviceId : ""))
+                .setNegativeButton(R.string.charging_charge_now_confirm_cancel, null)
+                .setPositiveButton(R.string.charging_charge_now_confirm_start,
+                        (dialog, which) -> dispatchOverdriveStart(targetVin, origin, deviceId, revision))
+                .show();
+    }
+
+    private void confirmClearUnknownStartLock() {
+        final String vin = selectedVin;
+        if (vin == null || vin.trim().isEmpty() || !ChargingStartGuard.isOutcomeUnknown(vin)) {
+            return;
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.charging_start_unknown_clear_title)
+                .setMessage(R.string.charging_start_unknown_clear_message)
+                .setNegativeButton(R.string.charging_cancel, null)
+                .setPositiveButton(R.string.charging_start_unknown_clear_confirm, (dialog, which) -> {
+                    if (isDestroyed() || !isSameTarget(vin, selectedVin)) return;
+                    ChargingStartGuard.reconcile(vin);
+                    clearOdStartStatus();
+                    showChargeNowStatus(getString(R.string.charging_start_unknown_cleared), false);
+                    updateOverdriveStartButton();
+                    refreshChargeNow();
+                })
+                .show();
+    }
+
+    private void dispatchOverdriveStart(String targetVin, String expectedOrigin,
+                                        String expectedDeviceId, long expectedRevision) {
+        if (!isSameTarget(targetVin, selectedVin)
+                || expectedRevision != OverdriveSession.revision(targetVin)
+                || !isOverdriveStartEligibleNow()) {
+            showOdStartStatus(getString(R.string.charging_od_starting_conflict), true);
+            updateOverdriveStartButton();
+            return;
+        }
+        final String jwt = OverdriveSession.jwt(this, targetVin);
+        final String currentOrigin = OverdriveSession.origin(this, targetVin);
+        final String currentDevice = OverdriveSession.deviceId(this, targetVin);
+        if (jwt == null || !currentOrigin.equalsIgnoreCase(expectedOrigin)
+                || expectedDeviceId == null || !expectedDeviceId.equalsIgnoreCase(currentDevice)) {
+            showOdStartStatus(getString(R.string.charging_od_starting_conflict), true);
+            updateOverdriveStartButton();
+            return;
+        }
+        final ChargingStartGuard.Token guardToken =
+                ChargingStartGuard.begin(targetVin, ChargingStartGuard.Transport.OVERDRIVE);
+        if (guardToken == null) {
+            showOdStartStatus(getString(ChargingStartGuard.isOutcomeUnknown(targetVin)
+                    ? R.string.charging_start_outcome_unknown
+                    : R.string.charging_start_in_flight), true);
+            updateOverdriveStartButton();
+            return;
+        }
+
+        final int startGen = bumpOdStartGeneration();
+        final OverdriveWritePermit permit = captureOdWritePermit(targetVin, true, odFreshCheck);
+        if (permit == null) {
+            ChargingStartGuard.completeKnown(guardToken);
+            showOdStartStatus(getString(R.string.charging_od_starting_conflict), true);
+            updateOverdriveStartButton();
+            return;
+        }
+
+        odStartInFlight = true;
+        clearOdStartStatus();
+        updateOverdriveStartButton();
+        if (chargeNowButton != null) chargeNowButton.setEnabled(false);
+
+        final Context app = getApplicationContext();
+        OverdriveWork.run(() -> {
+            // Final thread-safe send-time revalidation right before hitting the wire.
+            if (!isWritePermitValid(app, permit, nowMs())) {
+                ChargingStartGuard.completeKnown(guardToken);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || startGen != odStartGeneration
+                            || !isSameTarget(permit.vin, selectedVin)) {
+                        return;
+                    }
+                    odStartInFlight = false;
+                    if (chargeNowButton != null && !chargeNowStarting) {
+                        chargeNowButton.setEnabled(true);
+                    }
+                    showOdStartStatus(getString(R.string.charging_od_starting_conflict), true);
+                    updateOverdriveStartButton();
+                });
+                return;
+            }
+
+            OverdriveClient.Outcome<String> outcome =
+                    OverdriveClient.startCharging(permit.origin, permit.jwt);
+            if (outcome.unreachable()) {
+                ChargingStartGuard.completeUnknown(guardToken);
+            } else {
+                ChargingStartGuard.completeKnown(guardToken);
+            }
+            if (outcome.authFailed()) {
+                OverdriveSession.clearJwtIfMatches(
+                        app, permit.vin, permit.sessionRevision, permit.jwt);
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || startGen != odStartGeneration
+                        || !isSameTarget(permit.vin, selectedVin)) {
+                    return;
+                }
+                odStartInFlight = false;
+                if (chargeNowButton != null && !chargeNowStarting) {
+                    chargeNowButton.setEnabled(true);
+                }
+                if (outcome.authFailed()) {
+                    odFreshCheck = null;
+                    setOdConnected(false);
+                    renderOdBadge(getString(R.string.overdrive_status_login_needed),
+                            R.color.accent_amber,
+                            getString(R.string.overdrive_status_detail_login_needed));
+                    showOdStartStatus(getString(R.string.overdrive_status_login_needed), true);
+                } else if (outcome.unreachable()) {
+                    showOdStartStatus(getString(R.string.charging_start_outcome_unknown), true);
+                } else if (outcome.ok()) {
+                    showOdStartStatus(getString(R.string.charging_start_overdrive_started), false);
+                } else {
+                    showOdStartStatus(outcome.error != null ? outcome.error
+                            : getString(R.string.overdrive_controls_error_generic), true);
+                }
+                updateOverdriveStartButton();
+            });
+        });
+    }
+
+    private void applyOdCurrentLimit(OverdriveApi.CurrentLimit limit) {
+        odBinding = true;
+        try {
+            boolean adjustable = odConnected && limit != null && limit.supported && limit.state > 0;
+            if (toggleOdCurrentLimit != null) {
+                toggleOdCurrentLimit.setEnabled(adjustable);
+                toggleOdCurrentLimit.clearChecked();
+                if (limit != null && limit.state > 0) {
+                    int btn = odButtonForState(limit.state);
+                    if (btn != View.NO_ID) toggleOdCurrentLimit.check(btn);
+                }
+            }
+            if (tvOdCurrentHint != null) {
+                tvOdCurrentHint.setText(limit != null && !limit.supported
+                        ? R.string.overdrive_current_unsupported
+                        : R.string.overdrive_current_hint);
+            }
+        } finally {
+            odBinding = false;
+        }
+    }
+
+    private void writeOdCurrentLimit(int state) {
+        final OverdriveWritePermit permit = captureOdWritePermit(selectedVin, false, null);
+        if (permit == null) {
+            renderOdBadge(getString(R.string.overdrive_status_login_needed), R.color.accent_amber,
+                    getString(R.string.overdrive_status_detail_login_needed));
+            return;
+        }
+        setOdControlsEnabled(false);
+        final Context app = getApplicationContext();
+        OverdriveWork.run(() -> {
+            if (!isWritePermitValid(app, permit, nowMs())) {
+                postOd(permit.generation, permit.vin, permit.sessionRevision, () -> {
+                    odFreshCheck = null;
+                    setOdConnected(false);
+                    setOdControlsEnabled(false);
+                    showOdActionStatus(getString(R.string.charging_od_starting_conflict), true);
+                    updateOverdriveStartButton();
+                });
+                return;
+            }
+            OverdriveClient.Outcome<OverdriveApi.CurrentLimit> outcome =
+                    OverdriveClient.setCurrentLimit(permit.origin, permit.jwt, state);
+            if (outcome.authFailed()) {
+                OverdriveSession.clearJwtIfMatches(
+                        app, permit.vin, permit.sessionRevision, permit.jwt);
+            }
+            postOd(permit.generation, permit.vin, permit.sessionRevision, () -> {
+                setOdControlsEnabled(true);
+                if (outcome.authFailed()) {
+                    odFreshCheck = null;
+                    setOdConnected(false);
+                    renderOdBadge(getString(R.string.overdrive_status_login_needed),
+                            R.color.accent_amber,
+                            getString(R.string.overdrive_status_detail_login_needed));
+                    updateOverdriveStartButton();
+                    return;
+                }
+                if (!outcome.ok()) {
+                    showOdActionStatus(outcome.error != null ? outcome.error
+                            : getString(R.string.overdrive_controls_error_generic), true);
+                    refreshOverdriveSection(false);
+                    return;
+                }
+                applyOdCurrentLimit(outcome.value);
+                if (outcome.value != null && outcome.value.label != null) {
+                    showOdActionStatus(getString(R.string.overdrive_current_applied,
+                            outcome.value.label), false);
+                }
+            });
+        });
+    }
+
+    private void setOdControlsEnabled(boolean enabled) {
+        if (toggleOdCurrentLimit != null) toggleOdCurrentLimit.setEnabled(enabled);
+    }
+
+    private void clearOdActionStatus() {
+        if (tvOdActionStatus == null) return;
+        tvOdActionStatus.setVisibility(View.GONE);
+        tvOdActionStatus.setText("");
+    }
+
+    private void showOdActionStatus(String message, boolean error) {
+        if (tvOdActionStatus == null) return;
+        tvOdActionStatus.setVisibility(View.VISIBLE);
+        tvOdActionStatus.setText(message);
+        tvOdActionStatus.setTextColor(androidx.core.content.ContextCompat.getColor(this,
+                error ? R.color.accent_rose : R.color.accent_emerald));
+    }
+
+    private void clearOdStartStatus() {
+        if (tvOverdriveStartStatus == null) return;
+        tvOverdriveStartStatus.setVisibility(View.GONE);
+        tvOverdriveStartStatus.setText("");
+    }
+
+    private void showOdStartStatus(String message, boolean error) {
+        if (tvOverdriveStartStatus == null) return;
+        tvOverdriveStartStatus.setVisibility(View.VISIBLE);
+        tvOverdriveStartStatus.setText(message);
+        tvOverdriveStartStatus.setTextColor(androidx.core.content.ContextCompat.getColor(this,
+                error ? R.color.accent_rose : R.color.accent_emerald));
+    }
+
+    private String displayCarName(String vin) {
+        String norm = OverdriveSession.normalizeVin(vin);
+        if (configStore != null) {
+            String custom = configStore.getVehicleCustomName(norm);
+            if (custom != null && !custom.trim().isEmpty()) return custom.trim();
+        }
+        for (VehicleSummary car : vehicles) {
+            if (car != null && norm.equals(OverdriveSession.normalizeVin(car.vin))) {
+                return VehicleSummary.formatDisplayModel(car.watchShortLabel());
+            }
+        }
+        return VehicleMeta.maskVin(norm);
+    }
+
+    private static int odButtonForState(int state) {
+        switch (state) {
+            case OverdriveApi.STATE_6A: return R.id.btnOdCurrent6;
+            case OverdriveApi.STATE_8A: return R.id.btnOdCurrent8;
+            case OverdriveApi.STATE_10A: return R.id.btnOdCurrent10;
+            case OverdriveApi.STATE_16A: return R.id.btnOdCurrent16;
+            case OverdriveApi.STATE_MAX: return R.id.btnOdCurrentMax;
+            default: return View.NO_ID;
+        }
+    }
+
+    private static int odStateForButton(int id) {
+        if (id == R.id.btnOdCurrent6) return OverdriveApi.STATE_6A;
+        if (id == R.id.btnOdCurrent8) return OverdriveApi.STATE_8A;
+        if (id == R.id.btnOdCurrent10) return OverdriveApi.STATE_10A;
+        if (id == R.id.btnOdCurrent16) return OverdriveApi.STATE_16A;
+        if (id == R.id.btnOdCurrentMax) return OverdriveApi.STATE_MAX;
+        return 0;
     }
 
     private String messageFor(ChargingException.Kind kind) {

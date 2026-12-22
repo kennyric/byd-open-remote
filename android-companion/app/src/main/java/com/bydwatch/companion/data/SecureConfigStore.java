@@ -67,6 +67,7 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_OVERDRIVE_JWT_EXPIRY = "byd_overdrive_jwt_expiry";
     private static final String PREF_OVERDRIVE_DEVICE_ID = "byd_overdrive_device_id";
     private static final String PREF_OVERDRIVE_ORIGIN = "byd_overdrive_origin";
+    private static final String PREF_OVERDRIVE_VEHICLES_JSON = "byd_overdrive_vehicles_json";
     private static final String PREF_ALERTS_ENABLED = "byd_alerts_enabled";
     private static final String PREF_DISCLAIMER_ACCEPTED = "byd_disclaimer_accepted";
     private static final String PREF_WIDGET_SYNC_MINUTES = "byd_widget_sync_minutes";
@@ -101,6 +102,7 @@ public class SecureConfigStore implements ConfigStore {
     private static final String PREF_TIMELAPSE_BRANDING = "timelapse_branding";
     private static final String PREF_TIMELAPSE_EXPORT_SECONDS = "timelapse_export_seconds";
     private static final String PREF_TIMELAPSE_PREVIEW_SECONDS = "timelapse_preview_seconds";
+    private static final String PREF_TIMELAPSE_CAMERA_MODE = "timelapse_camera_mode";
     private static final String PREF_DRIVE_BURST_UNTIL_MS = "byd_drive_burst_until_ms";
     private static final String PREF_SUPPORT_CARD_DISMISSED = "byd_support_card_dismissed";
     private static final String PREF_JOURNEY_TRACKING_PROMPT_DISMISSED = "journey_tracking_prompt_dismissed";
@@ -763,6 +765,20 @@ public class SecureConfigStore implements ConfigStore {
     }
 
     @Override
+    public String getOverdriveVehiclesJson() {
+        return prefs.getString(PREF_OVERDRIVE_VEHICLES_JSON, "");
+    }
+
+    @Override
+    public void setOverdriveVehiclesJson(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            prefs.edit().remove(PREF_OVERDRIVE_VEHICLES_JSON).apply();
+        } else {
+            prefs.edit().putString(PREF_OVERDRIVE_VEHICLES_JSON, json).apply();
+        }
+    }
+
+    @Override
     public boolean isAlertsEnabled() {
         return prefs.getBoolean(PREF_ALERTS_ENABLED, false);
     }
@@ -1103,6 +1119,18 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public void setTimelapsePreviewSeconds(int seconds) {
         prefs.edit().putInt(PREF_TIMELAPSE_PREVIEW_SECONDS, seconds).apply();
+    }
+
+    @Override
+    public String getTimelapseCameraMode() {
+        return ConfigStore.normalizeTimelapseCameraMode(
+                prefs.getString(PREF_TIMELAPSE_CAMERA_MODE, DEFAULT_TIMELAPSE_CAMERA_MODE));
+    }
+
+    @Override
+    public void setTimelapseCameraMode(String mode) {
+        prefs.edit().putString(PREF_TIMELAPSE_CAMERA_MODE,
+                ConfigStore.normalizeTimelapseCameraMode(mode)).apply();
     }
 
     @Override

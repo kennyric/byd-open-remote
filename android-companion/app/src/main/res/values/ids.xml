@@ -9,4 +9,6 @@
     <item name="tvDebugMapZoomLabel" type="id" />
     <item name="btnDebugMapZoomMinus" type="id" />
     <item name="btnDebugMapZoomPlus" type="id" />
+    <item name="tag_nav_item_default_bg" type="id" />
+    <item name="tag_nav_item_default_text_colors" type="id" />
 </resources>

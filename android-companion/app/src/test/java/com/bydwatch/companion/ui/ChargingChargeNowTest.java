@@ -65,6 +65,7 @@ public class ChargingChargeNowTest {
             controller = null;
         }
         repository.shutdown();
+        ChargingStartGuard.resetForTesting();
         BydWatchApp.resetForTesting();
         ChargingMotion.resetForTesting();
     }
@@ -233,6 +234,7 @@ public class ChargingChargeNowTest {
         AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         assertNotNull(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         settle(activity);
 
         MaterialButton button = button(activity);
@@ -268,8 +270,10 @@ public class ChargingChargeNowTest {
     }
 
     private void settle(ChargingActivity activity) throws Exception {
-        repository.getExecutor().submit(() -> { }).get(5, TimeUnit.SECONDS);
+        // Drain pending main-looper UI events (e.g. AlertDialog button callbacks) before the
+        // executor barrier so work they enqueue is included in the wait, then drain the UI result.
         ShadowLooper.idleMainLooper();
+        repository.getExecutor().submit(() -> { }).get(5, TimeUnit.SECONDS);
         ShadowLooper.idleMainLooper();
     }
 

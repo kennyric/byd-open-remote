@@ -22,14 +22,15 @@ import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.R;
 
 /**
- * WebView bridge to the car's Overdrive server.
+ * WebView bridge to one vehicle's OverDrive server.
  *
- * <p>The page comes from Advanced (car address + default page). A blank address
- * leaves the screen closed; the URL bar is hidden by default and appears
- * automatically when a page leaves the configured origin.
+ * <p>Bound explicitly to {@link #EXTRA_VIN}. A missing VIN, blank address, or ambiguous
+ * same-origin/duplicate-device binding leaves the WebView closed rather than falling back
+ * to another car's URL or session.
  */
 public class CarWebActivity extends AppCompatActivity {
 
+    public static final String EXTRA_VIN = "overdrive_vin";
     public static final String EXTRA_PAGE = "overdrive_page";
     public static final String EXTRA_SCROLL_ID = "overdrive_scroll_id";
 
@@ -39,9 +40,17 @@ public class CarWebActivity extends AppCompatActivity {
     private View rowUrl;
     private View emptyState;
     private String scrollTarget = "";
+    private String boundVin = "";
 
     public static Intent intent(Context context, String page, String scrollId) {
+        return intent(context, null, page, scrollId);
+    }
+
+    public static Intent intent(Context context, String vin, String page, String scrollId) {
         Intent intent = new Intent(context, CarWebActivity.class);
+        if (vin != null && !vin.trim().isEmpty()) {
+            intent.putExtra(EXTRA_VIN, OverdriveSession.normalizeVin(vin));
+        }
         if (page != null) intent.putExtra(EXTRA_PAGE, page);
         if (scrollId != null) intent.putExtra(EXTRA_SCROLL_ID, scrollId);
         return intent;
@@ -73,7 +82,7 @@ public class CarWebActivity extends AppCompatActivity {
         if (open != null) open.setOnClickListener(v -> loadFromField());
         View advanced = findViewById(R.id.btnOverdriveAdvanced);
         if (advanced != null) advanced.setOnClickListener(v ->
-                startActivity(new android.content.Intent(this, AdvancedActivity.class)));
+                startActivity(AdvancedActivity.intent(this, boundVin)));
         if (etUrl != null) {
             etUrl.setOnEditorActionListener((v, actionId, event) -> {
                 if (actionId == EditorInfo.IME_ACTION_GO) {
@@ -118,7 +127,7 @@ public class CarWebActivity extends AppCompatActivity {
                 // never hidden while a page outside the configured scheme/host/port is on screen.
                 if (rowUrl != null && url != null) {
                     boolean crossOrigin =
-                            !CarWebUrl.sameOrigin(url, CarWebPrefs.baseUrl(CarWebActivity.this));
+                            !CarWebUrl.sameOrigin(url, OverdriveSession.baseUrl(CarWebActivity.this, boundVin));
                     rowUrl.setVisibility(!CarWebPrefs.hideUrlBar(CarWebActivity.this) || crossOrigin
                             ? View.VISIBLE : View.GONE);
                 }
@@ -155,18 +164,26 @@ public class CarWebActivity extends AppCompatActivity {
         boolean hideBar = CarWebPrefs.hideUrlBar(this);
         if (rowUrl != null) rowUrl.setVisibility(hideBar ? View.GONE : View.VISIBLE);
 
+        boundVin = OverdriveSession.normalizeVin(getIntent().getStringExtra(EXTRA_VIN));
         String pageExtra = getIntent().getStringExtra(EXTRA_PAGE);
         String rawScroll = getIntent().getStringExtra(EXTRA_SCROLL_ID);
         scrollTarget = rawScroll != null
                 ? rawScroll.replaceAll("[^A-Za-z0-9_-]", "") : "";
 
+        boolean blocked = boundVin.isEmpty()
+                || OverdriveSession.isBindingAmbiguous(this, boundVin)
+                || !OverdriveSession.isAccountValid(this, boundVin);
         String url;
-        if (pageExtra != null && !pageExtra.trim().isEmpty()) {
+        if (blocked) {
+            url = "";
+        } else if (pageExtra != null && !pageExtra.trim().isEmpty()) {
             // Explicit page (for example the login button): resolve it against the server root.
-            url = CarWebUrl.resolve(CarWebPrefs.baseUrl(this), pageExtra);
+            url = CarWebUrl.resolve(OverdriveSession.baseUrl(this, boundVin), pageExtra);
         } else {
             // A pasted page URL opens exactly as entered; a bare address uses the page setting.
-            url = CarWebUrl.entry(CarWebPrefs.entryUrl(this), CarWebPrefs.defaultPage(this));
+            url = CarWebUrl.entry(
+                    OverdriveSession.entryUrl(this, boundVin),
+                    OverdriveSession.defaultPage(this, boundVin));
         }
         url = CarWebUrl.withFragment(url, scrollTarget);
         if (url.isEmpty()) {

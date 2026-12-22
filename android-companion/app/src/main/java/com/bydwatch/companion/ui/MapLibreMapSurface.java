@@ -97,6 +97,11 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     private List<TrailSegment> fadingTrail = Collections.emptyList();
     private List<Point> fadingStops = Collections.emptyList();
+    @Nullable
+    private List<TrailSegment> lastUploadedTrail;
+    @Nullable
+    private List<Point> lastUploadedStops;
+    private boolean ghostLayerPopulated;
 
     private boolean overlaysVisible = true;
     private boolean nonInteractive;
@@ -117,6 +122,8 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
     @Nullable
     private List<Point> pendingFit;
     private double pendingFitZoom = CONTEXT_ZOOM;
+    @Nullable
+    private double[] pendingFollowCamera;
 
     @Nullable
     private MapSnapshotter activeSnapshotter;
@@ -407,6 +414,9 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
             }
 
             setTrailLayersVisible(overlaysVisible);
+            lastUploadedTrail = null;
+            lastUploadedStops = null;
+            ghostLayerPopulated = false;
         } catch (RuntimeException alreadyThere) {
             LocationStore.diag("[map] initTrailLayers failed: " + alreadyThere);
         }
@@ -414,54 +424,105 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     @Override
     public void setFadingTrail(List<TrailSegment> segments, List<Point> stops) {
-        fadingTrail = segments != null ? new ArrayList<>(segments) : Collections.emptyList();
-        fadingStops = stops != null ? new ArrayList<>(stops) : Collections.emptyList();
-        if (!fadingTrail.isEmpty()) {
+        List<TrailSegment> nextTrail = segments != null
+                ? new ArrayList<>(segments) : Collections.emptyList();
+        List<Point> nextStops = stops != null
+                ? new ArrayList<>(stops) : Collections.emptyList();
+        boolean clearedRoute = false;
+        if (!nextTrail.isEmpty() && (!route.isEmpty() || routeSplit != -1)) {
             route.clear();
             routeSplit = -1;
+            clearedRoute = true;
         }
+        fadingTrail = nextTrail;
+        fadingStops = nextStops;
         if (map != null && styleLoaded && overlaysVisible) {
-            redrawRoute();
+            if (clearedRoute || recordedLine != null || inferredLine != null || !route.isEmpty()) {
+                redrawRoute();
+            }
             redrawFadingTrail();
         }
+    }
+
+    static boolean samePoints(@Nullable List<Point> a, @Nullable List<Point> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Point pa = a.get(i);
+            Point pb = b.get(i);
+            if (pa == pb) continue;
+            if (pa == null || pb == null) return false;
+            if (Double.compare(pa.lat, pb.lat) != 0 || Double.compare(pa.lng, pb.lng) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static boolean sameTrailSegments(@Nullable List<TrailSegment> a,
+                                     @Nullable List<TrailSegment> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            TrailSegment sa = a.get(i);
+            TrailSegment sb = b.get(i);
+            if (sa == sb) continue;
+            if (sa == null || sb == null) return false;
+            if (Float.compare(sa.freshness, sb.freshness) != 0
+                    || !samePoints(sa.points, sb.points)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void redrawFadingTrail() {
         if (ghostTrailSource == null || activeTrailSource == null || stopsSource == null) return;
 
-        List<Feature> ghostFeatures = new ArrayList<>();
-        List<Feature> activeFeatures = new ArrayList<>();
-        for (TrailSegment segment : fadingTrail) {
-            if (segment == null || segment.points == null || segment.points.size() < 2) continue;
-            List<org.maplibre.geojson.Point> coords = new ArrayList<>(segment.points.size());
-            for (Point point : segment.points) {
-                coords.add(org.maplibre.geojson.Point.fromLngLat(point.lng, point.lat));
+        if (!sameTrailSegments(lastUploadedTrail, fadingTrail)) {
+            List<Feature> ghostFeatures = new ArrayList<>();
+            List<Feature> activeFeatures = new ArrayList<>();
+            for (TrailSegment segment : fadingTrail) {
+                if (segment == null || segment.points == null || segment.points.size() < 2) continue;
+                List<org.maplibre.geojson.Point> coords = new ArrayList<>(segment.points.size());
+                for (Point point : segment.points) {
+                    coords.add(org.maplibre.geojson.Point.fromLngLat(point.lng, point.lat));
+                }
+                int casingAlpha = TimelapseExporter.trailCasingAlpha(segment.freshness);
+                float coreOpacity = TimelapseExporter.trailCoreAlpha(segment.freshness) / 255f;
+                float coreWidth = TimelapseExporter.trailCoreWidth(4.5f, segment.freshness);
+                Feature feature = Feature.fromGeometry(LineString.fromLngLats(coords));
+                feature.addNumberProperty("coreOpacity", coreOpacity);
+                feature.addNumberProperty("coreWidth", coreWidth);
+                if (casingAlpha <= 0) {
+                    ghostFeatures.add(feature);
+                } else {
+                    feature.addNumberProperty("casingOpacity", casingAlpha / 255f);
+                    feature.addNumberProperty("casingWidth",
+                            TimelapseExporter.trailCasingWidth(8.5f, segment.freshness));
+                    activeFeatures.add(feature);
+                }
             }
-            int casingAlpha = TimelapseExporter.trailCasingAlpha(segment.freshness);
-            float coreOpacity = TimelapseExporter.trailCoreAlpha(segment.freshness) / 255f;
-            float coreWidth = TimelapseExporter.trailCoreWidth(4.5f, segment.freshness);
-            Feature feature = Feature.fromGeometry(LineString.fromLngLats(coords));
-            feature.addNumberProperty("coreOpacity", coreOpacity);
-            feature.addNumberProperty("coreWidth", coreWidth);
-            if (casingAlpha <= 0) {
-                ghostFeatures.add(feature);
-            } else {
-                feature.addNumberProperty("casingOpacity", casingAlpha / 255f);
-                feature.addNumberProperty("casingWidth",
-                        TimelapseExporter.trailCasingWidth(8.5f, segment.freshness));
-                activeFeatures.add(feature);
+
+            if (!ghostFeatures.isEmpty() || ghostLayerPopulated) {
+                ghostTrailSource.setGeoJson(FeatureCollection.fromFeatures(ghostFeatures));
+                ghostLayerPopulated = !ghostFeatures.isEmpty();
             }
+            activeTrailSource.setGeoJson(FeatureCollection.fromFeatures(activeFeatures));
+            lastUploadedTrail = fadingTrail.isEmpty()
+                    ? Collections.emptyList() : new ArrayList<>(fadingTrail);
         }
 
-        List<Feature> stopFeatures = new ArrayList<>(fadingStops.size());
-        for (Point stop : fadingStops) {
-            stopFeatures.add(Feature.fromGeometry(
-                    org.maplibre.geojson.Point.fromLngLat(stop.lng, stop.lat)));
+        if (!samePoints(lastUploadedStops, fadingStops)) {
+            List<Feature> stopFeatures = new ArrayList<>(fadingStops.size());
+            for (Point stop : fadingStops) {
+                stopFeatures.add(Feature.fromGeometry(
+                        org.maplibre.geojson.Point.fromLngLat(stop.lng, stop.lat)));
+            }
+            stopsSource.setGeoJson(FeatureCollection.fromFeatures(stopFeatures));
+            lastUploadedStops = fadingStops.isEmpty()
+                    ? Collections.emptyList() : new ArrayList<>(fadingStops);
         }
-
-        ghostTrailSource.setGeoJson(FeatureCollection.fromFeatures(ghostFeatures));
-        activeTrailSource.setGeoJson(FeatureCollection.fromFeatures(activeFeatures));
-        stopsSource.setGeoJson(FeatureCollection.fromFeatures(stopFeatures));
     }
 
     /** Hides the fading trail too, so an exported snapshot keeps an overlay-free base map. */
@@ -493,6 +554,7 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     private void fitInternal(List<Point> points, double singlePointZoom) {
         if (points == null || points.isEmpty()) return;
+        pendingFollowCamera = null;
         if (!fitReady()) {
             pendingFit = new ArrayList<>(points);
             pendingFitZoom = singlePointZoom;
@@ -562,6 +624,12 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
     }
 
     private void retryPendingFit() {
+        if (pendingFollowCamera != null && map != null && styleLoaded) {
+            double[] pending = pendingFollowCamera;
+            pendingFollowCamera = null;
+            applyFollowCamera(pending[0], pending[1], pending[2]);
+            return;
+        }
         if (pendingFit == null || !fitReady()) return;
         List<Point> points = pendingFit;
         double zoom = pendingFitZoom;
@@ -611,6 +679,32 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
                     .build());
         } catch (RuntimeException notReady) {
             LocationStore.diag("[map] centerOn failed: " + notReady);
+        }
+    }
+
+    @Override
+    public void setFollowCamera(double targetLat, double targetLng, double zoom) {
+        pendingFit = null;
+        if (map == null || !styleLoaded) {
+            pendingFollowCamera = new double[]{targetLat, targetLng, zoom};
+            return;
+        }
+        pendingFollowCamera = null;
+        applyFollowCamera(targetLat, targetLng, zoom);
+    }
+
+    private void applyFollowCamera(double targetLat, double targetLng, double zoom) {
+        try {
+            map.moveCamera(CameraUpdateFactory.newCameraPosition(
+                    new CameraPosition.Builder()
+                            .target(new LatLng(targetLat, targetLng))
+                            .zoom(Math.max(0d, zoom))
+                            .bearing(0d)
+                            .tilt(0d)
+                            .build()));
+            hasCompletedFirstFit = true;
+        } catch (RuntimeException notReady) {
+            LocationStore.diag("[map] setFollowCamera failed: " + notReady);
         }
     }
 
@@ -720,7 +814,9 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
             MapSnapshotter snapshotter = new MapSnapshotter(context, options);
             activeSnapshotter = snapshotter;
             snapshotter.start(snap -> {
-                activeSnapshotter = null;
+                if (activeSnapshotter == snapshotter) {
+                    activeSnapshotter = null;
+                }
                 Bitmap bitmap = snap != null ? snap.getBitmap() : null;
                 if (bitmap == null) {
                     snapshot(fallback -> callback.onSnapshot(fallback, visibleBounds()));
@@ -730,7 +826,9 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
                         snapshotBounds(snap, bitmap, logicalWidth, logicalHeight,
                                 south, west, north, east));
             }, error -> {
-                activeSnapshotter = null;
+                if (activeSnapshotter == snapshotter) {
+                    activeSnapshotter = null;
+                }
                 LocationStore.diag("[map] export snapshot failed: " + error);
                 snapshot(fallback -> callback.onSnapshot(fallback, visibleBounds()));
             });
@@ -738,6 +836,158 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
             activeSnapshotter = null;
             LocationStore.diag("[map] captureExportSnapshot failed: " + notReady);
             snapshot(bitmap -> callback.onSnapshot(bitmap, visibleBounds()));
+        }
+    }
+
+    @Override
+    public void captureStrictExportSnapshot(double south, double west, double north, double east,
+                                            int logicalWidth, int logicalHeight, float pixelRatio,
+                                            boolean showAttribution,
+                                            StrictExportSnapshotCallback callback) {
+        if (map == null || !styleLoaded) {
+            callback.onError("map_not_ready");
+            return;
+        }
+        if (logicalWidth <= 0 || logicalHeight <= 0 || pixelRatio <= 0f || !Float.isFinite(pixelRatio)) {
+            callback.onError("invalid_dimensions");
+            return;
+        }
+        int physicalWidth = Math.max(1, (int) Math.ceil(logicalWidth * pixelRatio));
+        int physicalHeight = Math.max(1, (int) Math.ceil(logicalHeight * pixelRatio));
+        if (physicalWidth > FollowCamera.MAX_SNAPSHOT_DIM_PX
+                || physicalHeight > FollowCamera.MAX_SNAPSHOT_DIM_PX) {
+            callback.onError("snapshot_too_large");
+            return;
+        }
+        long estimatedBytes = (long) physicalWidth * (long) physicalHeight
+                * FollowCamera.BYTES_PER_PIXEL;
+        if (estimatedBytes > FollowCamera.MAX_ATLAS_BYTES) {
+            callback.onError("memory_limit");
+            return;
+        }
+        if (Double.isNaN(south) || Double.isNaN(west) || Double.isNaN(north) || Double.isNaN(east)
+                || Double.isInfinite(south) || Double.isInfinite(west)
+                || Double.isInfinite(north) || Double.isInfinite(east)) {
+            callback.onError("invalid_bounds");
+            return;
+        }
+        if (north > FollowCamera.MAX_LATITUDE || south < FollowCamera.MIN_LATITUDE) {
+            callback.onError("unsupported_latitude");
+            return;
+        }
+        if (west < -180d || east > 180d) {
+            callback.onError("antimeridian");
+            return;
+        }
+        if (!(north > south && east > west) || east - west >= 180d) {
+            callback.onError("invalid_bounds");
+            return;
+        }
+
+        cancelExportSnapshot();
+        try {
+            MapSnapshotter.Options options = new MapSnapshotter.Options(logicalWidth, logicalHeight)
+                    .withStyle(STYLE_URL)
+                    .withPixelRatio(pixelRatio)
+                    .withRegion(new LatLngBounds.Builder()
+                            .include(new LatLng(south, west))
+                            .include(new LatLng(north, east))
+                            .build())
+                    .withLogo(false)
+                    .withAttribution(showAttribution);
+            MapSnapshotter snapshotter = new MapSnapshotter(context, options);
+            activeSnapshotter = snapshotter;
+            snapshotter.start(snap -> {
+                boolean current = activeSnapshotter == snapshotter;
+                if (current) {
+                    activeSnapshotter = null;
+                }
+                Bitmap bitmap = snap != null ? snap.getBitmap() : null;
+                if (!current) {
+                    if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+                    return;
+                }
+                if (bitmap == null || bitmap.isRecycled()) {
+                    callback.onError("empty_snapshot");
+                    return;
+                }
+                double[] measured = strictSnapshotBounds(snap, bitmap, logicalWidth, logicalHeight,
+                        south, west, north, east);
+                if (measured == null) {
+                    bitmap.recycle();
+                    callback.onError("unmeasurable_bounds");
+                    return;
+                }
+                callback.onSnapshot(bitmap, measured);
+            }, error -> {
+                boolean current = activeSnapshotter == snapshotter;
+                if (current) {
+                    activeSnapshotter = null;
+                } else {
+                    return;
+                }
+                LocationStore.diag("[map] strict export snapshot failed: " + error);
+                callback.onError(error != null ? error : "snapshot_error");
+            });
+        } catch (OutOfMemoryError oom) {
+            activeSnapshotter = null;
+            LocationStore.diag("[map] captureStrictExportSnapshot OOM: " + oom);
+            callback.onError("memory_limit");
+        } catch (RuntimeException notReady) {
+            activeSnapshotter = null;
+            LocationStore.diag("[map] captureStrictExportSnapshot failed: " + notReady);
+            callback.onError("snapshot_exception");
+        }
+    }
+
+    @Override
+    public void cancelExportSnapshot() {
+        MapSnapshotter current = activeSnapshotter;
+        activeSnapshotter = null;
+        if (current != null) {
+            try {
+                current.cancel();
+            } catch (RuntimeException ignored) {
+                // Already finished: cancelling is best-effort teardown.
+            }
+        }
+    }
+
+    @Nullable
+    private static double[] strictSnapshotBounds(MapSnapshot snap, Bitmap bitmap, int logicalWidth,
+                                                 int logicalHeight, double south, double west,
+                                                 double north, double east) {
+        try {
+            double centerLat = (south + north) / 2d;
+            double centerLng = (west + east) / 2d;
+            boolean logical = true;
+            if (bitmap.getWidth() != logicalWidth || bitmap.getHeight() != logicalHeight) {
+                LatLng logicalMid = snap.latLngForPixel(
+                        new android.graphics.PointF(logicalWidth * 0.5f, logicalHeight * 0.5f));
+                LatLng bitmapMid = snap.latLngForPixel(
+                        new android.graphics.PointF(bitmap.getWidth() * 0.5f, bitmap.getHeight() * 0.5f));
+                if (logicalMid == null || bitmapMid == null) {
+                    return null;
+                }
+                logical = useLogicalSnapshotPixels(centerLat, centerLng,
+                        logicalMid.getLatitude(), logicalMid.getLongitude(),
+                        bitmapMid.getLatitude(), bitmapMid.getLongitude());
+            }
+            float width = logical ? logicalWidth : bitmap.getWidth();
+            float height = logical ? logicalHeight : bitmap.getHeight();
+            LatLng topLeft = snap.latLngForPixel(new android.graphics.PointF(0f, 0f));
+            LatLng bottomRight = snap.latLngForPixel(new android.graphics.PointF(width, height));
+            if (topLeft == null || bottomRight == null) return null;
+            double snapSouth = bottomRight.getLatitude();
+            double snapWest = topLeft.getLongitude();
+            double snapNorth = topLeft.getLatitude();
+            double snapEast = bottomRight.getLongitude();
+            if (!(snapNorth > snapSouth && snapEast > snapWest)) {
+                return null;
+            }
+            return new double[]{snapSouth, snapWest, snapNorth, snapEast};
+        } catch (RuntimeException unusable) {
+            return null;
         }
     }
 
@@ -911,14 +1161,7 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     @Override
     public void onDestroy() {
-        if (activeSnapshotter != null) {
-            try {
-                activeSnapshotter.cancel();
-            } catch (RuntimeException ignored) {
-                // Already finished: cancelling is best-effort teardown.
-            }
-            activeSnapshotter = null;
-        }
+        cancelExportSnapshot();
         view.onDestroy();
     }
 }

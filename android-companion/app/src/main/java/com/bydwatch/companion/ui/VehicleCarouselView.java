@@ -5,12 +5,19 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Outline;
+import android.graphics.Shader;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.RectShape;
 import android.util.AttributeSet;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
@@ -22,6 +29,7 @@ import androidx.core.content.ContextCompat;
 
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.model.VehicleSummary;
+import com.google.android.material.card.MaterialCardView;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -54,6 +62,30 @@ public class VehicleCarouselView extends LinearLayout {
 
     private static final long SWIPE_COOLDOWN_MS = 350L;
     private static final long SNAP_DELAY_MS = 60L;
+    static final int[] COVER_SCRIM_COLORS = new int[] {
+            0x99000000,
+            0x6B000000,
+            0x1A000000,
+            0x00000000,
+            0x00000000
+    };
+    static final float[] COVER_SCRIM_STOPS = new float[] {
+            0.00f, 0.23f, 0.45f, 0.58f, 1.00f
+    };
+
+    static ShapeDrawable createCoverTopScrimDrawable() {
+        ShapeDrawable drawable = new ShapeDrawable(new RectShape());
+        drawable.setShaderFactory(new ShapeDrawable.ShaderFactory() {
+            @Override
+            public Shader resize(int width, int height) {
+                return new LinearGradient(
+                        0f, 0f, 0f, Math.max(1, height),
+                        COVER_SCRIM_COLORS, COVER_SCRIM_STOPS,
+                        Shader.TileMode.CLAMP);
+            }
+        });
+        return drawable;
+    }
 
     private final HorizontalScrollView scroller;
     private final LinearLayout cards;
@@ -181,36 +213,134 @@ public class VehicleCarouselView extends LinearLayout {
         updateHint();
     }
 
-    private void rebuild() {
-        cards.removeAllViews();
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED
+                && MeasureSpec.getSize(widthMeasureSpec) > 0
+                && cards.getChildCount() > 0) {
+            int available = availableCarouselWidth(MeasureSpec.getSize(widthMeasureSpec));
+            int targetWidth = resolveCardWidth(available, cars.size() > 1);
+            if (targetWidth > 0) {
+                cardWidthPx = targetWidth;
+                for (int i = 0; i < cards.getChildCount(); i++) {
+                    View child = cards.getChildAt(i);
+                    ViewGroup.LayoutParams lp = child.getLayoutParams();
+                    if (lp != null && lp.width != targetWidth) {
+                        lp.width = targetWidth;
+                    }
+                    if (i < cars.size() && isExpanded(cars.get(i).vin)) {
+                        View cover = child.findViewById(R.id.vCarouselCover);
+                        if (cover != null && cover.getVisibility() == VISIBLE
+                                && !isCoverAnimating(cover)) {
+                            int expectedCoverWidth = expectedCoverWidthForCard(child, cover, targetWidth);
+                            ViewGroup.LayoutParams coverLp = cover.getLayoutParams();
+                            if (expectedCoverWidth > 0 && coverLp != null
+                                    && coverLp.height != expectedCoverWidth) {
+                                coverLp.height = expectedCoverWidth;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        if (syncExpandedCoversToMeasuredWidth()) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    private boolean syncExpandedCoversToMeasuredWidth() {
+        boolean changed = false;
+        int count = Math.min(cards.getChildCount(), cars.size());
+        for (int i = 0; i < count; i++) {
+            VehicleSummary car = cars.get(i);
+            if (car == null || !isExpanded(car.vin)) continue;
+            View card = cards.getChildAt(i);
+            View cover = card.findViewById(R.id.vCarouselCover);
+            if (cover == null || cover.getVisibility() != VISIBLE || isCoverAnimating(cover)) {
+                continue;
+            }
+            int measuredW = cover.getMeasuredWidth();
+            ViewGroup.LayoutParams coverLp = cover.getLayoutParams();
+            if (measuredW > 0 && coverLp != null && coverLp.height != measuredW) {
+                coverLp.height = measuredW;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w > 0 && w != oldw && !cars.isEmpty()) {
+            scrollToIndex(indexOfVehicle(cars, selectedVin), false);
+        }
+    }
+
+    private int availableCarouselWidth(int measuredCarouselWidth) {
+        int padding = getPaddingLeft() + getPaddingRight()
+                + scroller.getPaddingLeft() + scroller.getPaddingRight()
+                + cards.getPaddingLeft() + cards.getPaddingRight();
+        if (measuredCarouselWidth > 0) {
+            return Math.max(0, measuredCarouselWidth - padding);
+        }
+        int screenPadding = getResources().getDimensionPixelSize(R.dimen.screen_padding);
+        return Math.max(0,
+                getResources().getDisplayMetrics().widthPixels - screenPadding * 2 - padding);
+    }
+
+    private int resolveCardWidth(int availableWidth, boolean multi) {
+        if (!multi) return availableWidth;
         int peek = getResources().getDimensionPixelSize(R.dimen.carousel_peek);
         int minWidth = getResources().getDimensionPixelSize(R.dimen.carousel_card_min_width);
+        return Math.max(minWidth, availableWidth - peek * 2);
+    }
+
+    private void rebuild() {
+        cards.removeAllViews();
         int gap = getResources().getDimensionPixelSize(R.dimen.carousel_card_gap);
-        int screenPadding = getResources().getDimensionPixelSize(R.dimen.screen_padding);
         boolean multi = cars.size() > 1;
-        int available = getResources().getDisplayMetrics().widthPixels - screenPadding * 2;
-        cardWidthPx = Math.max(minWidth, available - peek * 2);
+        int available = availableCarouselWidth(getWidth());
+        cardWidthPx = resolveCardWidth(available, multi);
+        int lpWidth = cardWidthPx > 0 ? cardWidthPx : ViewGroup.LayoutParams.MATCH_PARENT;
 
         for (VehicleSummary car : cars) {
             View card = LayoutInflater.from(getContext())
                     .inflate(R.layout.item_vehicle_card, cards, false);
+            View coverView = card.findViewById(R.id.vCarouselCover);
+            if (coverView != null) {
+                final float cornerRadius = card instanceof MaterialCardView
+                        ? ((MaterialCardView) card).getRadius()
+                        : getResources().getDimension(R.dimen.charging_card_radius);
+                coverView.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius);
+                    }
+                });
+                coverView.setClipToOutline(true);
+            }
+            View scrimView = card.findViewById(R.id.vCarouselCoverScrim);
+            if (scrimView != null) {
+                scrimView.setBackground(createCoverTopScrimDrawable());
+            }
             ImageView photo = card.findViewById(R.id.ivCarouselIcon);
             TextView emoji = card.findViewById(R.id.tvCarouselIconEmoji);
             TextView name = card.findViewById(R.id.tvCarouselName);
             TextView meta = card.findViewById(R.id.tvCarouselMeta);
             TextView switchButton = card.findViewById(R.id.btnCarouselSwitch);
             if (cardBinder != null) cardBinder.bind(car, photo, emoji, name, meta);
-            bindCover(card, photo, emoji, name, meta);
+            bindCover(card, photo, emoji);
             ImageButton expandButton = card.findViewById(R.id.btnCarouselExpand);
             if (expandButton != null) {
                 expandButton.setOnClickListener(v -> toggleExpanded(car.vin, card));
             }
             View editPhoto = card.findViewById(R.id.btnCarouselEditPhoto);
             if (editPhoto != null) {
-                editPhoto.setVisibility(editPhotoListener != null ? VISIBLE : GONE);
-                if (editPhotoListener != null) {
-                    editPhoto.setOnClickListener(v -> editPhotoListener.onEditCarPhoto(car));
-                }
+                editPhoto.setOnClickListener(editPhotoListener != null
+                        ? v -> editPhotoListener.onEditCarPhoto(car)
+                        : null);
             }
             applyExpandedState(card, isExpanded(car.vin), false);
             switchButton.setVisibility(multi && showSwitchButton ? VISIBLE : GONE);
@@ -222,7 +352,7 @@ public class VehicleCarouselView extends LinearLayout {
                 card.setOnClickListener(v -> selectFromUser(vin));
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    multi ? cardWidthPx : ViewGroup.LayoutParams.MATCH_PARENT,
+                    lpWidth,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.setMarginEnd(multi ? gap : 0);
             card.setLayoutParams(lp);
@@ -237,12 +367,7 @@ public class VehicleCarouselView extends LinearLayout {
         setupSwipe(multi);
     }
 
-    private void bindCover(View card, ImageView photo, TextView emoji,
-                           TextView name, TextView meta) {
-        TextView coverName = card.findViewById(R.id.tvCarouselCoverName);
-        TextView coverMeta = card.findViewById(R.id.tvCarouselCoverMeta);
-        if (coverName != null) coverName.setText(name != null ? name.getText() : "");
-        if (coverMeta != null) coverMeta.setText(meta != null ? meta.getText() : "");
+    private void bindCover(View card, ImageView photo, TextView emoji) {
         ImageView coverPhoto = card.findViewById(R.id.ivCarouselCoverPhoto);
         TextView coverEmoji = card.findViewById(R.id.tvCarouselCoverEmoji);
         boolean hasPhoto = photo != null && photo.getVisibility() == VISIBLE && photo.getDrawable() != null;
@@ -274,10 +399,51 @@ public class VehicleCarouselView extends LinearLayout {
     private void applyExpandedState(View card, boolean expanded, boolean animate) {
         View cover = card.findViewById(R.id.vCarouselCover);
         View avatar = card.findViewById(R.id.flCarouselAvatar);
+        View editPhoto = card.findViewById(R.id.btnCarouselEditPhoto);
         ImageButton arrow = card.findViewById(R.id.btnCarouselExpand);
         if (cover == null) return;
 
-        int coverHeight = getResources().getDimensionPixelSize(R.dimen.carousel_cover_height);
+        if (avatar != null) {
+            avatar.setVisibility(expanded ? GONE : VISIBLE);
+        }
+
+        if (editPhoto != null) {
+            editPhoto.setVisibility(expanded && editPhotoListener != null ? VISIBLE : GONE);
+        }
+
+        TextView name = card.findViewById(R.id.tvCarouselName);
+        TextView meta = card.findViewById(R.id.tvCarouselMeta);
+        if (name != null) {
+            Object saved = name.getTag(R.id.tvCarouselName);
+            if (!(saved instanceof ColorStateList)) {
+                saved = name.getTextColors();
+                name.setTag(R.id.tvCarouselName, saved);
+            }
+            if (expanded) {
+                name.setTextColor(Color.WHITE);
+            } else {
+                name.setTextColor((ColorStateList) saved);
+            }
+        }
+        if (meta != null) {
+            Object saved = meta.getTag(R.id.tvCarouselMeta);
+            if (!(saved instanceof ColorStateList)) {
+                saved = meta.getTextColors();
+                meta.setTag(R.id.tvCarouselMeta, saved);
+            }
+            if (expanded) {
+                meta.setTextColor(0xD9FFFFFF);
+            } else {
+                meta.setTextColor((ColorStateList) saved);
+            }
+        }
+
+        cancelCoverAnimator(cover);
+        int coverHeight = expanded ? resolveCoverHeight(card, cover) : 0;
+        View header = card.findViewById(R.id.layoutVehicleCardTop);
+        int headerHeight = header != null
+                ? (header.getHeight() > 0 ? header.getHeight() : header.getMeasuredHeight())
+                : 0;
         int avatarBig = getResources().getDimensionPixelSize(R.dimen.carousel_avatar_size);
         int avatarSmall = getResources().getDimensionPixelSize(R.dimen.carousel_avatar_expanded_size);
         int avatarFrom = avatar != null && avatar.getLayoutParams() != null
@@ -303,12 +469,16 @@ public class VehicleCarouselView extends LinearLayout {
             return;
         }
 
-        int startHeight = expanded ? 0 : coverHeight;
-        int endHeight = expanded ? coverHeight : 0;
+        int startHeight = cover.getVisibility() == VISIBLE
+                ? (cover.getHeight() > 0 ? cover.getHeight()
+                : Math.max(0, cover.getLayoutParams().height))
+                : Math.min(coverHeight, headerHeight);
+        int endHeight = expanded ? coverHeight : Math.min(startHeight, headerHeight);
         if (expanded) cover.setVisibility(VISIBLE);
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(280);
         animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        cover.setTag(R.id.vCarouselCover, animator);
         animator.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();
             ViewGroup.LayoutParams lp = cover.getLayoutParams();
@@ -318,13 +488,84 @@ public class VehicleCarouselView extends LinearLayout {
             setAvatarSize(avatar, Math.round(avatarFrom + (avatarTo - avatarFrom) * f));
         });
         animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
             @Override
             public void onAnimationEnd(Animator animation) {
-                setCoverState(cover, expanded, coverHeight);
+                if (cancelled) return;
+                cover.setTag(R.id.vCarouselCover, null);
+                int finalHeight = expanded ? resolveCoverHeight(card, cover) : 0;
+                setCoverState(cover, expanded, finalHeight);
                 setAvatarSize(avatar, avatarTo);
             }
         });
         animator.start();
+    }
+
+    private int resolveCoverHeight(View card, View cover) {
+        if (cover.getWidth() > 0) return cover.getWidth();
+        if (cover.getMeasuredWidth() > 0) return cover.getMeasuredWidth();
+        if (cover.getParent() instanceof View) {
+            View parent = (View) cover.getParent();
+            int pw = parent.getWidth() > 0 ? parent.getWidth() : parent.getMeasuredWidth();
+            if (pw > 0) {
+                int w = pw - parent.getPaddingLeft() - parent.getPaddingRight()
+                        - horizontalMargins(cover);
+                if (w > 0) return w;
+            }
+        }
+        int cw = card.getWidth() > 0 ? card.getWidth() : card.getMeasuredWidth();
+        if (cw > 0) {
+            int w = expectedCoverWidthForCard(card, cover, cw);
+            if (w > 0) return w;
+        }
+        if (cardWidthPx > 0) {
+            int w = cardWidthPx - horizontalMargins(cover);
+            if (w > 0) return w;
+        }
+        return getResources().getDimensionPixelSize(R.dimen.carousel_cover_height);
+    }
+
+    private static int expectedCoverWidthForCard(View card, View cover, int cardWidth) {
+        return cardWidth - card.getPaddingLeft() - card.getPaddingRight()
+                - innerParentHorizontalPadding(cover) - horizontalMargins(cover);
+    }
+
+    private static int innerParentHorizontalPadding(View cover) {
+        if (cover.getParent() instanceof View) {
+            View parent = (View) cover.getParent();
+            return parent.getPaddingLeft() + parent.getPaddingRight();
+        }
+        return 0;
+    }
+
+    private static int horizontalMargins(View view) {
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            int margins = mlp.leftMargin + mlp.rightMargin;
+            if (margins != 0) return margins;
+            return mlp.getMarginStart() + mlp.getMarginEnd();
+        }
+        return 0;
+    }
+
+    private static boolean isCoverAnimating(View cover) {
+        Object tag = cover.getTag(R.id.vCarouselCover);
+        return tag instanceof ValueAnimator && ((ValueAnimator) tag).isRunning();
+    }
+
+    private static void cancelCoverAnimator(View cover) {
+        Object tag = cover.getTag(R.id.vCarouselCover);
+        if (tag instanceof ValueAnimator) {
+            cover.setTag(R.id.vCarouselCover, null);
+            ((ValueAnimator) tag).cancel();
+        }
     }
 
     private static void setCoverState(View cover, boolean expanded, int coverHeight) {

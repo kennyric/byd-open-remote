@@ -157,10 +157,11 @@ public class TimelapseExporterTest {
 
     @Test
     public void exportDurationIndicesMapToTheOfferedLengths() {
-        assertEquals(10, TimelapseActivity.resolveExportDurationSeconds(0));
-        assertEquals(15, TimelapseActivity.resolveExportDurationSeconds(1));
-        assertEquals(30, TimelapseActivity.resolveExportDurationSeconds(2));
-        assertEquals(60, TimelapseActivity.resolveExportDurationSeconds(3));
+        assertEquals(15, TimelapseActivity.resolveExportDurationSeconds(0));
+        assertEquals(30, TimelapseActivity.resolveExportDurationSeconds(1));
+        assertEquals(60, TimelapseActivity.resolveExportDurationSeconds(2));
+        assertEquals(90, TimelapseActivity.resolveExportDurationSeconds(3));
+        assertEquals(120, TimelapseActivity.resolveExportDurationSeconds(4));
     }
 
     @Test
@@ -660,7 +661,6 @@ public class TimelapseExporterTest {
 
         assertEquals(java.util.Arrays.asList(
                 TimelapseExporter.DrawLayer.MAP,
-                TimelapseExporter.DrawLayer.GHOST_ROUTE,
                 TimelapseExporter.DrawLayer.TRAVELLED_TRAIL,
                 TimelapseExporter.DrawLayer.PARKED_STOPS,
                 TimelapseExporter.DrawLayer.CAR_MARKER,
@@ -668,21 +668,6 @@ public class TimelapseExporterTest {
                 TimelapseExporter.DrawLayer.END_CARD), order);
         assertEquals("the single card is the last layer",
                 TimelapseExporter.DrawLayer.END_CARD, order.get(order.size() - 1));
-    }
-
-    @Test
-    public void theGhostRouteUsesEveryLegAndNeverBridgesTheParkedBreak() {
-        RoutedJourney journey = twoTripJourney();
-
-        List<List<RoutedJourney.Vertex>> ghost = TimelapseExporter.ghostRoute(journey);
-
-        assertEquals(2, ghost.size());
-        assertEquals(10, TimelapseExporter.ghostVertexCount(journey));
-        List<RoutedJourney.Vertex> first = ghost.get(0);
-        List<RoutedJourney.Vertex> second = ghost.get(1);
-        assertEquals(0.01d, first.get(first.size() - 1).lng, 1e-9d);
-        assertEquals(0.02d, second.get(0).lng, 1e-9d);
-        assertTrue(TimelapseExporter.ghostRoute(null).isEmpty());
     }
 
     @Test

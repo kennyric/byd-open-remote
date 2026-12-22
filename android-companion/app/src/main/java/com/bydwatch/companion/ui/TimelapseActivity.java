@@ -16,6 +16,9 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -26,6 +29,7 @@ import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -93,6 +97,38 @@ public class TimelapseActivity extends AppCompatActivity {
     /** What the sheet opens on until the driver picks a different chip. */
     static final int DEFAULT_PREVIEW_DURATION_SEC = 15;
 
+    static FollowCamera.Mode cameraModeForChip(View chip) {
+        Object tag = chip != null ? chip.getTag() : null;
+        return FollowCamera.normalizeMode(tag != null ? String.valueOf(tag) : null);
+    }
+
+    static void applyCameraModeSelection(ViewGroup row, FollowCamera.Mode selected) {
+        if (row == null) return;
+        Context context = row.getContext();
+        FollowCamera.Mode active = selected != null ? selected : FollowCamera.Mode.OVERVIEW;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View chip = row.getChildAt(i);
+            if (chip == null) continue;
+            FollowCamera.Mode mode = cameraModeForChip(chip);
+            String label = context.getString(mode == FollowCamera.Mode.FOLLOW
+                    ? R.string.timelapse_camera_follow
+                    : R.string.timelapse_camera_overview);
+            if (chip instanceof TextView) {
+                ((TextView) chip).setText(label);
+            }
+            chip.setSelected(mode == active);
+            chip.setContentDescription(context.getString(R.string.timelapse_camera_mode_desc, label));
+        }
+    }
+
+    static void setCameraModeRowEnabled(ViewGroup row, boolean enabled) {
+        if (row == null) return;
+        row.setAlpha(enabled ? 1f : 0.4f);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            row.getChildAt(i).setEnabled(enabled);
+        }
+    }
+
     /** Keeps a remembered speed inside the offered list, so a stale preference cannot strand the sheet. */
     static int normalizePreviewDurationSeconds(int seconds) {
         for (int offered : PREVIEW_DURATIONS_SEC) {
@@ -130,8 +166,188 @@ public class TimelapseActivity extends AppCompatActivity {
     }
 
     /** Lengths offered for the exported video, in seconds. */
-    static final int[] EXPORT_DURATIONS_SEC = {10, 15, 30, 60};
-    static final int DEFAULT_EXPORT_DURATION_INDEX = 1;
+    static final int[] EXPORT_DURATIONS_SEC = {15, 30, 60, 90, 120};
+    static final int DEFAULT_EXPORT_DURATION_INDEX = 0;
+
+    static final int RECOMMENDED_TARGET_SPEED_X = 40;
+    static final int RECOMMENDED_STEP_SECONDS = 15;
+    static final int RECOMMENDED_MIN_SECONDS = 15;
+
+    static final class ExportDurationRecommendation {
+        final long activeDurationSeconds;
+        final long uncappedSeconds;
+        final int recommendedSeconds;
+        final int effectiveSpeedX;
+        final boolean tooLongForSocialClip;
+
+        ExportDurationRecommendation(long activeDurationSeconds, long uncappedSeconds,
+                                     int recommendedSeconds, int effectiveSpeedX,
+                                     boolean tooLongForSocialClip) {
+            this.activeDurationSeconds = activeDurationSeconds;
+            this.uncappedSeconds = uncappedSeconds;
+            this.recommendedSeconds = recommendedSeconds;
+            this.effectiveSpeedX = effectiveSpeedX;
+            this.tooLongForSocialClip = tooLongForSocialClip;
+        }
+    }
+
+    static ExportDurationRecommendation recommendExportDuration(@Nullable RoutedJourney journey) {
+        long active = journey != null ? journey.activeDurationSeconds() : 0L;
+        return recommendExportDuration(active);
+    }
+
+    static ExportDurationRecommendation recommendExportDuration(long activeDurationSeconds) {
+        long safeActive = Math.max(0L, activeDurationSeconds);
+        long bucketSeconds = (long) RECOMMENDED_TARGET_SPEED_X * RECOMMENDED_STEP_SECONDS;
+        long uncapped = safeActive <= 0L
+                ? RECOMMENDED_MIN_SECONDS
+                : ((safeActive + bucketSeconds - 1L) / bucketSeconds) * RECOMMENDED_STEP_SECONDS;
+        int recommended = (int) Math.max(
+                RECOMMENDED_MIN_SECONDS,
+                Math.min(ConfigStore.MAX_TIMELAPSE_EXPORT_SECONDS, uncapped));
+        boolean tooLong = uncapped > ConfigStore.MAX_TIMELAPSE_EXPORT_SECONDS;
+        int speedX = safeActive <= 0L
+                ? 0
+                : (int) Math.round(safeActive / (double) recommended);
+        return new ExportDurationRecommendation(safeActive, uncapped, recommended, speedX, tooLong);
+    }
+
+    private static String formatExportDriveDuration(Context context, long activeSeconds) {
+        if (activeSeconds < 60L) {
+            return context.getString(R.string.timelapse_export_summary_sec, activeSeconds);
+        }
+        long minutes = Math.round(activeSeconds / 60d);
+        if (minutes < 60L) {
+            return context.getString(R.string.timelapse_export_summary_min, minutes);
+        }
+        long hours = minutes / 60L;
+        long remainingMinutes = minutes % 60L;
+        return remainingMinutes == 0L
+                ? context.getString(R.string.timelapse_export_summary_hours, hours)
+                : context.getString(R.string.timelapse_export_summary_hours_min, hours, remainingMinutes);
+    }
+
+    private static void bindExportRecommendation(View content, ExportDurationRecommendation rec,
+                                                 String driveDuration) {
+        Context context = content.getContext();
+        View card = content.findViewById(R.id.cardExportRecommendation);
+        TextView label = content.findViewById(R.id.tvExportRecommendationLabel);
+        TextView seconds = content.findViewById(R.id.tvExportRecommendationSeconds);
+        TextView detail = content.findViewById(R.id.tvExportRecommendationDetail);
+        TextView warning = content.findViewById(R.id.tvExportRecommendationWarning);
+        boolean capped = rec.tooLongForSocialClip;
+        card.setBackgroundResource(capped ? R.drawable.bg_notice_amber : R.drawable.bg_panel_inner);
+        label.setVisibility(capped ? View.GONE : View.VISIBLE);
+        seconds.setText(context.getString(capped ? R.string.timelapse_export_max_sec
+                : R.string.timelapse_export_recommend_sec, rec.recommendedSeconds));
+        warning.setVisibility(capped ? View.VISIBLE : View.GONE);
+        if (capped) {
+            warning.setText(context.getString(R.string.timelapse_export_too_long_fmt, rec.effectiveSpeedX));
+        }
+        boolean showDetail = !capped && rec.effectiveSpeedX > 0;
+        detail.setVisibility(showDetail ? View.VISIBLE : View.GONE);
+        if (showDetail) {
+            long minutes = Math.round(rec.activeDurationSeconds / 60d);
+            String drive = rec.activeDurationSeconds >= 60L && minutes < 60L
+                    ? context.getString(R.string.timelapse_export_recommend_min_drive, minutes)
+                    : context.getString(R.string.timelapse_export_recommend_drive, driveDuration);
+            detail.setText(context.getString(R.string.timelapse_export_recommend_detail,
+                    rec.effectiveSpeedX, drive));
+        }
+    }
+
+    static int exportSecondsForPresetChip(View chip) {
+        Object tag = chip != null ? chip.getTag() : null;
+        try {
+            return Integer.parseInt(String.valueOf(tag));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    static void applyExportPresetSelection(@Nullable ViewGroup row,
+                                           @Nullable Integer selectedSeconds) {
+        if (row == null) return;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View chip = row.getChildAt(i);
+            if (chip == null) continue;
+            int chipSeconds = exportSecondsForPresetChip(chip);
+            chip.setSelected(selectedSeconds != null && chipSeconds == selectedSeconds);
+        }
+    }
+
+    static ExportDurationRecommendation bindExportDialog(View content,
+                                                         @Nullable RoutedJourney journey,
+                                                         @Nullable FollowCamera.Mode mode,
+                                                         boolean showBranding) {
+        Context context = content.getContext();
+        TextView summary = content.findViewById(R.id.tvExportRouteSummary);
+        ViewGroup presetRow = content.findViewById(R.id.rowExportPresets);
+        EditText durationInput = content.findViewById(R.id.etExportDurationSeconds);
+        View calmerRow = content.findViewById(R.id.rowExportCalmerFollow);
+        SwitchCompat calmerSwitch = content.findViewById(R.id.switchExportCalmerFollow);
+        SwitchCompat brandingSwitch = content.findViewById(R.id.switchExportBranding);
+
+        ExportDurationRecommendation rec = recommendExportDuration(journey);
+        boolean isFollow = mode == FollowCamera.Mode.FOLLOW;
+        String driveDuration = formatExportDriveDuration(context, rec.activeDurationSeconds);
+        long kilometers = journey == null ? 0L : Math.round(journey.distanceMeters() / 1000d);
+        summary.setText(context.getString(R.string.timelapse_export_route_summary,
+                context.getString(isFollow ? R.string.timelapse_camera_follow
+                        : R.string.timelapse_camera_overview), kilometers, driveDuration));
+        bindExportRecommendation(content, rec, driveDuration);
+
+        if (durationInput != null) {
+            durationInput.setText(String.valueOf(rec.recommendedSeconds));
+            durationInput.setSelection(durationInput.getText().length());
+            durationInput.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    applyExportPresetSelection(presetRow,
+                            parseCustomExportSeconds(s != null ? s.toString() : null));
+                }
+            });
+        }
+        applyExportPresetSelection(presetRow, rec.recommendedSeconds);
+
+        if (presetRow != null) {
+            for (int i = 0; i < presetRow.getChildCount(); i++) {
+                View chip = presetRow.getChildAt(i);
+                if (chip == null) continue;
+                int seconds = exportSecondsForPresetChip(chip);
+                if (seconds <= 0) continue;
+                ((TextView) chip).setText(context.getString(R.string.timelapse_export_preset_sec, seconds));
+                chip.setOnClickListener(v -> {
+                    if (durationInput != null) {
+                        durationInput.setText(String.valueOf(seconds));
+                        durationInput.setSelection(durationInput.getText().length());
+                    }
+                    applyExportPresetSelection(presetRow, seconds);
+                });
+            }
+        }
+
+        content.findViewById(R.id.dividerExportCalmerFollow)
+                .setVisibility(isFollow ? View.VISIBLE : View.GONE);
+        if (calmerRow != null) {
+            calmerRow.setVisibility(isFollow ? View.VISIBLE : View.GONE);
+        }
+        if (calmerSwitch != null) {
+            calmerSwitch.setChecked(isFollow);
+        }
+        if (brandingSwitch != null) {
+            brandingSwitch.setChecked(showBranding);
+        }
+        return rec;
+    }
 
     static int resolveExportDurationSeconds(int index) {
         if (index < 0 || index >= EXPORT_DURATIONS_SEC.length) {
@@ -165,10 +381,16 @@ public class TimelapseActivity extends AppCompatActivity {
 
     private MapSurface surface;
     private MapView mapView;
+    @Nullable
+    private FollowTrailTipView followTrailTipView;
     private JourneyTimeline timeline;
     private RoutedJourney journey;
     @Nullable
     private RoutedJourney previewJourney;
+    @Nullable
+    private FollowCamera.RouteBounds cachedRouteBounds;
+    @Nullable
+    private RoutedJourney cachedRouteBoundsJourney;
     private List<MapSurface.Point> routePoints;
 
     private long sinceTs;
@@ -178,26 +400,41 @@ public class TimelapseActivity extends AppCompatActivity {
 
     private RouteResolver routeResolver;
 
-    private float progress;
-    private boolean playing;
     private int previewDurationSeconds = DEFAULT_PREVIEW_DURATION_SEC;
-    private long lastTickMs;
+    private FollowCamera.Mode cameraMode = FollowCamera.Mode.OVERVIEW;
+    private int lastPadLeft;
+    private int lastPadTop;
+    private int lastPadRight;
+    private int lastPadBottom;
     private boolean exporting;
+    @Nullable
+    private AtomicBoolean activeFollowCancel;
+    @Nullable
+    private Runnable activeFollowTimeout;
     /** True while OSRM is still filling in roads, so export cannot capture a half-drawn route. */
     private boolean resolvingRoads;
     private File exportFile;
     private Bitmap exportThumb;
     private int exportSeconds = 15;
-    /** Smoothed heading, degrees clockwise from north, so the car pin never whips around. */
-    private double liveBearing;
-    private int liveBearingTrip = Integer.MIN_VALUE;
-    private boolean hasLiveBearing;
-    private boolean scrubPending;
+    private boolean updatingSeekBar;
+    private int lastSeekProgress = -1;
+    private long lastClockEpochMinute = Long.MIN_VALUE;
+    @Nullable
+    private String lastClockPattern;
+    @Nullable
+    private Locale lastClockLocale;
+    @Nullable
+    private SimpleDateFormat clockFormat;
     @Nullable
     private File pendingGallerySaveFile;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Runnable ticker = this::onTick;
+    private Choreographer choreographer;
+    @Nullable
+    private Choreographer.FrameCallback pendingVsyncCallback;
+    @Nullable
+    private Runnable pendingTimerCallback;
+    private TimelapsePreviewController previewController;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -207,6 +444,7 @@ public class TimelapseActivity extends AppCompatActivity {
 
         MapView mapView = findViewById(R.id.mapView);
         this.mapView = mapView;
+        followTrailTipView = findViewById(R.id.followTrailTipView);
         surface = new MapLibreMapSurface(mapView);
         surface.onCreate(savedInstanceState);
         surface.init();
@@ -228,6 +466,9 @@ public class TimelapseActivity extends AppCompatActivity {
         findViewById(R.id.btnTimelapsePlay).setOnClickListener(v -> togglePlay());
         findViewById(R.id.btnTimelapseExport).setOnClickListener(v -> export());
         findViewById(R.id.btnTimelapseMenu).setOnClickListener(this::showTimelapseMenu);
+        choreographer = Choreographer.getInstance();
+        previewController = createPreviewController();
+        bindCameraModeRow();
         bindPreviewSpeedRow();
 
         long now = System.currentTimeMillis() / 1000L;
@@ -241,11 +482,9 @@ public class TimelapseActivity extends AppCompatActivity {
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                if (!fromUser) return;
-                playing = false;
-                progress = value / 1000f;
-                scrubPending = true;
-                render();
+                if (!fromUser || updatingSeekBar) return;
+                lastSeekProgress = value;
+                previewController.scrubTo(value / 1000f);
             }
 
             @Override
@@ -270,9 +509,21 @@ public class TimelapseActivity extends AppCompatActivity {
         if (sheet == null || topBar == null) return;
         sheet.post(() -> {
             if (isFinishing() || isDestroyed()) return;
+            int left = dp(20);
+            int top = topBar.getHeight() + dp(26);
+            int right = dp(20);
             int bottom = previewBottomPadding(sheet.getHeight(), dp(12));
-            surface.setViewportPadding(dp(20), topBar.getHeight() + dp(26), dp(20), bottom);
-            if (routePoints != null) surface.fit(routePoints);
+            lastPadLeft = left;
+            lastPadTop = top;
+            lastPadRight = right;
+            lastPadBottom = bottom;
+            surface.setViewportPadding(left, top, right, bottom);
+            if (exporting) return;
+            if (cameraMode == FollowCamera.Mode.FOLLOW) {
+                previewController.renderNow(false, false);
+            } else if (routePoints != null) {
+                surface.fit(routePoints);
+            }
         });
     }
 
@@ -313,14 +564,17 @@ public class TimelapseActivity extends AppCompatActivity {
     private void reloadRange(long since, long until) {
         sinceTs = since;
         untilTs = until;
-        playing = false;
-        ui.removeCallbacks(ticker);
-        progress = 0f;
+        previewController.resetForReload();
+        lastSeekProgress = -1;
+        lastClockEpochMinute = Long.MIN_VALUE;
         journey = null;
         previewJourney = null;
+        cachedRouteBounds = null;
+        cachedRouteBoundsJourney = null;
         routePoints = null;
         surface.setRoute(Collections.emptyList(), -1);
         surface.setFadingTrail(Collections.emptyList(), Collections.emptyList());
+        if (followTrailTipView != null) followTrailTipView.reset();
         resolvingRoads = false;
         setControlsEnabled(false);
         ((TextView) findViewById(R.id.btnTimelapsePlay)).setText(R.string.timelapse_play);
@@ -330,6 +584,8 @@ public class TimelapseActivity extends AppCompatActivity {
     private void bindTimeline(@Nullable JourneyTimeline built, int generation) {
         timeline = built;
         if (built == null || built.size() < 2 || built.activeDurationSeconds() <= 0L) {
+            if (followTrailTipView != null) followTrailTipView.reset();
+            previewController.setTimeline(built, null, false);
             resolvingRoads = false;
             ((TextView) findViewById(R.id.tvTimelapseRange)).setText(R.string.timelapse_empty_title);
             ((TextView) findViewById(R.id.tvTimelapseStats)).setText(R.string.timelapse_empty_hint);
@@ -344,7 +600,11 @@ public class TimelapseActivity extends AppCompatActivity {
         }
         routePoints = route;
         previewJourney = RoutedJourney.of(built, null);
-        surface.fit(route);
+        cachedRouteBounds = FollowCamera.RouteBounds.fromJourney(previewJourney);
+        cachedRouteBoundsJourney = previewJourney;
+        if (cameraMode == FollowCamera.Mode.OVERVIEW) {
+            surface.fit(route);
+        }
 
         SimpleDateFormat format = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
         ((TextView) findViewById(R.id.tvTimelapseRange)).setText(getString(
@@ -354,8 +614,9 @@ public class TimelapseActivity extends AppCompatActivity {
         showStats(built);
 
         setControlsEnabled(true);
-        progress = 0f;
-        render();
+        if (followTrailTipView != null) followTrailTipView.reset();
+        previewController.resetForNewTimeline();
+        previewController.setTimeline(built, previewJourney, true);
         resolveRoads(built, generation);
     }
 
@@ -493,6 +754,8 @@ public class TimelapseActivity extends AppCompatActivity {
         }
         journey = routed;
         previewJourney = routed;
+        cachedRouteBounds = FollowCamera.RouteBounds.fromJourney(routed);
+        cachedRouteBoundsJourney = routed;
 
         List<MapSurface.Point> polyline = new ArrayList<>();
         for (List<RoutedJourney.Vertex> leg : routed.partialLegsAt(routed.endTs())) {
@@ -501,13 +764,15 @@ public class TimelapseActivity extends AppCompatActivity {
             }
         }
         routePoints = polyline;
-        surface.fit(polyline);
+        if (cameraMode == FollowCamera.Mode.OVERVIEW) {
+            surface.fit(polyline);
+        }
 
         ((TextView) findViewById(R.id.tvTimelapseStats)).setText(formatStats(this,
                 Math.round(routed.distanceMeters() / 1000d),
                 Math.round(routed.activeDurationSeconds() / 60d),
                 built.legCount()));
-        render();
+        previewController.updateJourney(routed, true);
     }
 
     /** A disabled container does not disable its children, so each chip is turned off explicitly. */
@@ -524,6 +789,7 @@ public class TimelapseActivity extends AppCompatActivity {
         setEnabled(R.id.btnTimelapseExport, enabled && !resolvingRoads);
         setEnabled(R.id.seekTimelapse, enabled);
         setSpeedRowEnabled(findViewById(R.id.rowTimelapseSpeed), enabled);
+        setCameraModeRowEnabled(findViewById(R.id.rowTimelapseCameraMode), enabled);
     }
 
     private void setEnabled(int id, boolean enabled) {
@@ -533,36 +799,171 @@ public class TimelapseActivity extends AppCompatActivity {
         view.setAlpha(enabled ? 1f : 0.4f);
     }
 
-    private void togglePlay() {
-        if (timeline == null) return;
-        if (progress >= 1f) progress = 0f;
-        playing = !playing;
-        ((TextView) findViewById(R.id.btnTimelapsePlay)).setText(
-                playing ? R.string.timelapse_pause : R.string.timelapse_play);
-        if (playing) {
-            lastTickMs = System.currentTimeMillis();
-            render();
-            ui.post(ticker);
-        } else {
-            ui.removeCallbacks(ticker);
-            render();
-        }
+    private TimelapsePreviewController createPreviewController() {
+        TimelapsePreviewController.Scheduler scheduler = new TimelapsePreviewController.Scheduler() {
+            @Override
+            public long nowNanos() {
+                return System.nanoTime();
+            }
+
+            @Override
+            public void scheduleVsync(FrameCallback callback) {
+                cancelVsync();
+                pendingVsyncCallback = frameTimeNanos -> {
+                    pendingVsyncCallback = null;
+                    callback.onFrame(frameTimeNanos);
+                };
+                choreographer.postFrameCallback(pendingVsyncCallback);
+            }
+
+            @Override
+            public void cancelVsync() {
+                if (pendingVsyncCallback != null) {
+                    choreographer.removeFrameCallback(pendingVsyncCallback);
+                    pendingVsyncCallback = null;
+                }
+            }
+
+            @Override
+            public void scheduleTimer(long delayMs, Runnable callback) {
+                cancelTimer();
+                pendingTimerCallback = () -> {
+                    pendingTimerCallback = null;
+                    callback.run();
+                };
+                ui.postDelayed(pendingTimerCallback, delayMs);
+            }
+
+            @Override
+            public void cancelTimer() {
+                if (pendingTimerCallback != null) {
+                    ui.removeCallbacks(pendingTimerCallback);
+                    pendingTimerCallback = null;
+                }
+            }
+        };
+
+        TimelapsePreviewController.Sink sink = new TimelapsePreviewController.Sink() {
+            @Override
+            public void renderPose(double lat, double lng, @Nullable Double headingDeg,
+                                   boolean followMode, float progress) {
+                renderPose(lat, lng, headingDeg, followMode, progress, 0d);
+            }
+
+            @Override
+            public void renderPose(double lat, double lng, @Nullable Double headingDeg,
+                                   boolean followMode, float progress, double endingEased) {
+                renderPose(lat, lng, headingDeg, followMode, progress, endingEased,
+                        Double.NaN, progress);
+            }
+
+            @Override
+            public void renderPose(double lat, double lng, @Nullable Double headingDeg,
+                                   boolean followMode, float progress, double endingEased,
+                                   double momentSec, float travelProgress) {
+                surface.setCar(lat, lng, headingDeg);
+                if (followMode && !exporting && mapView != null
+                        && mapView.getWidth() > 0 && mapView.getHeight() > 0) {
+                    int[] clamped = MapLibreMapSurface.clampPadding(
+                            lastPadLeft, lastPadTop, lastPadRight, lastPadBottom,
+                            mapView.getWidth(), mapView.getHeight(), Math.round(dp(64f)));
+                    float density = getResources().getDisplayMetrics().density;
+                    FollowCamera.Viewport startVp = FollowCamera.resolvePreviewViewport(
+                            lat, lng, mapView.getWidth(), mapView.getHeight(),
+                            clamped[0], clamped[1], clamped[2], clamped[3],
+                            density);
+                    FollowCamera.Viewport vp = startVp;
+                    if (endingEased > 0d) {
+                        FollowCamera.RouteBounds bounds = currentPreviewRouteBounds();
+                        FollowCamera.Viewport endVp = FollowCamera.resolvePreviewEndingViewport(
+                                bounds, lat, lng, mapView.getWidth(), mapView.getHeight(),
+                                clamped[0], clamped[1], clamped[2], clamped[3],
+                                density);
+                        if (endVp != null) {
+                            vp = FollowCamera.interpolateViewport(startVp, endVp, endingEased);
+                        }
+                    }
+                    surface.setFollowCamera(vp.targetLat, vp.targetLng, vp.zoom);
+                    if (followTrailTipView != null) {
+                        if (endingEased > 0d || travelProgress >= 1f
+                                || !Double.isFinite(momentSec)) {
+                            followTrailTipView.clearTip();
+                        } else {
+                            RoutedJourney active = journey != null ? journey : previewJourney;
+                            boolean fits = followTrailTipView.updateTip(
+                                    active, momentSec, lat, lng, vp,
+                                    clamped[0], clamped[1], density);
+                            if (!fits) {
+                                // Stall jumped > MAX_TIP_POINTS vertices: flush base trail now
+                                // so no corners are dropped and the handoff anchor catches up.
+                                renderTrailAndHud(progress, momentSec,
+                                        previewController.isPlaying(), false);
+                            }
+                        }
+                    }
+                } else if (followTrailTipView != null) {
+                    followTrailTipView.clearTip();
+                }
+            }
+
+            @Override
+            public void onMissingPose() {
+                if (followTrailTipView != null) followTrailTipView.clearTip();
+            }
+
+            @Override
+            public void renderHeavy(float progress, double momentSec, boolean playing,
+                                    boolean forceHud) {
+                renderTrailAndHud(progress, momentSec, playing, forceHud);
+            }
+
+            @Override
+            public void onPlaybackStateChanged(boolean playing) {
+                TextView playButton = findViewById(R.id.btnTimelapsePlay);
+                if (playButton != null) {
+                    playButton.setText(playing ? R.string.timelapse_pause : R.string.timelapse_play);
+                }
+            }
+        };
+
+        return new TimelapsePreviewController(scheduler, sink);
     }
 
-    private void onTick() {
-        if (!playing || timeline == null) return;
-        long now = System.currentTimeMillis();
-        float deltaSeconds = (now - lastTickMs) / 1000f;
-        lastTickMs = now;
-        int durationSec = previewDurationSeconds;
-        progress += deltaSeconds / (float) durationSec;
-        if (progress >= 1f) {
-            progress = 1f;
-            playing = false;
-            ((TextView) findViewById(R.id.btnTimelapsePlay)).setText(R.string.timelapse_play);
+    private void togglePlay() {
+        if (timeline == null) return;
+        previewController.togglePlay();
+    }
+
+    /** Wires the Overview / Follow car selector and restores the last mode (default Overview). */
+    private void bindCameraModeRow() {
+        ConfigStore store = configStoreOrNull();
+        String saved = store != null
+                ? store.getTimelapseCameraMode()
+                : ConfigStore.DEFAULT_TIMELAPSE_CAMERA_MODE;
+        cameraMode = FollowCamera.normalizeMode(saved);
+        previewController.setCameraMode(cameraMode, false);
+
+        ViewGroup row = findViewById(R.id.rowTimelapseCameraMode);
+        if (row == null) return;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View chip = row.getChildAt(i);
+            chip.setOnClickListener(v -> selectCameraMode(cameraModeForChip(v)));
         }
-        render();
-        if (playing) ui.postDelayed(ticker, 50L);
+        applyCameraModeSelection(row, cameraMode);
+    }
+
+    private void selectCameraMode(FollowCamera.Mode mode) {
+        FollowCamera.Mode chosen = mode != null ? mode : FollowCamera.Mode.OVERVIEW;
+        if (chosen == cameraMode) return;
+        cameraMode = chosen;
+        applyCameraModeSelection(findViewById(R.id.rowTimelapseCameraMode), chosen);
+        ConfigStore store = configStoreOrNull();
+        if (store != null) store.setTimelapseCameraMode(chosen.key);
+        if (chosen == FollowCamera.Mode.OVERVIEW) {
+            if (followTrailTipView != null) followTrailTipView.clearTip();
+            applyViewportPadding();
+        }
+        previewController.setCameraMode(chosen, true);
     }
 
     /** Wires the four always-visible speed chips and restores the speed last used. */
@@ -572,6 +973,7 @@ public class TimelapseActivity extends AppCompatActivity {
                 ? store.getTimelapsePreviewSeconds()
                 : ConfigStore.DEFAULT_TIMELAPSE_PREVIEW_SECONDS;
         previewDurationSeconds = normalizePreviewDurationSeconds(saved);
+        previewController.setPreviewDurationSeconds(previewDurationSeconds);
 
         ViewGroup row = findViewById(R.id.rowTimelapseSpeed);
         if (row == null) return;
@@ -587,6 +989,7 @@ public class TimelapseActivity extends AppCompatActivity {
         int chosen = normalizePreviewDurationSeconds(seconds);
         if (chosen == previewDurationSeconds) return;
         previewDurationSeconds = chosen;
+        previewController.setPreviewDurationSeconds(chosen);
         applyPreviewSpeedSelection(findViewById(R.id.rowTimelapseSpeed), chosen);
         ConfigStore store = configStoreOrNull();
         if (store != null) store.setTimelapsePreviewSeconds(chosen);
@@ -603,34 +1006,23 @@ public class TimelapseActivity extends AppCompatActivity {
         }
     }
 
-    private void render() {
+    @Nullable
+    private FollowCamera.RouteBounds currentPreviewRouteBounds() {
+        RoutedJourney active = journey != null ? journey : previewJourney;
+        if (active == null) return null;
+        if (active != cachedRouteBoundsJourney || cachedRouteBounds == null) {
+            cachedRouteBounds = FollowCamera.RouteBounds.fromJourney(active);
+            cachedRouteBoundsJourney = active;
+        }
+        return cachedRouteBounds;
+    }
+
+    private void renderTrailAndHud(float progress, double momentSec, boolean playing,
+                                   boolean forceHud) {
         if (timeline == null) return;
         RoutedJourney active = journey != null ? journey : previewJourney;
         long start = active != null ? active.startTs() : timeline.startTs();
         long end = active != null ? active.endTs() : timeline.endTs();
-        double momentSec = active != null
-                ? active.timestampAtPlaybackProgress(progress)
-                : timeline.timestampAtPlaybackProgress(progress);
-        double[] at = active != null ? active.positionAt(momentSec) : timeline.positionAt(momentSec);
-        if (at != null) {
-            double targetBearing = 0d;
-            if (active != null) {
-                targetBearing = active.bearingAt(momentSec, liveBearing);
-                int trip = active.tripIndexAt(momentSec);
-                boolean snap = !hasLiveBearing || scrubPending || !playing
-                        || trip != liveBearingTrip;
-                if (snap) {
-                    // A fresh render, a new drive, or a scrub: start from the truth, not the history.
-                    liveBearing = LocationMath.normalizeHeading(targetBearing);
-                    liveBearingTrip = trip;
-                    hasLiveBearing = true;
-                    scrubPending = false;
-                } else {
-                    liveBearing = LocationMath.smoothHeading(liveBearing, targetBearing, 0.25d, 14d);
-                }
-            }
-            surface.setCar(at[0], at[1], active != null ? liveBearing : null);
-        }
 
         float trailProgress;
         double trailMoment;
@@ -639,20 +1031,51 @@ public class TimelapseActivity extends AppCompatActivity {
             trailProgress = 1f;
             trailMoment = active != null ? active.endTs() : momentSec;
         } else {
-            // Playing or scrubbed: the comet head tracks the car and older loops fade away.
-            trailProgress = progress;
+            // Playing or scrubbed: Follow maps normalized progress onto travel before the ending tail.
+            trailProgress = cameraMode == FollowCamera.Mode.FOLLOW
+                    ? FollowCamera.previewTravelProgress(progress, previewDurationSeconds)
+                    : progress;
             trailMoment = momentSec;
         }
         surface.setFadingTrail(
                 TimelapseExporter.previewTrailSegments(active, trailProgress, trailMoment),
                 TimelapseExporter.previewStopPoints(active, trailMoment));
+        if (followTrailTipView != null) {
+            if (cameraMode == FollowCamera.Mode.FOLLOW && !exporting) {
+                followTrailTipView.onBaseTrailCommitted(active, trailMoment);
+            } else {
+                followTrailTipView.reset();
+            }
+        }
 
         String pattern = (end - start) >= 86400L ? "d MMM HH:mm" : "HH:mm";
-        ((TextView) findViewById(R.id.tvTimelapseClock)).setText(
-                new SimpleDateFormat(pattern, Locale.getDefault())
-                        .format(new Date((long) (momentSec * 1000d))));
-        SeekBar seek = findViewById(R.id.seekTimelapse);
-        seek.setProgress(Math.round(progress * 1000f));
+        Locale locale = Locale.getDefault();
+        long epochMinute = (long) Math.floor(momentSec / 60d);
+        if (forceHud || epochMinute != lastClockEpochMinute
+                || !pattern.equals(lastClockPattern)
+                || !locale.equals(lastClockLocale)) {
+            if (clockFormat == null || !pattern.equals(lastClockPattern)
+                    || !locale.equals(lastClockLocale)) {
+                clockFormat = new SimpleDateFormat(pattern, locale);
+                lastClockPattern = pattern;
+                lastClockLocale = locale;
+            }
+            lastClockEpochMinute = epochMinute;
+            ((TextView) findViewById(R.id.tvTimelapseClock)).setText(
+                    clockFormat.format(new Date((long) (momentSec * 1000d))));
+        }
+
+        int seekValue = Math.round(progress * 1000f);
+        if (forceHud || seekValue != lastSeekProgress) {
+            lastSeekProgress = seekValue;
+            SeekBar seek = findViewById(R.id.seekTimelapse);
+            updatingSeekBar = true;
+            try {
+                seek.setProgress(seekValue);
+            } finally {
+                updatingSeekBar = false;
+            }
+        }
     }
 
     private void export() {
@@ -667,28 +1090,19 @@ public class TimelapseActivity extends AppCompatActivity {
 
         View content = getLayoutInflater().inflate(R.layout.dialog_timelapse_export, null);
         EditText durationInput = content.findViewById(R.id.etExportDurationSeconds);
+        SwitchCompat calmerFollowSwitch = content.findViewById(R.id.switchExportCalmerFollow);
         SwitchCompat brandingSwitch = content.findViewById(R.id.switchExportBranding);
 
-        int savedSeconds = ConfigStore.normalizeTimelapseExportSeconds(store != null
-                ? store.getTimelapseExportSeconds()
-                : ConfigStore.DEFAULT_TIMELAPSE_EXPORT_SECONDS);
-        durationInput.setText(String.valueOf(savedSeconds));
-        brandingSwitch.setChecked(store != null && store.isTimelapseBrandingEnabled());
+        bindExportDialog(content, forVideo, cameraMode,
+                store != null && store.isTimelapseBrandingEnabled());
 
-        content.findViewById(R.id.btnPreset10s)
-                .setOnClickListener(v -> durationInput.setText(String.valueOf(10)));
-        content.findViewById(R.id.btnPreset15s)
-                .setOnClickListener(v -> durationInput.setText(String.valueOf(15)));
-        content.findViewById(R.id.btnPreset30s)
-                .setOnClickListener(v -> durationInput.setText(String.valueOf(30)));
-        content.findViewById(R.id.btnPreset60s)
-                .setOnClickListener(v -> durationInput.setText(String.valueOf(60)));
-
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
         AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.timelapse_export_duration_title)
-                .setView(content)
+                .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.timelapse_export, null)
+                .setPositiveButton(R.string.timelapse_export_confirm, null)
                 .show();
 
         // Overriding the positive button keeps the dialog open while the typed value is invalid.
@@ -700,12 +1114,14 @@ public class TimelapseActivity extends AppCompatActivity {
                 return;
             }
             boolean showBranding = brandingSwitch.isChecked();
+            boolean calmerFollow = cameraMode == FollowCamera.Mode.FOLLOW
+                    && calmerFollowSwitch != null && calmerFollowSwitch.isChecked();
             if (store != null) {
                 store.setTimelapseExportSeconds(seconds);
                 store.setTimelapseBrandingEnabled(showBranding);
             }
             dialog.dismiss();
-            startExport(seconds, showBranding);
+            startExport(seconds, showBranding, cameraMode, calmerFollow);
         });
     }
 
@@ -965,23 +1381,41 @@ public class TimelapseActivity extends AppCompatActivity {
     };
 
     private void startExport(int durationSeconds, boolean showBranding) {
+        startExport(durationSeconds, showBranding, cameraMode, cameraMode == FollowCamera.Mode.FOLLOW);
+    }
+
+    private void startExport(int durationSeconds, boolean showBranding,
+                             FollowCamera.Mode exportMode) {
+        startExport(durationSeconds, showBranding, exportMode, false);
+    }
+
+    private void startExport(int durationSeconds, boolean showBranding,
+                             FollowCamera.Mode exportMode, boolean calmerFollow) {
         if (timeline == null || exporting) return;
         exporting = true;
         exportSeconds = durationSeconds;
         exportThumb = null;
-        // The live ticker would keep moving the camera under the snapshot: stop it first.
-        playing = false;
-        ui.removeCallbacks(ticker);
+        // The live preview callback would keep moving the camera under the snapshot: stop it first.
+        if (followTrailTipView != null) followTrailTipView.reset();
+        previewController.setExporting(true);
         ((TextView) findViewById(R.id.btnTimelapsePlay)).setText(R.string.timelapse_play);
 
         setControlsEnabled(false);
         findViewById(R.id.panelExportResult).setVisibility(View.GONE);
         findViewById(R.id.panelExportProgress).setVisibility(View.VISIBLE);
+        View cancelBtn = findViewById(R.id.btnExportCancel);
+        if (cancelBtn != null) cancelBtn.setVisibility(View.GONE);
         ((TextView) findViewById(R.id.tvExportPercent)).setText("0%");
         ((TextView) findViewById(R.id.tvExportRemaining)).setText("");
         ((ProgressBar) findViewById(R.id.barExport)).setProgress(0);
         findViewById(R.id.btnTimelapseExport).setVisibility(View.GONE);
         ((TextView) findViewById(R.id.btnTimelapseExport)).setText(R.string.timelapse_exporting);
+
+        if (exportMode == FollowCamera.Mode.FOLLOW) {
+            startFollowExport(durationSeconds, showBranding,
+                    FollowCamera.DEFAULT_CONFIG.withCalmerFollow(calmerFollow), false);
+            return;
+        }
 
         List<MapSurface.Point> points = routePoints;
         if (points == null || points.isEmpty()) {
@@ -1019,6 +1453,469 @@ public class TimelapseActivity extends AppCompatActivity {
                     surface.setOverlaysVisible(true);
                     renderVideo(bitmap, bounds, durationSeconds, showBranding);
                 });
+    }
+
+    static boolean shouldAutoRetryFollowOverride(@Nullable FollowCamera.FailureReason reason,
+                                                 boolean budgetFailure,
+                                                 boolean alreadyUsingOverride) {
+        return !alreadyUsingOverride && budgetFailure && FollowCamera.isBudgetFailure(reason);
+    }
+
+    static int followUnavailableMessageRes(@Nullable FollowCamera.FailureReason reason) {
+        if (reason == FollowCamera.FailureReason.EXTENT_TOO_LARGE
+                || reason == FollowCamera.FailureReason.MEMORY_LIMIT) {
+            return R.string.timelapse_follow_reason_extent;
+        } else if (reason == FollowCamera.FailureReason.UNSUPPORTED_LATITUDE) {
+            return R.string.timelapse_follow_reason_latitude;
+        } else if (reason == FollowCamera.FailureReason.UNSUPPORTED_ANTIMERIDIAN) {
+            return R.string.timelapse_follow_reason_antimeridian;
+        } else if (reason == FollowCamera.FailureReason.TIMEOUT) {
+            return R.string.timelapse_follow_reason_timeout;
+        }
+        return R.string.timelapse_follow_reason_snapshot;
+    }
+
+    static AlertDialog showFollowUnavailableDialog(Context context,
+                                                   @Nullable FollowCamera.FailureReason reason,
+                                                   Runnable onExportOverview) {
+        return new MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.timelapse_follow_export_unavailable_title)
+                .setMessage(followUnavailableMessageRes(reason))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.timelapse_follow_export_fallback_overview,
+                        (dialog, which) -> onExportOverview.run())
+                .show();
+    }
+
+    static final class FollowPlanResolution {
+        final FollowCamera.PlanResult result;
+        final boolean usedOverrideBudget;
+        final int attemptCount;
+
+        FollowPlanResolution(FollowCamera.PlanResult result, boolean usedOverrideBudget,
+                             int attemptCount) {
+            this.result = result;
+            this.usedOverrideBudget = usedOverrideBudget;
+            this.attemptCount = attemptCount;
+        }
+    }
+
+    static FollowPlanResolution planFollowWithAutoOverride(
+            @Nullable RoutedJourney forVideo,
+            int totalFrames, int fps,
+            @Nullable FollowCamera.PlannerConfig initialBudget,
+            boolean alreadyUsingOverride,
+            @Nullable TimelapseExporter.ChromeLayout chrome) {
+        FollowCamera.PlannerConfig activeBudget =
+                initialBudget != null ? initialBudget : FollowCamera.DEFAULT_CONFIG;
+        FollowCamera.PlanResult first = planFollowAttempt(
+                forVideo, totalFrames, fps, activeBudget, chrome);
+        if (first.isSuccess() || !shouldAutoRetryFollowOverride(
+                first.failureReason, first.budgetFailure, alreadyUsingOverride)) {
+            return new FollowPlanResolution(first, alreadyUsingOverride, 1);
+        }
+        FollowCamera.PlanResult retry = planFollowAttempt(
+                forVideo, totalFrames, fps,
+                FollowCamera.OVERRIDE_CONFIG.withCalmerFollow(activeBudget.calmerFollow), chrome);
+        return new FollowPlanResolution(retry, true, 2);
+    }
+
+    private static FollowCamera.PlanResult validatePlanGeometry(
+            FollowCamera.PlanResult planResult) {
+        if (!planResult.isSuccess()) return planResult;
+        FollowCamera.Plan plan = planResult.plan;
+        for (FollowCamera.PatchSpec spec : plan.patches) {
+            FollowCamera.FailureReason geomFailure = FollowCamera.validateCaptureGeometry(spec);
+            if (geomFailure != null) {
+                return FollowCamera.PlanResult.failNonBudget(
+                        geomFailure, "unsupported capture geometry");
+            }
+        }
+        if (plan.endingPatch != null) {
+            FollowCamera.FailureReason endingGeomFailure =
+                    FollowCamera.validateCaptureGeometry(plan.endingPatch);
+            if (endingGeomFailure != null) {
+                return FollowCamera.PlanResult.failNonBudget(
+                        endingGeomFailure, "unsupported capture geometry");
+            }
+        }
+        return planResult;
+    }
+
+    static FollowCamera.PlanResult planFollowAttempt(@Nullable RoutedJourney forVideo,
+                                                     int totalFrames, int fps,
+                                                     @Nullable FollowCamera.PlannerConfig budget,
+                                                     @Nullable TimelapseExporter.ChromeLayout chrome) {
+        FollowCamera.PlannerConfig activeBudget =
+                budget != null ? budget : FollowCamera.DEFAULT_CONFIG;
+        FollowCamera.PlanResult planResult = FollowCamera.planExport(
+                forVideo, totalFrames, fps, activeBudget, chrome);
+        if (planResult.isSuccess() && planResult.plan.singleAtlas) {
+            FollowCamera.PatchSpec atlas = planResult.plan.patches.get(0);
+            int maxDim = Math.max(atlas.snapshotWidthPx, atlas.snapshotHeightPx);
+            if (maxDim > FollowCamera.SAFE_LEGACY_ATLAS_DIM_PX
+                    && !FollowCamera.hasRuntimeMemoryHeadroom(planResult.plan.totalEstimatedBytes)) {
+                FollowCamera.PlanResult fallback = FollowCamera.planExport(
+                        forVideo, totalFrames, fps, activeBudget.withoutSingleAtlas(), chrome);
+                if (fallback.isSuccess()) {
+                    planResult = fallback;
+                }
+            }
+        }
+        return validatePlanGeometry(planResult);
+    }
+
+    static FollowCamera.PlanResult planFollowMultiPatchFallback(
+            @Nullable RoutedJourney forVideo,
+            int totalFrames, int fps,
+            @Nullable FollowCamera.PlannerConfig budget,
+            @Nullable TimelapseExporter.ChromeLayout chrome) {
+        FollowCamera.PlannerConfig activeBudget =
+                (budget != null ? budget : FollowCamera.DEFAULT_CONFIG).withoutSingleAtlas();
+        FollowCamera.PlanResult fallback = FollowCamera.planExport(
+                forVideo, totalFrames, fps, activeBudget, chrome);
+        return validatePlanGeometry(fallback);
+    }
+
+    /**
+     * Strict bounded Follow car export: plans atlas/patches, validates geometry before issuing any
+     * network request, captures patches serially with bounded timeouts and ownership cleanup, and
+     * never silently falls back to Overview or a live map crop.
+     */
+    private void startFollowExport(int durationSeconds, boolean showBranding,
+                                   @Nullable FollowCamera.PlannerConfig followBudget,
+                                   boolean usingOverrideBudget) {
+        final RoutedJourney forVideo = journey != null ? journey : RoutedJourney.of(timeline, null);
+        final int totalFrames = Math.max(1, durationSeconds * TimelapseExporter.FPS);
+        final TimelapseExporter.ChromeLayout chrome = TimelapseExporter.chromeLayoutForExport(
+                configStoreOrNull(), TimelapseExporter.WIDTH, TimelapseExporter.HEIGHT);
+        FollowPlanResolution resolution = planFollowWithAutoOverride(
+                forVideo, totalFrames, TimelapseExporter.FPS, followBudget,
+                usingOverrideBudget, chrome);
+        if (!resolution.result.isSuccess()) {
+            abortFollowExport(resolution.result.failureReason, durationSeconds, showBranding);
+            return;
+        }
+        final FollowCamera.Plan plan = resolution.result.plan;
+        final boolean effectiveUsingOverride = resolution.usedOverrideBudget;
+        final boolean usedMultiPatchFallback = !plan.config.allowSingleAtlas;
+
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        activeFollowCancel = cancelled;
+        final FollowCamera.PatchSet ownedPatches = new FollowCamera.PatchSet();
+        final long deadlineMs = System.currentTimeMillis()
+                + FollowCamera.captureTimeoutMs(plan.config);
+
+        View cancelBtn = findViewById(R.id.btnExportCancel);
+        if (cancelBtn != null) {
+            cancelBtn.setVisibility(View.VISIBLE);
+            cancelBtn.setOnClickListener(v -> {
+                if (cancelled.compareAndSet(false, true)) {
+                    clearFollowTimeout();
+                    if (activeFollowCancel == cancelled) {
+                        activeFollowCancel = null;
+                        surface.cancelExportSnapshot();
+                    }
+                    ownedPatches.recycleAll();
+                    finishExportCancelled();
+                }
+            });
+        }
+
+        surface.setOverlaysVisible(false);
+        captureNextFollowPatch(plan, 0, ownedPatches, forVideo, durationSeconds, showBranding,
+                chrome, cancelled, deadlineMs, usedMultiPatchFallback, effectiveUsingOverride);
+    }
+
+    private void clearFollowTimeout() {
+        Runnable pending = activeFollowTimeout;
+        activeFollowTimeout = null;
+        if (pending != null) ui.removeCallbacks(pending);
+    }
+
+    private void captureNextFollowPatch(FollowCamera.Plan plan, int index,
+                                        FollowCamera.PatchSet ownedPatches,
+                                        RoutedJourney forVideo, int durationSeconds,
+                                        boolean showBranding,
+                                        TimelapseExporter.ChromeLayout chrome,
+                                        AtomicBoolean cancelled,
+                                        long deadlineMs, boolean triedMultiPatchFallback,
+                                        boolean usingOverrideBudget) {
+        if (cancelled.get() || isFinishing() || isDestroyed()) {
+            clearFollowTimeout();
+            ownedPatches.recycleAll();
+            if (activeFollowCancel == cancelled) activeFollowCancel = null;
+            return;
+        }
+        final int total = plan.captureCount();
+        if (index >= total) {
+            clearFollowTimeout();
+            View cancelBtn = findViewById(R.id.btnExportCancel);
+            if (cancelBtn != null) cancelBtn.setVisibility(View.GONE);
+            surface.setOverlaysVisible(true);
+            if (activeFollowCancel == cancelled) activeFollowCancel = null;
+            renderFollowVideo(plan, ownedPatches, forVideo, durationSeconds, showBranding);
+            return;
+        }
+        long remainingMs = deadlineMs - System.currentTimeMillis();
+        if (remainingMs <= 0L) {
+            failFollowCapture(cancelled, ownedPatches, FollowCamera.FailureReason.TIMEOUT,
+                    false, usingOverrideBudget, plan.config.calmerFollow,
+                    durationSeconds, showBranding);
+            return;
+        }
+
+        ((TextView) findViewById(R.id.tvExportRemaining))
+                .setText(getString(R.string.timelapse_preparing_map, index + 1, total));
+        ((ProgressBar) findViewById(R.id.barExport))
+                .setProgress(Math.round(15f * index / Math.max(1, total)));
+
+        final boolean capturingEnding = index >= plan.patches.size();
+        final FollowCamera.PatchSpec spec = capturingEnding
+                ? plan.endingPatch
+                : plan.patches.get(index);
+        final List<FollowCamera.Viewport> assignedViewports = capturingEnding
+                ? plan.viewportsForEnding()
+                : plan.viewportsForPatch(spec.index);
+        final AtomicBoolean settled = new AtomicBoolean(false);
+        final long timeoutMs = Math.min(FollowCamera.PATCH_TIMEOUT_MS, remainingMs);
+        clearFollowTimeout();
+        final Runnable timeoutTask = () -> {
+            if (cancelled.get() || isFinishing() || isDestroyed()) return;
+            if (!settled.compareAndSet(false, true)) return;
+            activeFollowTimeout = null;
+            failFollowCapture(cancelled, ownedPatches, FollowCamera.FailureReason.TIMEOUT,
+                    false, usingOverrideBudget, plan.config.calmerFollow,
+                    durationSeconds, showBranding);
+        };
+        activeFollowTimeout = timeoutTask;
+        ui.postDelayed(timeoutTask, timeoutMs);
+
+        surface.captureStrictExportSnapshot(
+                spec.south, spec.west, spec.north, spec.east,
+                spec.pixelWidth, spec.pixelHeight, spec.pixelRatio, false,
+                new MapSurface.StrictExportSnapshotCallback() {
+                    @Override
+                    public void onSnapshot(Bitmap bitmap, double[] bounds) {
+                        if (!settled.compareAndSet(false, true)) {
+                            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+                            return;
+                        }
+                        if (activeFollowTimeout == timeoutTask) activeFollowTimeout = null;
+                        ui.removeCallbacks(timeoutTask);
+                        if (cancelled.get() || isFinishing() || isDestroyed()) {
+                            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+                            ownedPatches.recycleAll();
+                            if (activeFollowCancel == cancelled) activeFollowCancel = null;
+                            return;
+                        }
+                        FollowCamera.FailureReason invalid = FollowCamera.validateCapturedPatch(
+                                spec, bitmap, bounds, assignedViewports, plan.config);
+                        if (invalid != null) {
+                            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+                            if (!capturingEnding && plan.singleAtlas && !triedMultiPatchFallback
+                                    && (invalid == FollowCamera.FailureReason.EXTENT_TOO_LARGE
+                                    || invalid == FollowCamera.FailureReason.MEMORY_LIMIT)) {
+                                if (tryMultiPatchFallback(forVideo, ownedPatches, durationSeconds,
+                                        showBranding, chrome, cancelled, deadlineMs,
+                                        plan.config, usingOverrideBudget)) {
+                                    return;
+                                }
+                            }
+                            boolean budgetFailure = FollowCamera.isBudgetFailure(invalid)
+                                    && !capturingEnding && plan.singleAtlas;
+                            failFollowCapture(cancelled, ownedPatches, invalid, budgetFailure,
+                                    usingOverrideBudget, plan.config.calmerFollow,
+                                    durationSeconds, showBranding);
+                            return;
+                        }
+                        long bmpBytes = (long) bitmap.getWidth() * (long) bitmap.getHeight()
+                                * FollowCamera.BYTES_PER_PIXEL;
+                        FollowCamera.FailureReason budgetError =
+                                FollowCamera.validateCaptureBudget(
+                                        ownedPatches.count(), ownedPatches.totalBytes(),
+                                        bmpBytes, plan.config);
+                        if (budgetError != null) {
+                            if (!bitmap.isRecycled()) bitmap.recycle();
+                            failFollowCapture(cancelled, ownedPatches, budgetError, true,
+                                    usingOverrideBudget, plan.config.calmerFollow,
+                                    durationSeconds, showBranding);
+                            return;
+                        }
+                        ownedPatches.add(new FollowCamera.CapturedPatch(spec, bitmap, bounds));
+                        captureNextFollowPatch(plan, index + 1, ownedPatches, forVideo,
+                                durationSeconds, showBranding, chrome, cancelled, deadlineMs,
+                                triedMultiPatchFallback, usingOverrideBudget);
+                    }
+
+                    @Override
+                    public void onError(String reason) {
+                        if (!settled.compareAndSet(false, true)) return;
+                        if (activeFollowTimeout == timeoutTask) activeFollowTimeout = null;
+                        ui.removeCallbacks(timeoutTask);
+                        if (cancelled.get() || isFinishing() || isDestroyed()) {
+                            ownedPatches.recycleAll();
+                            if (activeFollowCancel == cancelled) activeFollowCancel = null;
+                            return;
+                        }
+                        if (!capturingEnding && plan.singleAtlas && !triedMultiPatchFallback
+                                && ("snapshot_too_large".equals(reason)
+                                || "memory_limit".equals(reason))) {
+                            if (tryMultiPatchFallback(forVideo, ownedPatches, durationSeconds,
+                                    showBranding, chrome, cancelled, deadlineMs,
+                                    plan.config, usingOverrideBudget)) {
+                                return;
+                            }
+                        }
+                        FollowCamera.FailureReason mapped = "antimeridian".equals(reason)
+                                ? FollowCamera.FailureReason.UNSUPPORTED_ANTIMERIDIAN
+                                : "unsupported_latitude".equals(reason)
+                                ? FollowCamera.FailureReason.UNSUPPORTED_LATITUDE
+                                : "snapshot_too_large".equals(reason)
+                                ? FollowCamera.FailureReason.EXTENT_TOO_LARGE
+                                : "memory_limit".equals(reason)
+                                ? FollowCamera.FailureReason.MEMORY_LIMIT
+                                : FollowCamera.FailureReason.SNAPSHOT_FAILED;
+                        boolean budgetFailure = FollowCamera.isBudgetFailure(mapped)
+                                && !capturingEnding && plan.singleAtlas;
+                        failFollowCapture(cancelled, ownedPatches, mapped, budgetFailure,
+                                usingOverrideBudget, plan.config.calmerFollow,
+                                durationSeconds, showBranding);
+                    }
+                });
+    }
+
+    private boolean tryMultiPatchFallback(RoutedJourney forVideo,
+                                          FollowCamera.PatchSet ownedPatches,
+                                          int durationSeconds, boolean showBranding,
+                                          TimelapseExporter.ChromeLayout chrome,
+                                          AtomicBoolean cancelled, long deadlineMs,
+                                          FollowCamera.PlannerConfig budget,
+                                          boolean usingOverrideBudget) {
+        int totalFrames = Math.max(1, durationSeconds * TimelapseExporter.FPS);
+        FollowCamera.PlanResult fallback = planFollowMultiPatchFallback(
+                forVideo, totalFrames, TimelapseExporter.FPS, budget, chrome);
+        if (!fallback.isSuccess()) return false;
+        captureNextFollowPatch(fallback.plan, 0, ownedPatches, forVideo, durationSeconds,
+                showBranding, chrome, cancelled, deadlineMs, true, usingOverrideBudget);
+        return true;
+    }
+
+    static boolean handleFollowCaptureFailure(AtomicBoolean cancelled,
+                                              FollowCamera.PatchSet ownedPatches,
+                                              @Nullable FollowCamera.FailureReason reason,
+                                              boolean budgetFailure,
+                                              boolean usingOverrideBudget,
+                                              Runnable onCancelActiveCapture,
+                                              Runnable onRetryWithOverride,
+                                              Runnable onAbort) {
+        if (!cancelled.compareAndSet(false, true)) return false;
+        onCancelActiveCapture.run();
+        ownedPatches.recycleAll();
+        if (shouldAutoRetryFollowOverride(reason, budgetFailure, usingOverrideBudget)) {
+            onRetryWithOverride.run();
+            return true;
+        }
+        onAbort.run();
+        return false;
+    }
+
+    private void failFollowCapture(AtomicBoolean cancelled, FollowCamera.PatchSet ownedPatches,
+                                   FollowCamera.FailureReason reason, boolean budgetFailure,
+                                   boolean usingOverrideBudget, boolean calmerFollow,
+                                   int durationSeconds, boolean showBranding) {
+        handleFollowCaptureFailure(
+                cancelled,
+                ownedPatches,
+                reason,
+                budgetFailure,
+                usingOverrideBudget,
+                () -> {
+                    clearFollowTimeout();
+                    if (activeFollowCancel == cancelled) {
+                        activeFollowCancel = null;
+                        surface.cancelExportSnapshot();
+                    }
+                },
+                () -> {
+                    if (isFinishing() || isDestroyed()) {
+                        finishExportCancelled();
+                        return;
+                    }
+                    startFollowExport(durationSeconds, showBranding,
+                            FollowCamera.OVERRIDE_CONFIG.withCalmerFollow(calmerFollow), true);
+                },
+                () -> abortFollowExport(reason, durationSeconds, showBranding));
+    }
+
+    private void abortFollowExport(@Nullable FollowCamera.FailureReason reason,
+                                   int durationSeconds, boolean showBranding) {
+        exporting = false;
+        previewController.setExporting(false);
+        surface.setOverlaysVisible(true);
+        View cancelBtn = findViewById(R.id.btnExportCancel);
+        if (cancelBtn != null) cancelBtn.setVisibility(View.GONE);
+        findViewById(R.id.panelExportProgress).setVisibility(View.GONE);
+        findViewById(R.id.btnTimelapseExport).setVisibility(View.VISIBLE);
+        ((TextView) findViewById(R.id.btnTimelapseExport)).setText(R.string.timelapse_export);
+        setControlsEnabled(timeline != null && timeline.size() >= 2);
+        applyViewportPadding();
+        if (isFinishing() || isDestroyed()) return;
+
+        showFollowUnavailableDialog(
+                this,
+                reason,
+                () -> startExport(durationSeconds, showBranding, FollowCamera.Mode.OVERVIEW, false));
+    }
+
+    private void finishExportCancelled() {
+        exporting = false;
+        previewController.setExporting(false);
+        surface.setOverlaysVisible(true);
+        View cancelBtn = findViewById(R.id.btnExportCancel);
+        if (cancelBtn != null) cancelBtn.setVisibility(View.GONE);
+        findViewById(R.id.panelExportProgress).setVisibility(View.GONE);
+        findViewById(R.id.btnTimelapseExport).setVisibility(View.VISIBLE);
+        ((TextView) findViewById(R.id.btnTimelapseExport)).setText(R.string.timelapse_export);
+        setControlsEnabled(timeline != null && timeline.size() >= 2);
+        applyViewportPadding();
+    }
+
+    private void renderFollowVideo(FollowCamera.Plan plan, FollowCamera.PatchSet ownedPatches,
+                                   RoutedJourney forVideo, int durationSeconds,
+                                   boolean showBranding) {
+        new Thread(() -> {
+            try {
+                File dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+                if (dir != null && !dir.exists()) dir.mkdirs();
+                String name = "byd-timelapse-"
+                        + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date())
+                        + ".mp4";
+                File out = new File(dir, name);
+                ConfigStore store = configStoreOrNull();
+                String distanceUnit = store != null
+                        ? store.getDistanceUnit()
+                        : UnitPreferences.DIST_KM;
+                List<FollowCamera.CapturedPatch> allCaptured = ownedPatches.snapshotList();
+                int drivingCount = plan.patches.size();
+                List<FollowCamera.CapturedPatch> drivingPatches =
+                        allCaptured.subList(0, Math.min(drivingCount, allCaptured.size()));
+                FollowCamera.CapturedPatch endingPatch =
+                        plan.endingPatch != null && allCaptured.size() > drivingCount
+                                ? allCaptured.get(drivingCount)
+                                : null;
+                TimelapseExporter.exportFollow(this, plan, drivingPatches, endingPatch, forVideo,
+                        durationSeconds, out, showBranding, distanceUnit, store, exportProgress);
+                runOnUiThread(() -> {
+                    finishExport(true);
+                    showExportResult(out);
+                });
+            } catch (Throwable failure) {
+                runOnUiThread(() -> finishExport(false));
+            } finally {
+                ownedPatches.recycleAll();
+            }
+        }, "byd-timelapse-follow-export").start();
     }
 
     /**
@@ -1078,6 +1975,9 @@ public class TimelapseActivity extends AppCompatActivity {
 
     private void finishExport(boolean ok) {
         exporting = false;
+        previewController.setExporting(false);
+        View cancelBtn = findViewById(R.id.btnExportCancel);
+        if (cancelBtn != null) cancelBtn.setVisibility(View.GONE);
         surface.setOverlaysVisible(true);
         applyViewportPadding();
         setControlsEnabled(timeline != null && timeline.size() >= 2);
@@ -1267,21 +2167,39 @@ public class TimelapseActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        clockFormat = null;
+        lastClockEpochMinute = Long.MIN_VALUE;
+        if (previewController != null) previewController.setVisible(true);
         if (surface != null) surface.onResume();
     }
 
     @Override
     protected void onPause() {
-        playing = false;
-        ui.removeCallbacks(ticker);
+        if (followTrailTipView != null) followTrailTipView.clearTip();
+        if (previewController != null) previewController.setVisible(false);
         if (surface != null) surface.onPause();
         super.onPause();
     }
 
     @Override
+    protected void onStop() {
+        if (followTrailTipView != null) followTrailTipView.clearTip();
+        if (previewController != null) previewController.setVisible(false);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
-        ui.removeCallbacks(ticker);
-        if (surface != null) surface.onDestroy();
+        if (followTrailTipView != null) followTrailTipView.reset();
+        if (previewController != null) previewController.destroy();
+        clearFollowTimeout();
+        AtomicBoolean followCancel = activeFollowCancel;
+        activeFollowCancel = null;
+        if (followCancel != null) followCancel.set(true);
+        if (surface != null) {
+            surface.cancelExportSnapshot();
+            surface.onDestroy();
+        }
         super.onDestroy();
     }
 

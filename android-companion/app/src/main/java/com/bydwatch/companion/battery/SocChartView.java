@@ -9,12 +9,14 @@ import android.util.AttributeSet;
 import android.view.View;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.core.content.ContextCompat;
 
 import com.bydwatch.companion.R;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -88,6 +90,11 @@ public final class SocChartView extends View {
         sessions.clear();
         if (chargeSessions != null) sessions.addAll(chargeSessions);
         invalidate();
+    }
+
+    @VisibleForTesting
+    List<BatteryPoint> pointsForTesting() {
+        return Collections.unmodifiableList(points);
     }
 
     @Override

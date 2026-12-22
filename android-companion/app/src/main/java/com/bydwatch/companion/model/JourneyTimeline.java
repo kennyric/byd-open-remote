@@ -96,9 +96,9 @@ public final class JourneyTimeline {
             }
             if (p.lastTs > p.firstTs && p.lastTs >= sinceTs && p.lastTs <= untilTs) {
                 if (next != null && (next.firstTs - p.lastTs) <= gapSeconds) {
-                    // A stay holds one reading: the departure point carries the same SOC
-                    // as the arrival, not the value found hours later at lastTs.
-                    points.add(new Point(p.lastTs, p.lat, p.lng, p.heading, arrivalSoc));
+                    // The departure point closes the stay at lastTs, so it uses the row's
+                    // valid final observed SOC (p.soc) rather than repeating arrivalSoc.
+                    points.add(new Point(p.lastTs, p.lat, p.lng, p.heading, p.soc));
                 }
             }
         }

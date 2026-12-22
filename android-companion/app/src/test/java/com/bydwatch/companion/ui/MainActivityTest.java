@@ -20,6 +20,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
 import com.bydwatch.companion.lab.CarWebPrefs;
+import com.bydwatch.companion.data.BleLockTransport;
 import com.bydwatch.companion.data.BydRepository;
 import com.bydwatch.companion.data.BydRepositoryTest;
 import com.bydwatch.companion.data.ConfigStore;
@@ -194,6 +195,7 @@ public class MainActivityTest {
     @Test
     public void savesCredentialsAfterFetchVinAndNavigatesToHomepageWithToast() {
         com.google.android.material.navigation.NavigationView navView = activity.findViewById(R.id.navView);
+        navView.getMenu().performIdentifierAction(R.id.nav_settings, 0);
         navView.getMenu().performIdentifierAction(R.id.nav_account, 0);
         ShadowLooper.idleMainLooper();
 
@@ -1063,6 +1065,7 @@ public class MainActivityTest {
 
         assertFalse(containsTextViewWithText(cardControls, "SoC"));
 
+        navView.getMenu().performIdentifierAction(R.id.nav_settings, 0);
         navView.getMenu().performIdentifierAction(R.id.nav_account, 0);
         ShadowLooper.idleMainLooper();
         assertEquals(View.VISIBLE, cardAccount.getVisibility());
@@ -1070,11 +1073,13 @@ public class MainActivityTest {
         assertEquals(View.GONE, cardPreferences.getVisibility());
         assertEquals(View.GONE, cardBridge.getVisibility());
 
+        navView.getMenu().performIdentifierAction(R.id.nav_settings, 0);
         navView.getMenu().performIdentifierAction(R.id.nav_preferences, 0);
         ShadowLooper.idleMainLooper();
         assertEquals(View.VISIBLE, cardPreferences.getVisibility());
         assertEquals(View.GONE, cardAccount.getVisibility());
 
+        navView.getMenu().performIdentifierAction(R.id.nav_more, 0);
         navView.getMenu().performIdentifierAction(R.id.nav_watch_bridge, 0);
         ShadowLooper.idleMainLooper();
         assertEquals(View.VISIBLE, cardBridge.getVisibility());
@@ -1892,6 +1897,7 @@ public class MainActivityTest {
         assertEquals(expectedUrl, aboutIntent.getDataString());
 
         com.google.android.material.navigation.NavigationView navView = activity.findViewById(R.id.navView);
+        navView.getMenu().performIdentifierAction(R.id.nav_more, 0);
         navView.getMenu().performIdentifierAction(R.id.nav_support, 0);
         ShadowLooper.idleMainLooper();
         Intent drawerIntent = Shadows.shadowOf(activity).getNextStartedActivity();
@@ -1935,6 +1941,7 @@ public class MainActivityTest {
 
         // Restrict swipe-to-refresh to the main Controls dashboard page
         com.google.android.material.navigation.NavigationView navView = activity.findViewById(R.id.navView);
+        navView.getMenu().performIdentifierAction(R.id.nav_settings, 0);
         navView.getMenu().performIdentifierAction(R.id.nav_preferences, 0);
         ShadowLooper.idleMainLooper();
         assertFalse(swipeRefresh.isEnabled());
@@ -2391,5 +2398,97 @@ public class MainActivityTest {
         assertEquals(1, fakeGateway.lastSeatPassengerVent);
         assertEquals("2", fakeGateway.lastSeatChairType);
         dialog.dismiss();
+    }
+
+    @Test
+    public void bleUnlockShowsGenericSuccessToastWithoutViaBluetooth() {
+        if (controller != null) {
+            controller.destroy();
+            controller = null;
+        }
+        if (repository != null) {
+            repository.shutdown();
+            repository = null;
+        }
+
+        final AtomicInteger executeCalls = new AtomicInteger();
+        final Boolean[] lastTargetLocked = new Boolean[1];
+        BleLockTransport bleTransport = new BleLockTransport() {
+            @Override
+            public boolean isPaired() {
+                return true;
+            }
+
+            @Override
+            public String getPairedVin() {
+                return configStore.getVin();
+            }
+
+            @Override
+            public boolean canUseBluetooth() {
+                return true;
+            }
+
+            @Override
+            public boolean isAuthenticated() {
+                return true;
+            }
+
+            @Override
+            public SessionState getSessionState() {
+                return SessionState.CONNECTED;
+            }
+
+            @Override
+            public void requestAuthentication() {
+            }
+
+            @Override
+            public boolean execute(boolean targetLocked) {
+                executeCalls.incrementAndGet();
+                lastTargetLocked[0] = targetLocked;
+                return true;
+            }
+        };
+
+        repository = new BydRepository(fakeGateway, configStore, bleTransport);
+        repository.setCachedStatus(new VehicleStatus.Builder(
+                80, 320, true, false, 24, 17, System.currentTimeMillis())
+                .vin(configStore.getVin())
+                .build());
+        BydWatchApp.setTestDependencies(configStore, fakeGateway, repository);
+
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        activity = controller.get();
+        awaitAsyncWork();
+
+        Button btnUnlock = activity.findViewById(R.id.btnUnlock);
+        Button btnLock = activity.findViewById(R.id.btnLock);
+        TextView tvLockState = activity.findViewById(R.id.tvLockState);
+        TextView tvLog = activity.findViewById(R.id.tvStatusLog);
+
+        btnUnlock.performClick();
+        awaitAsyncWork();
+
+        assertEquals(1, executeCalls.get());
+        assertEquals(Boolean.FALSE, lastTargetLocked[0]);
+        assertEquals(0, fakeGateway.unlockCalls.get());
+        assertEquals("Unlocked", tvLockState.getText().toString());
+        String unlockLog = tvLog.getText().toString();
+        assertFalse("Visible action log must omit 'via Bluetooth', was: " + unlockLog,
+                unlockLog.contains("via Bluetooth"));
+        assertTrue(unlockLog.contains("unlock: OK (Unlocked)"));
+        String unlockToast = ShadowToast.getTextOfLatestToast();
+        assertEquals("Unlock successful", unlockToast);
+        assertFalse(unlockToast.contains("via Bluetooth"));
+
+        btnLock.performClick();
+        awaitAsyncWork();
+
+        assertEquals(2, executeCalls.get());
+        assertEquals(Boolean.TRUE, lastTargetLocked[0]);
+        assertEquals(0, fakeGateway.lockCalls.get());
+        assertEquals("Locked", tvLockState.getText().toString());
+        assertEquals("Locked via Bluetooth", ShadowToast.getTextOfLatestToast());
     }
 }

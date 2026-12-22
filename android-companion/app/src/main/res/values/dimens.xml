@@ -61,5 +61,12 @@
     <dimen name="charging_time_text">22sp</dimen>
     <dimen name="charging_helper_text">11sp</dimen>
     <dimen name="charging_save_height">52dp</dimen>
+
+    <!-- Drawer row geometry (matches Material 3 NavigationView defaults). -->
+    <dimen name="drawer_item_horizontal_padding">28dp</dimen>
+    <dimen name="drawer_item_vertical_padding">4dp</dimen>
+    <dimen name="drawer_item_pill_inset_horizontal">12dp</dimen>
+    <dimen name="drawer_item_pill_inset_vertical">4dp</dimen>
+    <dimen name="drawer_more_child_indent">24dp</dimen>
 </resources>
 

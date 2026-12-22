@@ -39,6 +39,22 @@ public class OverdriveApiTest {
     }
 
     @Test
+    public void httpsBaseUses443AndKeepsCustomPort() {
+        assertEquals("https://car.local:443/auth/status",
+                OverdriveApi.authStatusUrl("https://car.local"));
+        assertEquals("https://car.local:443/auth/token",
+                OverdriveApi.tokenUrl("https://car.local:443/"));
+        assertEquals("https://car.local:443/api/vehicle/ac-charge-current-limit",
+                OverdriveApi.currentLimitUrl("https://car.local"));
+        assertEquals("https://car.local:443/api/vehicle/charging-schedule",
+                OverdriveApi.scheduleUrl("https://car.local:443/"));
+        assertEquals("https://car.local:8443/api/vehicle/start-charging",
+                OverdriveApi.startChargingUrl("https://car.local:8443"));
+        assertEquals("https://car.local:8080/api/vehicle/start-charging",
+                OverdriveApi.startChargingUrl("https://car.local:8080"));
+    }
+
+    @Test
     public void deviceTokenJoinsDeviceIdAndAccessCode() {
         assertEquals("byd-a1b2c3d4-x7k9m2p5",
                 OverdriveApi.deviceToken("byd-a1b2c3d4", "x7k9m2p5"));
@@ -170,5 +186,20 @@ public class OverdriveApiTest {
                         + "\"chargeWay\":\"e\",\"source\":\"cache\"}");
         assertEquals("cache", schedule.source);
         assertNull(OverdriveApi.parseSchedule("{}").source);
+    }
+
+    @Test
+    public void scheduleBodyPreservesRawChargeWayAndFull() throws Exception {
+        JSONObject body = new JSONObject(OverdriveApi.scheduleBodyJson(
+                "22:00", "full", "0,2,4", true));
+        assertEquals("22:00", body.getString("startChargeTime"));
+        assertEquals("full", body.getString("endChargeTime"));
+        assertEquals("0,2,4", body.getString("chargeWay"));
+        assertTrue(body.getBoolean("enabled"));
+
+        JSONObject arbitrary = new JSONObject(OverdriveApi.scheduleBodyJson(
+                "01:00", "05:00", "5,6", false));
+        assertEquals("5,6", arbitrary.getString("chargeWay"));
+        assertFalse(arbitrary.getBoolean("enabled"));
     }
 }

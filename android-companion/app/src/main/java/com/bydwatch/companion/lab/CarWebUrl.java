@@ -1,13 +1,19 @@
 package com.bydwatch.companion.lab;
 
 import java.net.URI;
+import java.util.Locale;
 
 /** Normalizes the Overdrive head-unit URL entered in the Car Web screen. */
 public final class CarWebUrl {
 
     public static final int DEFAULT_PORT = 8080;
+    public static final int HTTPS_PORT = 443;
 
     private CarWebUrl() {}
+
+    private static int defaultPort(String scheme) {
+        return "https".equals(scheme) ? HTTPS_PORT : DEFAULT_PORT;
+    }
 
     public static String normalize(String input) {
         if (input == null) return "";
@@ -22,7 +28,7 @@ public final class CarWebUrl {
             if (!"http".equals(scheme) && !"https".equals(scheme)) return "";
             String host = uri.getHost();
             if (host == null || host.isEmpty()) return "";
-            int port = uri.getPort() >= 0 ? uri.getPort() : DEFAULT_PORT;
+            int port = uri.getPort() >= 0 ? uri.getPort() : defaultPort(scheme);
             String path = uri.getPath();
             if (path == null || path.isEmpty()) path = "/";
             return new URI(scheme, uri.getUserInfo(), host, port, path,
@@ -58,6 +64,85 @@ public final class CarWebUrl {
         String left = origin(first);
         if (left.isEmpty()) return false;
         return left.equalsIgnoreCase(origin(second));
+    }
+
+    /**
+     * Normalized lowercase host (no trailing dot, no IPv6 brackets) for a URL or bare host:port,
+     * or empty string when invalid.
+     */
+    public static String host(String input) {
+        String normalized = normalize(input);
+        if (normalized.isEmpty()) return "";
+        try {
+            URI uri = new URI(normalized);
+            return normalizeHost(uri.getHost());
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * True when both addresses resolve to the same host regardless of scheme or port.
+     * Android WebView {@code CookieManager} keys cookies by host/path rather than port.
+     */
+    public static boolean sameHost(String first, String second) {
+        String left = host(first);
+        if (left.isEmpty()) return false;
+        return left.equals(host(second));
+    }
+
+    /**
+     * True when two endpoints share an obvious Android WebView {@code CookieManager} scope:
+     * identical host (even on different ports or schemes), or a DNS parent/subdomain relationship
+     * where {@code Domain=} cookies on the parent apply to the subdomain.
+     *
+     * <p>Limitation: {@code CookieManager} is process-global. Sibling subdomains under a shared
+     * non-PSL parent domain (for example {@code a.home.lan} and {@code b.home.lan}) cannot be
+     * proven isolated without a Public Suffix List check or separate WebView profiles.
+     */
+    public static boolean hostsShareCookieScope(String first, String second) {
+        String left = host(first);
+        String right = host(second);
+        if (left.isEmpty() || right.isEmpty()) return false;
+        if (left.equals(right)) return true;
+        if (isIpLiteral(left) || isIpLiteral(right)) return false;
+        return left.endsWith("." + right) || right.endsWith("." + left);
+    }
+
+    static boolean isIpLiteral(String normalizedHost) {
+        if (normalizedHost == null || normalizedHost.isEmpty()) return false;
+        if (normalizedHost.indexOf(':') >= 0) return true; // IPv6 literal
+        int dots = 0;
+        int part = 0;
+        int partLen = 0;
+        for (int i = 0; i < normalizedHost.length(); i++) {
+            char ch = normalizedHost.charAt(i);
+            if (ch == '.') {
+                if (partLen == 0 || part > 255) return false;
+                dots++;
+                part = 0;
+                partLen = 0;
+            } else if (ch >= '0' && ch <= '9') {
+                part = part * 10 + (ch - '0');
+                partLen++;
+                if (partLen > 3 || part > 255) return false;
+            } else {
+                return false;
+            }
+        }
+        return dots == 3 && partLen > 0 && part <= 255;
+    }
+
+    private static String normalizeHost(String rawHost) {
+        if (rawHost == null) return "";
+        String value = rawHost.trim().toLowerCase(Locale.ROOT);
+        while (value.endsWith(".")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        if (value.startsWith("[") && value.endsWith("]") && value.length() > 2) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return value;
     }
 
     /**

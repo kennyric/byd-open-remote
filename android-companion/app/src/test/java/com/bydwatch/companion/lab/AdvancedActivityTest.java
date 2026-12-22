@@ -3,6 +3,8 @@ package com.bydwatch.companion.lab;
 import android.content.Context;
 import android.content.Intent;
 
+import androidx.appcompat.app.AlertDialog;
+
 import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.data.BydRepositoryTest;
 import com.google.android.material.switchmaterial.SwitchMaterial;
@@ -16,6 +18,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLooper;
 
 import static org.junit.Assert.assertEquals;
@@ -28,6 +31,8 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 34)
 public class AdvancedActivityTest {
 
+    private static final String VIN_A = "TESTVIN000000000A";
+
     private Context context;
     private BydRepositoryTest.InMemoryConfigStore configStore;
 
@@ -36,6 +41,7 @@ public class AdvancedActivityTest {
         context = RuntimeEnvironment.getApplication();
         CarWebPrefs.reset(context);
         configStore = new BydRepositoryTest.InMemoryConfigStore();
+        configStore.setVin(VIN_A);
         BydWatchApp.setTestDependencies(configStore, null, null);
     }
 
@@ -43,13 +49,27 @@ public class AdvancedActivityTest {
     public void tearDown() {
         OverdriveClient.setTransportForTesting(null);
         OverdriveWork.setExecutorForTesting(null);
+        CarWebPrefs.reset(context);
         BydWatchApp.resetForTesting();
+    }
+
+    private AdvancedActivity open() {
+        return Robolectric.buildActivity(
+                AdvancedActivity.class, AdvancedActivity.intent(context, VIN_A))
+                .setup().get();
+    }
+
+    private static void confirmLatestDialog() {
+        ShadowLooper.idleMainLooper();
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertNotNull("expected confirmation dialog", dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
     }
 
     @Test
     public void savingTopPagePersistsAndFinishes() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         SwitchMaterial show = activity.findViewById(
                 com.bydwatch.companion.R.id.switchAdvShowOverdriveMenu);
@@ -63,28 +83,27 @@ public class AdvancedActivityTest {
 
         assertTrue(configStore.isShowOverdriveMenu());
         assertFalse("the legacy pref must stay untouched", CarWebPrefs.showOverdrive(context));
-        assertEquals("/vehicle-control.html", CarWebPrefs.defaultPage(context));
-        assertTrue(activity.isFinishing());    }
+        assertEquals("/vehicle-control.html", OverdriveSession.defaultPage(context, VIN_A));
+        assertTrue(activity.isFinishing());
+    }
 
     @Test
     public void manualUrlOverridesPreset() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText manual = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvManualUrl);
-        manual.setText("http://192.168.1.50:8080/events.html");
+        manual.setText("http://10.0.0.10:8080/events.html");
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
 
-        assertEquals("http://192.168.1.50:8080/events.html",
-                CarWebPrefs.defaultPage(context));
+        assertEquals("http://10.0.0.10:8080/events.html",
+                OverdriveSession.defaultPage(context, VIN_A));
     }
 
     @Test
     public void loadAllRevealsMorePages() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
         android.view.View more = activity.findViewById(
                 com.bydwatch.companion.R.id.layoutAdvMorePages);
         assertEquals(android.view.View.GONE, more.getVisibility());
@@ -95,9 +114,8 @@ public class AdvancedActivityTest {
 
     @Test
     public void resetSelectsVehicleControl() {
-        CarWebPrefs.setDefaultPage(context, "/events.html");
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080/", "/events.html");
+        AdvancedActivity activity = open();
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvReset).performClick();
 
@@ -108,8 +126,7 @@ public class AdvancedActivityTest {
 
     @Test
     public void visibilityChoicePersists() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.RadioButton always = activity.findViewById(
                 com.bydwatch.companion.R.id.rbAdvControlsAlways);
@@ -123,8 +140,7 @@ public class AdvancedActivityTest {
     @Test
     public void savedVisibilityChoiceIsRestored() {
         CarWebPrefs.setOverdriveControlsVisibility(context, CarWebPrefs.CONTROLS_CONNECTED);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.RadioGroup group = activity.findViewById(
                 com.bydwatch.companion.R.id.rgAdvControlsVisibility);
@@ -135,8 +151,7 @@ public class AdvancedActivityTest {
     @Test
     public void resetHidesOverdriveControls() {
         CarWebPrefs.setOverdriveControlsVisibility(context, CarWebPrefs.CONTROLS_ALWAYS);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvReset).performClick();
 
@@ -148,11 +163,10 @@ public class AdvancedActivityTest {
 
     @Test
     public void reachableWithoutSessionShowsLoginNeeded() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         withTransport(true);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.TextView status = activity.findViewById(
                 com.bydwatch.companion.R.id.tvAdvOverdriveStatus);
@@ -164,11 +178,10 @@ public class AdvancedActivityTest {
 
     @Test
     public void unreachableCarHidesLoginButton() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         withTransport(false);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.TextView status = activity.findViewById(
                 com.bydwatch.companion.R.id.tvAdvOverdriveStatus);
@@ -180,17 +193,15 @@ public class AdvancedActivityTest {
 
     @Test
     public void unreachableCarOffersRetry() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         RecordingTransport transport = withTransport(false);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         assertEquals(android.view.View.VISIBLE,
                 activity.findViewById(com.bydwatch.companion.R.id.btnAdvOverdriveRetry)
                         .getVisibility());
 
-        // The car wakes up (or the Wi-Fi reconnects): the button must probe again.
         transport.reachable = true;
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvOverdriveRetry).performClick();
 
@@ -201,12 +212,12 @@ public class AdvancedActivityTest {
 
     @Test
     public void connectedSessionHidesRetry() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN_A, "byd-test-dev", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
         withTransport(true);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         assertEquals(android.view.View.GONE,
                 activity.findViewById(com.bydwatch.companion.R.id.btnAdvOverdriveRetry)
@@ -215,11 +226,10 @@ public class AdvancedActivityTest {
 
     @Test
     public void loginNeededStillOffersRetry() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         withTransport(true);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         assertEquals(android.view.View.VISIBLE,
                 activity.findViewById(com.bydwatch.companion.R.id.btnAdvOverdriveRetry)
@@ -231,12 +241,12 @@ public class AdvancedActivityTest {
 
     @Test
     public void connectedSessionShowsConnected() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN_A, "byd-test-dev", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
         withTransport(true);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.TextView status = activity.findViewById(
                 com.bydwatch.companion.R.id.tvAdvOverdriveStatus);
@@ -247,34 +257,35 @@ public class AdvancedActivityTest {
     }
 
     @Test
-    public void loginButtonOpensOverdriveWebView() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+    public void loginButtonOpensOverdriveWebViewForSelectedVin() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         withTransport(true);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvOverdriveLogin).performClick();
 
         Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
         assertNotNull(next);
         assertEquals(CarWebActivity.class.getName(), next.getComponent().getClassName());
+        assertEquals(VIN_A, next.getStringExtra(CarWebActivity.EXTRA_VIN));
     }
 
     @Test
-    public void connectStoresSessionAndShowsConnected() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+    public void connectStoresSessionAfterOwnerConfirmationAndShowsConnected() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         withTransport(true);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText code = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvAccessCode);
         code.setText("x7k9m2p5");
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvAccessConnect).performClick();
+        confirmLatestDialog();
 
-        assertNotNull(OverdriveSession.jwt(context));
-        assertEquals("byd-a1b2c3d4", OverdriveSession.deviceId(context));
-        assertEquals("x7k9m2p5", OverdriveSession.accessCode(context));
+        assertNotNull(OverdriveSession.jwt(context, VIN_A));
+        assertEquals("byd-test-dev", OverdriveSession.deviceId(context, VIN_A));
+        assertEquals("x7k9m2p5", OverdriveSession.accessCode(context, VIN_A));
+        assertTrue(OverdriveSession.isOwnerAttested(context, VIN_A));
         android.widget.TextView status = activity.findViewById(
                 com.bydwatch.companion.R.id.tvAdvOverdriveStatus);
         assertEquals("Connected", status.getText().toString());
@@ -282,10 +293,9 @@ public class AdvancedActivityTest {
 
     @Test
     public void shortCodeDoesNotReachTheCar() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         RecordingTransport transport = withTransport(true);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
         transport.tokenCalls = 0;
 
         android.widget.EditText code = activity.findViewById(
@@ -294,23 +304,23 @@ public class AdvancedActivityTest {
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvAccessConnect).performClick();
 
         assertEquals(0, transport.tokenCalls);
-        assertNull(OverdriveSession.jwt(context));
+        assertNull(OverdriveSession.jwt(context, VIN_A));
     }
 
     @Test
     public void invalidCodeKeepsUserDisconnected() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         RecordingTransport transport = withTransport(true);
         transport.token = "{\"success\":false,\"error\":\"Invalid access code\"}";
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText code = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvAccessCode);
         code.setText("wrong-code");
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvAccessConnect).performClick();
+        confirmLatestDialog();
 
-        assertNull(OverdriveSession.jwt(context));
+        assertNull(OverdriveSession.jwt(context, VIN_A));
         assertEquals("Login needed",
                 ((android.widget.TextView) activity.findViewById(
                         com.bydwatch.companion.R.id.tvAdvOverdriveStatus)).getText().toString());
@@ -318,23 +328,21 @@ public class AdvancedActivityTest {
 
     @Test
     public void disconnectForgetsSession() {
-        CarWebPrefs.setBaseUrl(context, "192.168.1.50:8080");
-        OverdriveSession.setAccessCode(context, "x7k9m2p5");
-        OverdriveSession.setJwt(context, "jwt-1", 3600L, System.currentTimeMillis());
+        OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
+        OverdriveSession.saveCredentials(context, VIN_A, "byd-test-dev", "x7k9m2p5",
+                "jwt-1", 3600L, System.currentTimeMillis());
         withTransport(true);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvAccessDisconnect).performClick();
 
-        assertNull(OverdriveSession.jwt(context));
-        assertFalse(OverdriveSession.hasAccessCode(context));
+        assertNull(OverdriveSession.jwt(context, VIN_A));
+        assertFalse(OverdriveSession.hasAccessCode(context, VIN_A));
     }
 
     @Test
     public void sessionTtlDefaultsToOneTwentyAndPersists() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText ttl = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvSessionTtl);
@@ -348,8 +356,7 @@ public class AdvancedActivityTest {
 
     @Test
     public void invalidSessionTtlKeepsTheFormOpen() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText ttl = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvSessionTtl);
@@ -362,31 +369,27 @@ public class AdvancedActivityTest {
 
     @Test
     public void savingAPastedLoginPageUrlKeepsItForTheWebView() {
-        String pasted = "http://100.84.59.94:8080/login.html?redirect=/index.html";
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        String pasted = "http://10.0.0.94:8080/login.html?redirect=/index.html";
+        AdvancedActivity activity = open();
 
         android.widget.EditText base = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvBaseUrl);
         base.setText(pasted);
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
 
-        assertEquals("http://100.84.59.94:8080/", CarWebPrefs.baseUrl(context));
-        assertEquals(pasted, CarWebPrefs.entryUrl(context));
+        assertEquals("http://10.0.0.94:8080/", OverdriveSession.baseUrl(context, VIN_A));
+        assertEquals(pasted, OverdriveSession.entryUrl(context, VIN_A));
     }
 
     @Test
-    public void pageUrlInPrefsIsProbedAtTheServerRoot() {
-        context.getSharedPreferences("car_web", android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putString("car_base_url", "http://100.84.59.94:8080/login.html?redirect=/index.html")
-                .commit();
+    public void pageUrlForVinIsProbedAtTheServerRoot() {
+        OverdriveSession.saveEndpoint(context, VIN_A,
+                "http://10.0.0.94:8080/login.html?redirect=/index.html", "/");
         RecordingTransport transport = withTransport(true);
 
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
-        assertEquals("http://100.84.59.94:8080/auth/status", transport.lastStatusUrl);
+        assertEquals("http://10.0.0.94:8080/auth/status", transport.lastStatusUrl);
         assertEquals("Login needed",
                 ((android.widget.TextView) activity.findViewById(
                         com.bydwatch.companion.R.id.tvAdvOverdriveStatus)).getText().toString());
@@ -394,11 +397,10 @@ public class AdvancedActivityTest {
 
     @Test
     public void microgMapsChoicePersists() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
-        com.google.android.material.switchmaterial.SwitchMaterial microg =
-                activity.findViewById(com.bydwatch.companion.R.id.switchAdvMicrogMaps);
+        SwitchMaterial microg = activity.findViewById(
+                com.bydwatch.companion.R.id.switchAdvMicrogMaps);
         microg.setChecked(true);
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
 
@@ -413,17 +415,16 @@ public class AdvancedActivityTest {
         prefs.edit().clear().commit();
         com.bydwatch.companion.data.SecureConfigStore realStore =
                 new com.bydwatch.companion.data.SecureConfigStore(prefs);
+        realStore.setVin(VIN_A);
         BydWatchApp.setTestDependencies(realStore, null, null);
 
-        AdvancedActivity first = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity first = open();
         SwitchMaterial microg = first.findViewById(
                 com.bydwatch.companion.R.id.switchAdvMicrogMaps);
         microg.setChecked(true);
         first.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
 
-        AdvancedActivity reopened = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity reopened = open();
         SwitchMaterial reread = reopened.findViewById(
                 com.bydwatch.companion.R.id.switchAdvMicrogMaps);
         assertTrue("microG choice must survive save and reopen", reread.isChecked());
@@ -431,8 +432,7 @@ public class AdvancedActivityTest {
 
     @Test
     public void batteryCapacityIsEditableInAdvanced() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText capacity = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvBatteryCapacity);
@@ -444,8 +444,7 @@ public class AdvancedActivityTest {
 
     @Test
     public void invalidBatteryCapacityIsRejected() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText capacity = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvBatteryCapacity);
@@ -459,8 +458,7 @@ public class AdvancedActivityTest {
     @Test
     public void batteryCapacityLoadsIntoTheField() {
         configStore.setBatteryCapacityKwh(44.9f);
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         android.widget.EditText capacity = activity.findViewById(
                 com.bydwatch.companion.R.id.etAdvBatteryCapacity);
@@ -469,8 +467,7 @@ public class AdvancedActivityTest {
 
     @Test
     public void guideButtonOpensTheRemoteAccessGuide() {
-        AdvancedActivity activity = Robolectric.buildActivity(AdvancedActivity.class)
-                .setup().get();
+        AdvancedActivity activity = open();
 
         activity.findViewById(com.bydwatch.companion.R.id.btnAdvOverdriveGuide).performClick();
 
@@ -481,7 +478,6 @@ public class AdvancedActivityTest {
                 next.getDataString());
     }
 
-    /** Fake car: /auth/status answers, the token endpoint mints a JWT. */
     private static final class RecordingTransport implements OverdriveClient.Transport {
         boolean reachable;
         int tokenCalls;
@@ -494,7 +490,7 @@ public class AdvancedActivityTest {
             if (!reachable) throw new java.io.IOException("no route");
             if (url.endsWith("/auth/status")) {
                 lastStatusUrl = url;
-                return new OverdriveClient.Response(200, "{\"deviceId\":\"byd-a1b2c3d4\"}");
+                return new OverdriveClient.Response(200, "{\"deviceId\":\"byd-test-dev\"}");
             }
             if (url.endsWith("/auth/token")) {
                 tokenCalls++;

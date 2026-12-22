@@ -225,6 +225,10 @@ public interface ConfigStore {
     default void setOverdriveOrigin(String origin) {}
     default void clearOverdriveSession() {}
 
+    /** Per-VIN OverDrive configurations and encrypted credentials (never included in backups). */
+    default String getOverdriveVehiclesJson() { return ""; }
+    default void setOverdriveVehiclesJson(String json) {}
+
     default boolean isAlertsEnabled() { return false; }
     default void setAlertsEnabled(boolean enabled) {}
 
@@ -395,6 +399,9 @@ public interface ConfigStore {
     int DEFAULT_TIMELAPSE_EXPORT_SECONDS = 15;
     /** The preview speed last picked from the chip row; falls back to the 15s default. */
     int DEFAULT_TIMELAPSE_PREVIEW_SECONDS = 15;
+    String CAMERA_MODE_OVERVIEW = "overview";
+    String CAMERA_MODE_FOLLOW = "follow";
+    String DEFAULT_TIMELAPSE_CAMERA_MODE = CAMERA_MODE_OVERVIEW;
 
     default boolean isTimelapseBrandingEnabled() { return false; }
     default void setTimelapseBrandingEnabled(boolean enabled) {}
@@ -402,6 +409,15 @@ public interface ConfigStore {
     default void setTimelapseExportSeconds(int seconds) {}
     default int getTimelapsePreviewSeconds() { return DEFAULT_TIMELAPSE_PREVIEW_SECONDS; }
     default void setTimelapsePreviewSeconds(int seconds) {}
+    default String getTimelapseCameraMode() { return DEFAULT_TIMELAPSE_CAMERA_MODE; }
+    default void setTimelapseCameraMode(String mode) {}
+
+    static String normalizeTimelapseCameraMode(String mode) {
+        if (mode != null && CAMERA_MODE_FOLLOW.equalsIgnoreCase(mode.trim())) {
+            return CAMERA_MODE_FOLLOW;
+        }
+        return CAMERA_MODE_OVERVIEW;
+    }
 
     static int normalizeTimelapseExportSeconds(int seconds) {
         return Math.max(MIN_TIMELAPSE_EXPORT_SECONDS,

@@ -4,21 +4,56 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:clipChildren="true"
     app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
     app:cardCornerRadius="18dp"
+    app:cardPreventCornerOverlap="false"
     app:strokeColor="?attr/colorOutlineVariant"
     app:strokeWidth="1dp">
 
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/layoutVehicleCard"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_height="wrap_content">
+
+        <FrameLayout
+            android:id="@+id/vCarouselCover"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:background="?attr/colorSurfaceContainerHigh"
+            android:clipChildren="true"
+            android:clipToOutline="true"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/ivCarouselCoverPhoto"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/garage_title"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/tvCarouselCoverEmoji"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="?attr/colorPrimaryContainer"
+                android:gravity="center"
+                android:text="🚗"
+                android:textSize="64sp"
+                android:visibility="gone" />
+
+            <View
+                android:id="@+id/vCarouselCoverScrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_cover_scrim" />
+        </FrameLayout>
 
         <LinearLayout
             android:id="@+id/layoutVehicleCardTop"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_gravity="top"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:padding="@dimen/card_inner_padding">
@@ -93,6 +128,23 @@
                 android:visibility="gone"
                 app:cornerRadius="999dp" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCarouselEditPhoto"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="9dp"
+                android:text="@string/carousel_edit_photo"
+                android:textAllCaps="false"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:cornerRadius="999dp" />
+
             <ImageButton
                 android:id="@+id/btnCarouselExpand"
                 android:layout_width="34dp"
@@ -106,88 +158,5 @@
                 android:src="@drawable/ic_expand_more"
                 app:tint="?attr/colorOnSurface" />
         </LinearLayout>
-
-        <FrameLayout
-            android:id="@+id/vCarouselCover"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:background="?attr/colorSurfaceContainerHigh"
-            android:visibility="gone">
-
-            <ImageView
-                android:id="@+id/ivCarouselCoverPhoto"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@string/garage_title"
-                android:scaleType="centerCrop" />
-
-            <TextView
-                android:id="@+id/tvCarouselCoverEmoji"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="?attr/colorPrimaryContainer"
-                android:gravity="center"
-                android:text="🚗"
-                android:textSize="64sp"
-                android:visibility="gone" />
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@drawable/bg_cover_scrim" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom"
-                android:gravity="bottom"
-                android:orientation="horizontal"
-                android:paddingHorizontal="14dp"
-                android:paddingBottom="12dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tvCarouselCoverName"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textColor="#FFFFFFFF"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvCarouselCoverMeta"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textColor="#CCD6E4F2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCarouselEditPhoto"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:layout_marginStart="8dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:paddingHorizontal="10dp"
-                    android:text="@string/carousel_edit_photo"
-                    android:textAllCaps="false"
-                    android:textSize="10sp"
-                    android:textStyle="bold"
-                    app:cornerRadius="999dp" />
-            </LinearLayout>
-        </FrameLayout>
-    </LinearLayout>
+    </FrameLayout>
 </com.google.android.material.card.MaterialCardView>

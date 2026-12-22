@@ -15,7 +15,7 @@ import java.util.Locale;
  * Per-car icon: an emoji string or a locally saved square photo. Photos are center-cropped,
  * downscaled and written into app storage so no gallery permission or URI is retained.
  */
-final class VehicleIconStore {
+public final class VehicleIconStore {
 
     static final String DEFAULT_EMOJI = "🚗";
 
@@ -33,7 +33,7 @@ final class VehicleIconStore {
     private VehicleIconStore() {
     }
 
-    static String emojiOrDefault(String emoji) {
+    public static String emojiOrDefault(String emoji) {
         return emoji != null && !emoji.trim().isEmpty() ? emoji.trim() : DEFAULT_EMOJI;
     }
 
@@ -63,19 +63,26 @@ final class VehicleIconStore {
         }
     }
 
-    /** Writes a square bitmap as the car's photo (downscaled to 1024 px max). Returns path or "". */
+    /** Writes a bitmap as the car's square 1024x1024 photo (center-cropping if needed). Returns path or "". */
     static String saveSquareBitmap(Context context, String vin, Bitmap bitmap) {
         if (context == null || vin == null || bitmap == null) return "";
+        int srcW = bitmap.getWidth();
+        int srcH = bitmap.getHeight();
+        if (srcW <= 0 || srcH <= 0) return "";
         File out = photoFile(context, vin);
         if (out == null) return "";
+        Bitmap cropped = bitmap;
         Bitmap toWrite = bitmap;
         try {
-            int max = Math.max(bitmap.getWidth(), bitmap.getHeight());
-            if (max > TARGET_PX) {
-                float scale = TARGET_PX / (float) max;
-                int w = Math.max(1, Math.round(bitmap.getWidth() * scale));
-                int h = Math.max(1, Math.round(bitmap.getHeight() * scale));
-                toWrite = Bitmap.createScaledBitmap(bitmap, w, h, true);
+            if (srcW != srcH) {
+                int side = Math.min(srcW, srcH);
+                int left = (srcW - side) / 2;
+                int top = (srcH - side) / 2;
+                cropped = Bitmap.createBitmap(bitmap, left, top, side, side);
+                toWrite = cropped;
+            }
+            if (cropped.getWidth() != TARGET_PX || cropped.getHeight() != TARGET_PX) {
+                toWrite = Bitmap.createScaledBitmap(cropped, TARGET_PX, TARGET_PX, true);
             }
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 toWrite.compress(Bitmap.CompressFormat.JPEG, 90, fos);
@@ -84,7 +91,8 @@ final class VehicleIconStore {
         } catch (Exception e) {
             return "";
         } finally {
-            if (toWrite != bitmap) toWrite.recycle();
+            if (toWrite != cropped && toWrite != bitmap) toWrite.recycle();
+            if (cropped != bitmap) cropped.recycle();
         }
     }
 
@@ -124,7 +132,7 @@ final class VehicleIconStore {
         }
     }
 
-    static Bitmap loadPhoto(String path) {
+    public static Bitmap loadPhoto(String path) {
         if (path == null || path.trim().isEmpty()) return null;
         try {
             return BitmapFactory.decodeFile(path);

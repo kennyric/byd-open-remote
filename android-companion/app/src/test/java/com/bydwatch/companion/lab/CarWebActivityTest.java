@@ -1,9 +1,15 @@
 package com.bydwatch.companion.lab;
 
 import android.content.Context;
+import android.content.Intent;
 import android.view.View;
 import android.webkit.WebView;
 
+import com.bydwatch.companion.BydWatchApp;
+import com.bydwatch.companion.R;
+import com.bydwatch.companion.data.BydRepositoryTest;
+
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -21,83 +27,115 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 34)
 public class CarWebActivityTest {
 
+    private static final String VIN_A = "TESTVIN000000000A";
+    private static final String VIN_B = "TESTVIN000000000B";
+
     private Context context;
+    private BydRepositoryTest.InMemoryConfigStore store;
 
     @Before
     public void setUp() {
         context = RuntimeEnvironment.getApplication();
+        store = new BydRepositoryTest.InMemoryConfigStore();
+        BydWatchApp.setTestDependencies(store, null, null);
         CarWebPrefs.reset(context);
     }
 
-    @Test
-    public void hideUrlBarDefaultsToGone() {
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
-        CarWebPrefs.setDefaultPage(context, "/events.html");
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
-                .setup().get();
-        assertEquals(View.GONE,
-                activity.findViewById(com.bydwatch.companion.R.id.rowCarWebUrl)
-                        .getVisibility());
+    @After
+    public void tearDown() {
+        CarWebPrefs.reset(context);
+        BydWatchApp.resetForTesting();
     }
 
     @Test
-    public void blankAddressAndRelativePageShowsEmptyState() {
-        CarWebPrefs.setBaseUrl(context, "");
-        CarWebPrefs.setDefaultPage(context, "/events.html");
+    public void missingVinFailsClosedEvenWhenAnotherCarIsConfigured() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/events.html");
 
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, null, null, null))
                 .setup().get();
 
         assertEquals(View.VISIBLE,
-                activity.findViewById(com.bydwatch.companion.R.id.layoutOverdriveEmpty)
-                        .getVisibility());
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
+                activity.findViewById(R.id.layoutOverdriveEmpty).getVisibility());
+        WebView webView = activity.findViewById(R.id.webCar);
         assertNull(Shadows.shadowOf(webView).getLastLoadedUrl());
     }
 
     @Test
-    public void baseAndPageLoadResolvedUrl() {
-        CarWebPrefs.setHideUrlBar(context, false);
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
-        CarWebPrefs.setDefaultPage(context, "/events.html");
+    public void hideUrlBarDefaultsToGone() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/events.html");
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
+                .setup().get();
+        assertEquals(View.GONE,
+                activity.findViewById(R.id.rowCarWebUrl).getVisibility());
+    }
 
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
+    @Test
+    public void blankAddressAndRelativePageShowsEmptyState() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "", "/events.html");
+
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
+                .setup().get();
+
+        assertEquals(View.VISIBLE,
+                activity.findViewById(R.id.layoutOverdriveEmpty).getVisibility());
+        WebView webView = activity.findViewById(R.id.webCar);
+        assertNull(Shadows.shadowOf(webView).getLastLoadedUrl());
+    }
+
+    @Test
+    public void baseAndPageLoadResolvedUrlForBoundVinOnly() {
+        CarWebPrefs.setHideUrlBar(context, false);
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/events.html");
+        OverdriveSession.saveEndpoint(context, VIN_B, "http://10.0.0.20:8080", "/trips.html");
+
+        CarWebActivity activityA = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
                 .setup().get();
         assertEquals(View.VISIBLE,
-                activity.findViewById(com.bydwatch.companion.R.id.rowCarWebUrl)
-                        .getVisibility());
+                activityA.findViewById(R.id.rowCarWebUrl).getVisibility());
+        String loadedA = Shadows.shadowOf((WebView) activityA.findViewById(R.id.webCar))
+                .getLastLoadedUrl();
+        assertTrue("loadedA=" + loadedA,
+                loadedA != null && loadedA.contains("10.0.0.10:8080/events.html"));
 
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
-        String loaded = Shadows.shadowOf(webView).getLastLoadedUrl();
-        assertTrue("loaded=" + loaded,
-                loaded != null && loaded.contains("192.168.1.50:8080/events.html"));
+        CarWebActivity activityB = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_B, null, null))
+                .setup().get();
+        String loadedB = Shadows.shadowOf((WebView) activityB.findViewById(R.id.webCar))
+                .getLastLoadedUrl();
+        assertTrue("loadedB=" + loadedB,
+                loadedB != null && loadedB.contains("10.0.0.20:8080/trips.html"));
     }
 
     @Test
     public void pastedPageUrlOpensExactlyAsEntered() {
-        String pasted = "http://100.84.59.94:8080/login.html?redirect=/index.html";
-        CarWebPrefs.setBaseUrl(context, pasted);
-        CarWebPrefs.setDefaultPage(context, "/vehicle-control.html");
+        String pasted = "http://10.0.0.10:8080/login.html?redirect=/index.html";
+        OverdriveSession.saveEndpoint(context, VIN_A, pasted, "/vehicle-control.html");
 
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
                 .setup().get();
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
+        WebView webView = activity.findViewById(R.id.webCar);
 
         assertEquals(pasted, Shadows.shadowOf(webView).getLastLoadedUrl());
     }
 
     @Test
     public void crossOriginPageRevealsTheAddressBar() {
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/vehicle-control.html");
         CarWebPrefs.setHideUrlBar(context, true);
 
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
                 .setup().get();
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
-        View row = activity.findViewById(com.bydwatch.companion.R.id.rowCarWebUrl);
+        WebView webView = activity.findViewById(R.id.webCar);
+        View row = activity.findViewById(R.id.rowCarWebUrl);
 
         android.webkit.WebViewClient client = Shadows.shadowOf(webView).getWebViewClient();
-        client.onPageStarted(webView, "http://192.168.1.50:8080/vehicle-control.html", null);
+        client.onPageStarted(webView, "http://10.0.0.10:8080/vehicle-control.html", null);
         assertEquals(View.GONE, row.getVisibility());
 
         client.onPageStarted(webView, "http://evil.example/login", null);
@@ -106,49 +144,53 @@ public class CarWebActivityTest {
 
     @Test
     public void sameHostOnAnotherPortOrSchemeRevealsTheAddressBar() {
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/vehicle-control.html");
         CarWebPrefs.setHideUrlBar(context, true);
 
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
                 .setup().get();
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
-        View row = activity.findViewById(com.bydwatch.companion.R.id.rowCarWebUrl);
+        WebView webView = activity.findViewById(R.id.webCar);
+        View row = activity.findViewById(R.id.rowCarWebUrl);
         android.webkit.WebViewClient client = Shadows.shadowOf(webView).getWebViewClient();
 
-        client.onPageStarted(webView, "http://192.168.1.50:9999/login", null);
+        client.onPageStarted(webView, "http://10.0.0.10:9999/login", null);
         assertEquals("another port is another origin", View.VISIBLE, row.getVisibility());
 
-        client.onPageStarted(webView, "http://192.168.1.50:8080/vehicle-control.html", null);
+        client.onPageStarted(webView, "http://10.0.0.10:8080/vehicle-control.html", null);
         assertEquals(View.GONE, row.getVisibility());
 
-        client.onPageStarted(webView, "https://192.168.1.50:8080/vehicle-control.html", null);
+        client.onPageStarted(webView, "https://10.0.0.10:8080/vehicle-control.html", null);
         assertEquals("another scheme is another origin", View.VISIBLE, row.getVisibility());
     }
 
     @Test
-    public void defaultPageLoadsVehicleControl() {
-        CarWebPrefs.reset(context);
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
-
-        CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class)
-                .setup().get();
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
-        String loaded = Shadows.shadowOf(webView).getLastLoadedUrl();
-        assertTrue("loaded=" + loaded,
-                loaded != null && loaded.contains("192.168.1.50:8080/vehicle-control.html"));
-    }
-
-    @Test
     public void deepLinkLoadsVehicleControlSection() {
-        CarWebPrefs.setBaseUrl(context, "http://192.168.1.50:8080");
-        android.content.Intent intent = CarWebActivity.intent(
-                context, "/vehicle-control.html", "panelCharging");
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/vehicle-control.html");
+        Intent intent = CarWebActivity.intent(
+                context, VIN_A, "/vehicle-control.html", "panelCharging");
 
         CarWebActivity activity = Robolectric.buildActivity(CarWebActivity.class, intent)
                 .setup().get();
-        WebView webView = activity.findViewById(com.bydwatch.companion.R.id.webCar);
+        WebView webView = activity.findViewById(R.id.webCar);
         String loaded = Shadows.shadowOf(webView).getLastLoadedUrl();
         assertTrue("loaded=" + loaded,
                 loaded != null && loaded.contains("/vehicle-control.html#panelCharging"));
+    }
+
+    @Test
+    public void ambiguousSameOriginRecordFailsClosed() {
+        store.setOverdriveVehiclesJson("{"
+                + "\"" + VIN_A + "\":{\"entryUrl\":\"http://10.0.0.10:8080/\",\"origin\":\"http://10.0.0.10:8080/\"},"
+                + "\"" + VIN_B + "\":{\"entryUrl\":\"http://10.0.0.10:8080/\",\"origin\":\"http://10.0.0.10:8080/\"}"
+                + "}");
+
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
+                .setup().get();
+        assertEquals(View.VISIBLE,
+                activity.findViewById(R.id.layoutOverdriveEmpty).getVisibility());
+        WebView webView = activity.findViewById(R.id.webCar);
+        assertNull(Shadows.shadowOf(webView).getLastLoadedUrl());
     }
 }

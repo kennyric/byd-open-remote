@@ -387,6 +387,9 @@ public class GarageUiTest {
         VehicleCarouselView carousel = activity.findViewById(R.id.layoutVehicleCarousel);
         assertNotNull(carousel);
         assertFalse("cards must start collapsed", carousel.isExpanded(VIN_ATTO));
+        View avatar = carousel.findViewById(R.id.flCarouselAvatar);
+        assertNotNull(avatar);
+        assertEquals("circular avatar must be visible when collapsed", View.VISIBLE, avatar.getVisibility());
 
         android.widget.ImageButton expand =
                 activity.findViewById(R.id.btnCarouselExpand);
@@ -397,11 +400,13 @@ public class GarageUiTest {
         assertTrue("arrow must expand the card", carousel.isExpanded(VIN_ATTO));
         View cover = activity.findViewById(R.id.vCarouselCover);
         assertEquals(View.VISIBLE, cover.getVisibility());
+        assertEquals("circular avatar must hide when expanded", View.GONE, avatar.getVisibility());
 
         expand.performClick();
         ShadowLooper.idleMainLooper();
         assertFalse("second tap must collapse the card", carousel.isExpanded(VIN_ATTO));
         assertEquals(View.GONE, cover.getVisibility());
+        assertEquals("circular avatar must reappear when collapsed", View.VISIBLE, avatar.getVisibility());
     }
 
     @Test
@@ -418,6 +423,9 @@ public class GarageUiTest {
 
         assertTrue("rebuild for rename/telemetry must keep the card expanded",
                 carousel.isExpanded(VIN_ATTO));
+        View avatar = carousel.findViewById(R.id.flCarouselAvatar);
+        assertNotNull(avatar);
+        assertEquals("circular avatar must stay hidden after rebuild", View.GONE, avatar.getVisibility());
     }
 
     @Test

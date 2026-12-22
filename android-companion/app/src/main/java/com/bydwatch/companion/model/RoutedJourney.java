@@ -369,6 +369,153 @@ public final class RoutedJourney {
         return result;
     }
 
+    /**
+     * Writes interleaved {@code (lat, lng)} pairs for the live Follow preview trail tip between
+     * {@code fromMomentSec} and {@code toMomentSec} (inclusive of endpoints) into
+     * {@code outLatLng}, preserving intermediate vertices/corners without allocating per frame.
+     *
+     * <p>Never bridges a parked gap or different trips: when {@code fromMomentSec} and
+     * {@code toMomentSec} cross a break, a non-joined leg boundary, or more than one leg, only the
+     * current leg's prefix from its start vertex up to {@code toMomentSec} is written.
+     *
+     * @return number of {@code (lat, lng)} points written (0 when empty, backward, already
+     *         covered, or non-finite/invalid coordinates), or {@code -1} when the subpath exceeds
+     *         {@code maxPoints} (caller should flush the committed base trail instead of dropping
+     *         corners).
+     */
+    public int copyLiveTipSubpath(double fromMomentSec, double toMomentSec,
+                                  double[] outLatLng, int maxPoints) {
+        if (legs.isEmpty() || outLatLng == null) return 0;
+        int cap = Math.min(maxPoints, outLatLng.length / 2);
+        if (cap < 2) return 0;
+        if (!Double.isFinite(fromMomentSec) || !Double.isFinite(toMomentSec)) return 0;
+        if (toMomentSec <= fromMomentSec) return 0;
+
+        int curIdx = legIndexAt(toMomentSec);
+        Leg cur = legs.get(curIdx);
+        if (toMomentSec <= cur.t0 || cur.vertices.isEmpty()) return 0;
+
+        double curSpan = cur.t1 - cur.t0;
+        double fEnd = curSpan <= 0d ? 1d : Math.max(0d, Math.min(1d, (toMomentSec - cur.t0) / curSpan));
+        double endDist = fEnd * cur.meters;
+        if (endDist <= 0d && fromMomentSec >= cur.t0) return 0;
+
+        int count = 0;
+        if (fromMomentSec >= cur.t0) {
+            if (fromMomentSec >= cur.t1) return 0;
+            double fStart = curSpan <= 0d ? 1d
+                    : Math.max(0d, Math.min(1d, (fromMomentSec - cur.t0) / curSpan));
+            double startDist = fStart * cur.meters;
+            if (endDist <= startDist) return 0;
+
+            Vertex start = pointAtDistance(cur, startDist);
+            count = appendTipVertex(outLatLng, count, cap, start.lat, start.lng);
+            if (count <= 0) return count;
+
+            for (int i = 1; i < cur.vertices.size(); i++) {
+                double d = cur.cumulative[i];
+                if (d > startDist && d < endDist) {
+                    Vertex mid = cur.vertices.get(i);
+                    count = appendTipVertex(outLatLng, count, cap, mid.lat, mid.lng);
+                    if (count <= 0) return count;
+                }
+            }
+
+            Vertex end = pointAtDistance(cur, endDist);
+            count = appendTipVertex(outLatLng, count, cap, end.lat, end.lng);
+            if (count <= 0) return count;
+        } else {
+            int fromIdx = legIndexAt(fromMomentSec);
+            boolean contiguous = false;
+            Leg prev = null;
+            if (fromIdx == curIdx - 1 && curIdx > 0) {
+                prev = legs.get(fromIdx);
+                if (prev.tripIndex == cur.tripIndex && cur.t0 <= prev.t1
+                        && !prev.vertices.isEmpty()) {
+                    Vertex prevLast = prev.vertices.get(prev.vertices.size() - 1);
+                    Vertex curFirst = cur.vertices.get(0);
+                    if (isValidCoord(prevLast.lat, prevLast.lng)
+                            && isValidCoord(curFirst.lat, curFirst.lng)
+                            && LocationMath.distanceMeters(prevLast.lat, prevLast.lng,
+                            curFirst.lat, curFirst.lng) <= 5d) {
+                        contiguous = true;
+                    }
+                }
+            }
+
+            if (contiguous && prev != null) {
+                double prevSpan = prev.t1 - prev.t0;
+                double fStart = prevSpan <= 0d ? 1d
+                        : Math.max(0d, Math.min(1d, (fromMomentSec - prev.t0) / prevSpan));
+                double startDist = fStart * prev.meters;
+                Vertex start = pointAtDistance(prev, startDist);
+                count = appendTipVertex(outLatLng, count, cap, start.lat, start.lng);
+                if (count <= 0) return count;
+
+                for (int i = 1; i < prev.vertices.size(); i++) {
+                    if (prev.cumulative[i] > startDist) {
+                        Vertex mid = prev.vertices.get(i);
+                        count = appendTipVertex(outLatLng, count, cap, mid.lat, mid.lng);
+                        if (count <= 0) return count;
+                    }
+                }
+
+                Vertex curFirst = cur.vertices.get(0);
+                double lastLat = outLatLng[(count - 1) * 2];
+                double lastLng = outLatLng[(count - 1) * 2 + 1];
+                if (LocationMath.distanceMeters(lastLat, lastLng, curFirst.lat, curFirst.lng) > 0.5d) {
+                    count = appendTipVertex(outLatLng, count, cap, curFirst.lat, curFirst.lng);
+                    if (count <= 0) return count;
+                }
+            } else {
+                // Gap, different trip, or jumped >1 leg: start fresh at current leg's first point.
+                Vertex curFirst = cur.vertices.get(0);
+                count = appendTipVertex(outLatLng, count, cap, curFirst.lat, curFirst.lng);
+                if (count <= 0) return count;
+            }
+
+            for (int i = 1; i < cur.vertices.size(); i++) {
+                double d = cur.cumulative[i];
+                if (d > 0d && d < endDist) {
+                    Vertex mid = cur.vertices.get(i);
+                    count = appendTipVertex(outLatLng, count, cap, mid.lat, mid.lng);
+                    if (count <= 0) return count;
+                }
+            }
+
+            if (endDist > 0d) {
+                Vertex end = pointAtDistance(cur, endDist);
+                count = appendTipVertex(outLatLng, count, cap, end.lat, end.lng);
+                if (count <= 0) return count;
+            }
+        }
+
+        return count >= 2 ? count : 0;
+    }
+
+    private static boolean isValidCoord(double lat, double lng) {
+        return Double.isFinite(lat) && Double.isFinite(lng)
+                && lat >= -90d && lat <= 90d
+                && lng >= -180d && lng <= 180d;
+    }
+
+    /** Returns new count, 0 on invalid coord, or -1 on buffer overflow. */
+    private static int appendTipVertex(double[] outLatLng, int count, int cap,
+                                       double lat, double lng) {
+        if (!isValidCoord(lat, lng)) return 0;
+        if (count > 0) {
+            double prevLat = outLatLng[(count - 1) * 2];
+            double prevLng = outLatLng[(count - 1) * 2 + 1];
+            if (Double.compare(prevLat, lat) == 0 && Double.compare(prevLng, lng) == 0) {
+                return count;
+            }
+        }
+        if (count >= cap) return -1;
+        outLatLng[count * 2] = lat;
+        outLatLng[count * 2 + 1] = lng;
+        return count + 1;
+    }
+
     private TrailLeg fullTrailLeg(Leg leg) {
         int count = leg.vertices.size();
         float[] progress = new float[count];
@@ -469,11 +616,29 @@ public final class RoutedJourney {
         double to = Math.min(leg.meters, targetMeters + look);
         Vertex a = pointAtDistance(leg, from);
         Vertex b = pointAtDistance(leg, to);
-        double east = (b.lng - a.lng) * Math.cos(Math.toRadians((a.lat + b.lat) * 0.5d));
+        double east = shortestLngDelta(a.lng, b.lng) * Math.cos(Math.toRadians((a.lat + b.lat) * 0.5d));
         double north = b.lat - a.lat;
         if (Math.abs(east) < 1e-9d && Math.abs(north) < 1e-9d) return fallbackDeg;
         double degrees = Math.toDegrees(Math.atan2(east, north));
         return ((degrees % 360d) + 360d) % 360d;
+    }
+
+    private static double shortestLngDelta(double fromLng, double toLng) {
+        double delta = toLng - fromLng;
+        while (delta > 180d) delta -= 360d;
+        while (delta < -180d) delta += 360d;
+        return delta;
+    }
+
+    private static double interpolateLng(double fromLng, double toLng, double f) {
+        double delta = toLng - fromLng;
+        if (delta <= 180d && delta >= -180d) {
+            return fromLng + delta * f;
+        }
+        double lng = fromLng + shortestLngDelta(fromLng, toLng) * f;
+        while (lng > 180d) lng -= 360d;
+        while (lng < -180d) lng += 360d;
+        return lng;
     }
 
     private static Vertex pointAtDistance(Leg leg, double targetMeters) {
@@ -487,7 +652,7 @@ public final class RoutedJourney {
             double f = segment <= 0d ? 0d : (target - leg.cumulative[i - 1]) / segment;
             Vertex a = leg.vertices.get(i - 1);
             Vertex b = leg.vertices.get(i);
-            return new Vertex(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f);
+            return new Vertex(a.lat + (b.lat - a.lat) * f, interpolateLng(a.lng, b.lng, f));
         }
         return leg.vertices.get(leg.vertices.size() - 1);
     }
@@ -537,7 +702,7 @@ public final class RoutedJourney {
             double f = segment <= 0d ? 0d : (targetMeters - leg.cumulative[i - 1]) / segment;
             Vertex a = leg.vertices.get(i - 1);
             Vertex b = leg.vertices.get(i);
-            out.add(new Vertex(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f));
+            out.add(new Vertex(a.lat + (b.lat - a.lat) * f, interpolateLng(a.lng, b.lng, f)));
             break;
         }
         return out;
@@ -552,7 +717,7 @@ public final class RoutedJourney {
             double f = segment <= 0d ? 0d : (target - leg.cumulative[i - 1]) / segment;
             Vertex a = leg.vertices.get(i - 1);
             Vertex b = leg.vertices.get(i);
-            return new Vertex(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f);
+            return new Vertex(a.lat + (b.lat - a.lat) * f, interpolateLng(a.lng, b.lng, f));
         }
         return leg.vertices.get(leg.vertices.size() - 1);
     }

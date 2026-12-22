@@ -15,6 +15,18 @@ public class OverdriveConnectionTest {
     }
 
     @Test
+    public void httpsStatusUrlsUse443AndKeepCustomPort() {
+        assertEquals("https://car.local:443/auth/status",
+                OverdriveConnection.statusUrl("https://car.local"));
+        assertEquals("https://car.local:443/status",
+                OverdriveConnection.authStatusUrl("https://car.local:443"));
+        assertEquals("https://car.local:8443/auth/status",
+                OverdriveConnection.statusUrl("https://car.local:8443"));
+        assertEquals("https://car.local:8080/auth/status",
+                OverdriveConnection.statusUrl("https://car.local:8080"));
+    }
+
+    @Test
     public void blankAddressHasNoStatusUrl() {
         assertEquals("", OverdriveConnection.statusUrl(""));
         assertEquals("", OverdriveConnection.statusUrl(null));
