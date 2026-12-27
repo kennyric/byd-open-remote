@@ -162,6 +162,27 @@ public class AdvancedActivityTest {
     }
 
     @Test
+    public void defaultLiveViewChoicePersistsAndResets() {
+        AdvancedActivity activity = open();
+
+        android.widget.RadioButton full = activity.findViewById(
+                com.bydwatch.companion.R.id.rbAdvLiveViewFull);
+        full.setChecked(true);
+        activity.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
+        assertEquals(CarWebPrefs.LIVE_VIEW_FULL, CarWebPrefs.defaultLiveView(context));
+
+        AdvancedActivity reopened = open();
+        android.widget.RadioGroup group = reopened.findViewById(
+                com.bydwatch.companion.R.id.rgAdvLiveViewMode);
+        assertEquals(com.bydwatch.companion.R.id.rbAdvLiveViewFull,
+                group.getCheckedRadioButtonId());
+
+        reopened.findViewById(com.bydwatch.companion.R.id.btnAdvReset).performClick();
+        assertEquals(com.bydwatch.companion.R.id.rbAdvLiveViewGrid,
+                group.getCheckedRadioButtonId());
+    }
+
+    @Test
     public void reachableWithoutSessionShowsLoginNeeded() {
         OverdriveSession.saveEndpoint(context, VIN_A, "10.0.0.10:8080", "/");
         withTransport(true);

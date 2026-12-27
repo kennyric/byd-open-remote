@@ -563,6 +563,11 @@
     <string name="car_web_load">Open</string>
     <string name="car_web_no_url">Enter the car IP or hotspot URL.</string>
     <string name="car_web_error">Could not reach the car. Check the IP and that Overdrive is running on the head unit.</string>
+    <string name="car_web_raw">Full</string>
+    <string name="car_web_raw_toggle">Switch between full and grid live view</string>
+    <string name="car_web_raw_on">Switched to full view</string>
+    <string name="car_web_raw_off">Switched to grid view</string>
+    <string name="car_web_raw_failed">Could not switch camera view</string>
 
     <string name="nav_advanced">Advanced</string>
     <string name="nav_overdrive">Overdrive</string>
@@ -773,6 +778,10 @@
     <string name="advanced_page_charging">Charging</string>
     <string name="advanced_page_trips">Trips</string>
     <string name="advanced_page_live_view">Live View</string>
+    <string name="advanced_default_live_view">Default live view</string>
+    <string name="advanced_live_view_grid">Grid</string>
+    <string name="advanced_live_view_full">Full (unsplit)</string>
+    <string name="advanced_live_view_help">Full automatically switches Live View to the unsplit camera feed when it opens.</string>
     <string name="overdrive_title">Overdrive</string>
     <string name="overdrive_error">Could not reach the vehicle. Check the address and that Overdrive is running.</string>
     <string name="overdrive_set_address">Add your vehicle’s Overdrive address in Advanced to open this page.</string>

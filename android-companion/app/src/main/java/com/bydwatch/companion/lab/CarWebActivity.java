@@ -2,7 +2,9 @@ package com.bydwatch.companion.lab;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
@@ -14,12 +16,15 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.R;
+
+import org.json.JSONObject;
 
 /**
  * WebView bridge to one vehicle's OverDrive server.
@@ -34,13 +39,26 @@ public class CarWebActivity extends AppCompatActivity {
     public static final String EXTRA_PAGE = "overdrive_page";
     public static final String EXTRA_SCROLL_ID = "overdrive_scroll_id";
 
+    static final int VIEW_MODE_GRID = 0;
+    static final int VIEW_MODE_RAW = 5;
+    private static final long RAW_POLL_INTERVAL_MS = 150L;
+    private static final int RAW_POLL_MAX_ATTEMPTS = 20;
+    private static final long AUTO_FULL_POLL_INTERVAL_MS = 250L;
+    private static final int AUTO_FULL_POLL_MAX_ATTEMPTS = 20;
+
     private WebView webView;
     private EditText etUrl;
     private ProgressBar progress;
     private View rowUrl;
     private View emptyState;
+    private TextView btnRaw;
     private String scrollTarget = "";
     private String boundVin = "";
+    private String currentUrl = "";
+    private boolean rawActive = false;
+    private boolean rawSwitchInFlight = false;
+    private boolean autoFullAttemptedForLoad = false;
+    private int rawSwitchGeneration = 0;
 
     public static Intent intent(Context context, String page, String scrollId) {
         return intent(context, null, page, scrollId);
@@ -71,9 +89,11 @@ public class CarWebActivity extends AppCompatActivity {
         progress = findViewById(R.id.pbCarWeb);
         rowUrl = findViewById(R.id.rowCarWebUrl);
         emptyState = findViewById(R.id.layoutOverdriveEmpty);
+        btnRaw = findViewById(R.id.btnCarWebRaw);
 
         ImageButton back = findViewById(R.id.btnCarWebBack);
         if (back != null) back.setOnClickListener(v -> finish());
+        if (btnRaw != null) btnRaw.setOnClickListener(v -> toggleRawView());
         View reload = findViewById(R.id.btnCarWebReload);
         if (reload != null) reload.setOnClickListener(v -> {
             if (webView != null) webView.reload();
@@ -131,15 +151,37 @@ public class CarWebActivity extends AppCompatActivity {
                     rowUrl.setVisibility(!CarWebPrefs.hideUrlBar(CarWebActivity.this) || crossOrigin
                             ? View.VISIBLE : View.GONE);
                 }
+                if (url != null) {
+                    autoFullAttemptedForLoad = false;
+                    resetRawState();
+                    currentUrl = url;
+                    updateRawButtonVisibility(url);
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (progress != null) progress.setVisibility(View.GONE);
+                if (url != null) {
+                    currentUrl = url;
+                    updateRawButtonVisibility(url);
+                    maybeAutoApplyFullView(url);
+                }
                 if (!scrollTarget.isEmpty()) {
                     scrollToTarget();
                     if (webView != null) webView.postDelayed(CarWebActivity.this::scrollToTarget, 300);
                 }
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                if (url == null) return;
+                if (isReload) {
+                    autoFullAttemptedForLoad = false;
+                    resetRawState();
+                }
+                currentUrl = url;
+                updateRawButtonVisibility(url);
             }
 
             @Override
@@ -189,6 +231,7 @@ public class CarWebActivity extends AppCompatActivity {
         if (url.isEmpty()) {
             if (webView != null) webView.setVisibility(View.GONE);
             if (emptyState != null) emptyState.setVisibility(View.VISIBLE);
+            if (btnRaw != null) btnRaw.setVisibility(View.GONE);
             if (etUrl != null && !hideBar) etUrl.setText("");
             return;
         }
@@ -220,6 +263,148 @@ public class CarWebActivity extends AppCompatActivity {
         webView.evaluateJavascript(js, null);
     }
 
+    private boolean isOnLiveView(String url) {
+        return url != null
+                && CarWebUrl.sameOrigin(url, OverdriveSession.baseUrl(this, boundVin))
+                && CarWebUrl.isLiveView(url);
+    }
+
+    private void updateRawButtonVisibility(String url) {
+        if (btnRaw == null) return;
+        boolean show = isOnLiveView(url);
+        btnRaw.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) {
+            resetRawState();
+        } else {
+            renderRawButtonState();
+        }
+    }
+
+    private void resetRawState() {
+        rawActive = false;
+        rawSwitchInFlight = false;
+        rawSwitchGeneration++;
+        renderRawButtonState();
+    }
+
+    private void renderRawButtonState() {
+        if (btnRaw == null) return;
+        int bgAttr = rawActive
+                ? com.google.android.material.R.attr.colorPrimary
+                : com.google.android.material.R.attr.colorSurfaceContainerHigh;
+        int fgAttr = rawActive
+                ? com.google.android.material.R.attr.colorOnPrimary
+                : com.google.android.material.R.attr.colorOnSurface;
+        btnRaw.setBackgroundTintList(ColorStateList.valueOf(resolveColorAttr(bgAttr)));
+        btnRaw.setTextColor(resolveColorAttr(fgAttr));
+        btnRaw.setAlpha(rawSwitchInFlight ? 0.6f : 1.0f);
+    }
+
+    private int resolveColorAttr(int attr) {
+        TypedValue tv = new TypedValue();
+        return getTheme().resolveAttribute(attr, tv, true) ? tv.data : 0;
+    }
+
+    private void toggleRawView() {
+        if (webView == null || rawSwitchInFlight || !isOnLiveView(currentUrl)) return;
+        final int targetMode = rawActive ? VIEW_MODE_GRID : VIEW_MODE_RAW;
+        startStreamViewSwitch(targetMode, true);
+    }
+
+    private void maybeAutoApplyFullView(String url) {
+        if (autoFullAttemptedForLoad || webView == null) return;
+        if (!isOnLiveView(url)) return;
+        if (!CarWebPrefs.LIVE_VIEW_FULL.equals(CarWebPrefs.defaultLiveView(this))) return;
+        autoFullAttemptedForLoad = true;
+        final int generation = rawSwitchGeneration;
+        waitForStreamReadyThenApplyFull(generation, 0);
+    }
+
+    private void waitForStreamReadyThenApplyFull(int generation, int attempt) {
+        if (webView == null || generation != rawSwitchGeneration || !isOnLiveView(currentUrl)) {
+            return;
+        }
+        webView.postDelayed(() -> {
+            if (webView == null || generation != rawSwitchGeneration || !isOnLiveView(currentUrl)) {
+                return;
+            }
+            webView.evaluateJavascript(
+                    "(function(){return !!(window.BYD&&BYD.stream&&typeof BYD.stream.confirmedViewMode==='number'&&BYD.stream.confirmedViewMode>=0);})()",
+                    value -> {
+                        if (webView == null || generation != rawSwitchGeneration || !isOnLiveView(currentUrl)) {
+                            return;
+                        }
+                        if ("true".equals(value) || attempt + 1 >= AUTO_FULL_POLL_MAX_ATTEMPTS) {
+                            if (!rawActive && !rawSwitchInFlight) {
+                                startStreamViewSwitch(VIEW_MODE_RAW, false);
+                            }
+                            return;
+                        }
+                        waitForStreamReadyThenApplyFull(generation, attempt + 1);
+                    });
+        }, AUTO_FULL_POLL_INTERVAL_MS);
+    }
+
+    private void startStreamViewSwitch(int targetMode, boolean showToast) {
+        if (webView == null || rawSwitchInFlight || !isOnLiveView(currentUrl)) return;
+        final int generation = ++rawSwitchGeneration;
+        rawSwitchInFlight = true;
+        renderRawButtonState();
+        webView.evaluateJavascript(streamViewSwitchJs(targetMode), null);
+        pollRawSwitchResult(generation, targetMode, showToast, 0);
+    }
+
+    static String streamViewSwitchJs(int mode) {
+        return "(function(){window.__bydRawResult=null;try{"
+                + "fetch('/api/stream/view/" + mode + "',{credentials:'same-origin'})"
+                + ".then(function(r){return r.json();})"
+                + ".then(function(d){window.__bydRawResult={mode:" + mode + ",ok:!!(d&&d.success)};})"
+                + ".catch(function(){window.__bydRawResult={mode:" + mode + ",ok:false};});"
+                + "}catch(e){window.__bydRawResult={mode:" + mode + ",ok:false};}})()";
+    }
+
+    private void pollRawSwitchResult(int generation, int targetMode, boolean showToast, int attempt) {
+        if (webView == null || generation != rawSwitchGeneration) return;
+        webView.postDelayed(() -> {
+            if (webView == null || generation != rawSwitchGeneration) return;
+            webView.evaluateJavascript("window.__bydRawResult||null", value -> {
+                if (webView == null || generation != rawSwitchGeneration) return;
+                if (value == null || "null".equals(value) || value.isEmpty()) {
+                    if (attempt + 1 < RAW_POLL_MAX_ATTEMPTS) {
+                        pollRawSwitchResult(generation, targetMode, showToast, attempt + 1);
+                    } else {
+                        finishRawSwitch(false, targetMode, showToast);
+                    }
+                    return;
+                }
+                webView.evaluateJavascript("window.__bydRawResult=null", null);
+                boolean ok = false;
+                try {
+                    JSONObject obj = new JSONObject(value);
+                    ok = obj.optBoolean("ok", false) && obj.optInt("mode", -1) == targetMode;
+                } catch (Exception ignored) {
+                    ok = false;
+                }
+                finishRawSwitch(ok, targetMode, showToast);
+            });
+        }, RAW_POLL_INTERVAL_MS);
+    }
+
+    private void finishRawSwitch(boolean ok, int targetMode, boolean showToast) {
+        rawSwitchInFlight = false;
+        if (ok) {
+            rawActive = (targetMode == VIEW_MODE_RAW);
+            if (showToast) {
+                Toast.makeText(this,
+                        rawActive ? R.string.car_web_raw_on : R.string.car_web_raw_off,
+                        Toast.LENGTH_SHORT).show();
+            }
+        } else if (showToast) {
+            Toast.makeText(this, R.string.car_web_raw_failed, Toast.LENGTH_SHORT).show();
+        }
+        renderRawButtonState();
+    }
+
     @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
@@ -231,6 +416,7 @@ public class CarWebActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        rawSwitchGeneration++;
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();

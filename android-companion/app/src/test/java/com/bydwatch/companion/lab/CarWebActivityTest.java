@@ -193,4 +193,74 @@ public class CarWebActivityTest {
         WebView webView = activity.findViewById(R.id.webCar);
         assertNull(Shadows.shadowOf(webView).getLastLoadedUrl());
     }
+
+    @Test
+    public void rawButtonShowsOnlyOnSameOriginLiveView() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/events.html");
+
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
+                .setup().get();
+        WebView webView = activity.findViewById(R.id.webCar);
+        View rawBtn = activity.findViewById(R.id.btnCarWebRaw);
+        android.webkit.WebViewClient client = Shadows.shadowOf(webView).getWebViewClient();
+
+        assertEquals(View.GONE, rawBtn.getVisibility());
+
+        client.onPageStarted(webView, "http://10.0.0.10:8080/live-view.html", null);
+        assertEquals(View.VISIBLE, rawBtn.getVisibility());
+
+        client.onPageStarted(webView, "http://10.0.0.10:8080/live-view.html?t=1#cam", null);
+        assertEquals(View.VISIBLE, rawBtn.getVisibility());
+
+        client.onPageStarted(webView, "http://evil.example:8080/live-view.html", null);
+        assertEquals(View.GONE, rawBtn.getVisibility());
+
+        client.onPageStarted(webView, "http://10.0.0.10:8080/events.html", null);
+        assertEquals(View.GONE, rawBtn.getVisibility());
+    }
+
+    @Test
+    public void rawButtonJsTargetsExpectedStreamViewEndpoint() {
+        String rawJs = CarWebActivity.streamViewSwitchJs(CarWebActivity.VIEW_MODE_RAW);
+        assertTrue(rawJs, rawJs.contains("/api/stream/view/5"));
+        assertTrue(rawJs, rawJs.contains("credentials:'same-origin'"));
+
+        String gridJs = CarWebActivity.streamViewSwitchJs(CarWebActivity.VIEW_MODE_GRID);
+        assertTrue(gridJs, gridJs.contains("/api/stream/view/0"));
+    }
+
+    @Test
+    public void rawButtonClickEvaluatesView5Switch() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/live-view.html");
+
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
+                .setup().get();
+        WebView webView = activity.findViewById(R.id.webCar);
+        View rawBtn = activity.findViewById(R.id.btnCarWebRaw);
+        android.webkit.WebViewClient client = Shadows.shadowOf(webView).getWebViewClient();
+        client.onPageStarted(webView, "http://10.0.0.10:8080/live-view.html", null);
+
+        rawBtn.performClick();
+        String js = Shadows.shadowOf(webView).getLastEvaluatedJavascript();
+        assertTrue("expected view/5 switch JS, got: " + js,
+                js != null && js.contains("/api/stream/view/5"));
+    }
+
+    @Test
+    public void rawButtonClickDoesNothingOutsideLiveView() {
+        OverdriveSession.saveEndpoint(context, VIN_A, "http://10.0.0.10:8080", "/events.html");
+
+        CarWebActivity activity = Robolectric.buildActivity(
+                CarWebActivity.class, CarWebActivity.intent(context, VIN_A, null, null))
+                .setup().get();
+        WebView webView = activity.findViewById(R.id.webCar);
+        View rawBtn = activity.findViewById(R.id.btnCarWebRaw);
+        android.webkit.WebViewClient client = Shadows.shadowOf(webView).getWebViewClient();
+        client.onPageStarted(webView, "http://10.0.0.10:8080/events.html", null);
+
+        rawBtn.performClick();
+        assertNull(Shadows.shadowOf(webView).getLastEvaluatedJavascript());
+    }
 }

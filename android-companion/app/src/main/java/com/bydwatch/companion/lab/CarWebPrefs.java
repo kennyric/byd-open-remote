@@ -18,11 +18,16 @@ public final class CarWebPrefs {
     // Kept as the old key name so an existing toggle survives the rename.
     private static final String KEY_CONTROLS = "overdrive_shortcuts_enabled";
     private static final String KEY_CONTROLS_VISIBILITY = "overdrive_controls_visibility";
+    private static final String KEY_DEFAULT_LIVE_VIEW = "default_live_view";
 
     /** Main-page Overdrive controls: always visible, only while connected, or never. */
     public static final String CONTROLS_ALWAYS = "always";
     public static final String CONTROLS_CONNECTED = "connected";
     public static final String CONTROLS_HIDDEN = "hidden";
+
+    /** Default OverDrive Live View framing: split grid (mode 0) or unsplit full frame (mode 5). */
+    public static final String LIVE_VIEW_GRID = "grid";
+    public static final String LIVE_VIEW_FULL = "full";
 
     private CarWebPrefs() {}
 
@@ -77,12 +82,27 @@ public final class CarWebPrefs {
         return CONTROLS_HIDDEN;
     }
 
+    public static String defaultLiveView(Context context) {
+        return normalizeDefaultLiveView(prefs(context).getString(KEY_DEFAULT_LIVE_VIEW, LIVE_VIEW_GRID));
+    }
+
+    public static void setDefaultLiveView(Context context, String mode) {
+        prefs(context).edit()
+                .putString(KEY_DEFAULT_LIVE_VIEW, normalizeDefaultLiveView(mode))
+                .apply();
+    }
+
+    static String normalizeDefaultLiveView(String mode) {
+        return LIVE_VIEW_FULL.equals(mode) ? LIVE_VIEW_FULL : LIVE_VIEW_GRID;
+    }
+
     public static void reset(Context context) {
         prefs(context).edit()
                 .remove(KEY_SHOW)
                 .remove(KEY_HIDE_URL)
                 .remove(KEY_CONTROLS)
                 .remove(KEY_CONTROLS_VISIBILITY)
+                .remove(KEY_DEFAULT_LIVE_VIEW)
                 .apply();
         OverdriveLegacy.clearLegacy(context, null);
         OverdriveSession.clearAll(context);

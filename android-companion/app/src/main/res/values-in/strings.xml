@@ -473,6 +473,11 @@
     <string name="car_web_load">Buka</string>
     <string name="car_web_no_url">Masukkan IP mobil atau URL hotspot.</string>
     <string name="car_web_error">Tidak dapat menjangkau mobil. Periksa IP dan pastikan Overdrive berjalan di head unit.</string>
+    <string name="car_web_raw">Penuh</string>
+    <string name="car_web_raw_toggle">Ganti antara tampilan langsung penuh dan grid</string>
+    <string name="car_web_raw_on">Beralih ke tampilan penuh</string>
+    <string name="car_web_raw_off">Beralih ke tampilan grid</string>
+    <string name="car_web_raw_failed">Tidak dapat mengganti tampilan kamera</string>
 
     <string name="nav_advanced">Lanjutan</string>
     <string name="nav_overdrive">Overdrive</string>
@@ -683,6 +688,10 @@
     <string name="advanced_page_charging">Pengisian</string>
     <string name="advanced_page_trips">Perjalanan</string>
     <string name="advanced_page_live_view">Tampilan Langsung</string>
+    <string name="advanced_default_live_view">Tampilan langsung default</string>
+    <string name="advanced_live_view_grid">Grid</string>
+    <string name="advanced_live_view_full">Penuh (tidak terpotong)</string>
+    <string name="advanced_live_view_help">Penuh otomatis mengalihkan Tampilan Langsung ke feed kamera utuh saat dibuka.</string>
     <string name="overdrive_title">Overdrive</string>
     <string name="overdrive_error">Tidak dapat menjangkau mobil. Periksa alamat dan pastikan Overdrive berjalan.</string>
     <string name="overdrive_set_address">Tambahkan alamat Overdrive mobil di Lanjutan untuk membuka halaman ini.</string>

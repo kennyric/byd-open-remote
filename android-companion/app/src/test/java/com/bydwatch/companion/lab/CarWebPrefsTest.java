@@ -82,4 +82,19 @@ public class CarWebPrefsTest {
         assertEquals(CarWebPrefs.CONTROLS_HIDDEN,
                 CarWebPrefs.overdriveControlsVisibility(context));
     }
+
+    @Test
+    public void defaultLiveViewDefaultsToGridAndPersistsFull() {
+        assertEquals(CarWebPrefs.LIVE_VIEW_GRID, CarWebPrefs.defaultLiveView(context));
+
+        CarWebPrefs.setDefaultLiveView(context, CarWebPrefs.LIVE_VIEW_FULL);
+        assertEquals(CarWebPrefs.LIVE_VIEW_FULL, CarWebPrefs.defaultLiveView(context));
+
+        CarWebPrefs.setDefaultLiveView(context, "unknown");
+        assertEquals(CarWebPrefs.LIVE_VIEW_GRID, CarWebPrefs.defaultLiveView(context));
+
+        CarWebPrefs.setDefaultLiveView(context, CarWebPrefs.LIVE_VIEW_FULL);
+        CarWebPrefs.reset(context);
+        assertEquals(CarWebPrefs.LIVE_VIEW_GRID, CarWebPrefs.defaultLiveView(context));
+    }
 }

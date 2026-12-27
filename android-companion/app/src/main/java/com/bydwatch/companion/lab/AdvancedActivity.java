@@ -63,6 +63,7 @@ public class AdvancedActivity extends AppCompatActivity {
     private EditText etBase;
     private RadioGroup rgTop;
     private RadioGroup rgMore;
+    private RadioGroup rgLiveViewMode;
     private View layoutMore;
     private MaterialButton btnLoadAll;
     private EditText etManual;
@@ -119,6 +120,7 @@ public class AdvancedActivity extends AppCompatActivity {
         etBase = findViewById(R.id.etAdvBaseUrl);
         rgTop = findViewById(R.id.rgAdvTopPages);
         rgMore = findViewById(R.id.rgAdvMorePages);
+        rgLiveViewMode = findViewById(R.id.rgAdvLiveViewMode);
         layoutMore = findViewById(R.id.layoutAdvMorePages);
         btnLoadAll = findViewById(R.id.btnAdvLoadAll);
         etManual = findViewById(R.id.etAdvManualUrl);
@@ -745,6 +747,7 @@ public class AdvancedActivity extends AppCompatActivity {
                             configStore.getVehicleStatusTargetPackage()));
         }
         checkControlsVisibility(CarWebPrefs.overdriveControlsVisibility(this));
+        checkDefaultLiveView(CarWebPrefs.defaultLiveView(this));
         if (etSessionTtl != null) {
             etSessionTtl.setText(String.valueOf(configStore != null
                     ? configStore.getSessionTtlMinutes()
@@ -797,6 +800,7 @@ public class AdvancedActivity extends AppCompatActivity {
         if (switchShowWatchBridgeMenu != null) switchShowWatchBridgeMenu.setChecked(false);
         if (switchShowOverdriveMenu != null) switchShowOverdriveMenu.setChecked(false);
         checkControlsVisibility(CarWebPrefs.CONTROLS_HIDDEN);
+        checkDefaultLiveView(CarWebPrefs.LIVE_VIEW_GRID);
         if (etSessionTtl != null) {
             etSessionTtl.setText(String.valueOf(ConfigStore.DEFAULT_SESSION_TTL_MINUTES));
         }
@@ -874,6 +878,7 @@ public class AdvancedActivity extends AppCompatActivity {
                                   String targetVin, String rawBase, String page) {
         CarWebPrefs.setHideUrlBar(this, switchHideUrl.isChecked());
         CarWebPrefs.setOverdriveControlsVisibility(this, selectedControlsVisibility());
+        CarWebPrefs.setDefaultLiveView(this, selectedDefaultLiveView());
         if (configStore != null) {
             configStore.setSessionTtlMinutes(ttlMinutes);
             configStore.setBatteryCapacityKwh(capacityKwh);
@@ -935,6 +940,18 @@ public class AdvancedActivity extends AppCompatActivity {
         if (id == R.id.rbAdvControlsAlways) return CarWebPrefs.CONTROLS_ALWAYS;
         if (id == R.id.rbAdvControlsConnected) return CarWebPrefs.CONTROLS_CONNECTED;
         return CarWebPrefs.CONTROLS_HIDDEN;
+    }
+
+    private void checkDefaultLiveView(String mode) {
+        if (rgLiveViewMode == null) return;
+        rgLiveViewMode.check(CarWebPrefs.LIVE_VIEW_FULL.equals(mode)
+                ? R.id.rbAdvLiveViewFull : R.id.rbAdvLiveViewGrid);
+    }
+
+    private String selectedDefaultLiveView() {
+        if (rgLiveViewMode == null) return CarWebPrefs.LIVE_VIEW_GRID;
+        return rgLiveViewMode.getCheckedRadioButtonId() == R.id.rbAdvLiveViewFull
+                ? CarWebPrefs.LIVE_VIEW_FULL : CarWebPrefs.LIVE_VIEW_GRID;
     }
 
     private String selectedPage() {

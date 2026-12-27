@@ -163,6 +163,23 @@ public final class CarWebUrl {
     }
 
     /**
+     * True when the address points at OverDrive's Live View page (ignoring query and fragment).
+     */
+    public static boolean isLiveView(String input) {
+        String normalized = normalize(input);
+        if (normalized.isEmpty()) return false;
+        try {
+            URI uri = new URI(normalized);
+            String path = uri.getPath();
+            if (path == null) return false;
+            return "/live-view.html".equalsIgnoreCase(path)
+                    || "/live-view".equalsIgnoreCase(path);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
      * What the WebView should open. A pasted page URL is used exactly as entered; a bare
      * address is combined with the selected page instead.
      */

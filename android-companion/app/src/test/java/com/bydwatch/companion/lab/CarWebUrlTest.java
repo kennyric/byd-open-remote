@@ -158,4 +158,17 @@ public class CarWebUrlTest {
         assertEquals("http://x:8080/vehicle-control.html",
                 CarWebUrl.withFragment("http://x:8080/vehicle-control.html", ""));
     }
+
+    @Test
+    public void detectsLiveViewPathIgnoringQueryAndFragment() {
+        assertTrue(CarWebUrl.isLiveView("http://10.0.0.10:8080/live-view.html"));
+        assertTrue(CarWebUrl.isLiveView("https://car.example/live-view.html?foo=1#cam"));
+        assertTrue(CarWebUrl.isLiveView("http://10.0.0.10:8080/LIVE-VIEW.HTML"));
+        assertTrue(CarWebUrl.isLiveView("http://10.0.0.10:8080/live-view"));
+        assertFalse(CarWebUrl.isLiveView("http://10.0.0.10:8080/events.html"));
+        assertFalse(CarWebUrl.isLiveView("http://10.0.0.10:8080/"));
+        assertFalse(CarWebUrl.isLiveView("http://10.0.0.10:8080/other/live-view.html"));
+        assertFalse(CarWebUrl.isLiveView(""));
+        assertFalse(CarWebUrl.isLiveView(null));
+    }
 }
