@@ -140,10 +140,15 @@ public class TimelapsePreviewControllerTest {
     private static final class RecordingSink implements TimelapsePreviewController.Sink {
         final List<PoseCall> poses = new ArrayList<>();
         final List<HeavyCall> heavies = new ArrayList<>();
+        final List<Long> previewRenderDurations = new ArrayList<>();
         final List<double[]> carPoints = new ArrayList<>();
         final List<double[]> cameraPoints = new ArrayList<>();
         int playbackStoppedCount;
         boolean lastStoppedAtEnd;
+
+        public void onPreviewRender(long durationMs) {
+            previewRenderDurations.add(durationMs);
+        }
 
         @Override
         public void renderPose(double lat, double lng, @Nullable Double headingDeg,
@@ -217,6 +222,22 @@ public class TimelapsePreviewControllerTest {
         controller.setPreviewDurationSeconds(10);
         controller.setTimeline(timeline, journey, false);
         return controller;
+    }
+
+    @Test
+    public void renderNowReportsOneNonnegativePreviewRenderDuration() {
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingSink sink = new RecordingSink();
+        JourneyTimeline timeline = straightTripTimeline(1_700_000_000L, 600L);
+        TimelapsePreviewController controller = newController(
+                scheduler, sink, timeline, FollowCamera.Mode.FOLLOW);
+
+        controller.renderNow(false, false);
+
+        assertEquals("renderNow must report exactly one preview render",
+                1, sink.previewRenderDurations.size());
+        assertTrue("preview render duration must be nonnegative",
+                sink.previewRenderDurations.get(0) >= 0L);
     }
 
     /**

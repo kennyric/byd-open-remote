@@ -106,9 +106,9 @@
 
     <string name="label_vehicle_health">Kondisi Kendaraan &amp; Tekanan Ban (TPMS)</string>
     <string name="label_car_location">Lokasi Mobil</string>
-    <string name="label_location_unset">Koordinat: Belum disinkronkan</string>
-    <string name="label_location_tap_nav">Ketuk untuk membuka di aplikasi navigasi</string>
-    <string name="label_location_tap_sync">Ketuk Sinkron untuk melacak kendaraan</string>
+    <string name="label_location_unset">Lokasi: Belum tersedia</string>
+    <string name="label_location_tap_nav">Ketuk untuk membuka peta GPS dalam aplikasi</string>
+    <string name="label_location_tap_sync">Ketuk untuk membuka peta GPS dalam aplikasi</string>
     <string name="location_widget_label">Lokasi Mobil</string>
     <string name="location_widget_empty">Ketuk Sinkron untuk lokasi</string>
     <string name="nav_dialog_title">Arahkan ke Mobil?</string>
@@ -126,7 +126,7 @@
     <string name="map_battery">Baterai</string>
     <string name="map_navigate">Navigasi</string>
     <string name="map_google_maps">Google Maps</string>
-    <string name="map_no_location">Belum ada lokasi — sinkron dulu</string>
+    <string name="map_no_location">Lokasi mobil belum tersedia</string>
     <string name="map_heading_unknown">Tanpa arah</string>
     <string name="map_my_location">Lokasi saya</string>
     <string name="map_refresh">Segarkan lokasi mobil</string>
@@ -943,7 +943,10 @@
     <string name="timelapse_change_range">Rentang</string>
     <string name="timeline_range_title">Pilih rentang linimasa</string>
     <string name="timeline_range_today">Hari ini</string>
+    <string name="timeline_range_3h">3 jam terakhir</string>
+    <string name="timeline_range_12h">12 jam terakhir</string>
     <string name="timeline_range_24h">24 jam terakhir</string>
+    <string name="timeline_range_3d">3 hari terakhir</string>
     <string name="timeline_range_7d">7 hari terakhir</string>
     <string name="timeline_range_30d">30 hari terakhir</string>
     <string name="timeline_range_custom">Tanggal &amp; jam kustom…</string>
@@ -977,6 +980,8 @@
     <string name="journey_tracking_enabled_toast">Rekam perjalanan otomatis aktif (tiap 3 mnt)</string>
     <string name="timelapse_share_note">Berbagi menyerahkan file ke aplikasi yang Anda pilih. Tidak ada yang diunggah.</string>
     <string name="timelapse_export_trip_data">Ekspor data perjalanan</string>
+    <string name="timelapse_share_diagnostics">Bagikan diagnostik perjalanan</string>
+    <string name="timelapse_diagnostics_share_failed">Tidak dapat membagikan diagnostik perjalanan</string>
     <string name="timelapse_export_trip_failed">Tidak dapat mengekspor data perjalanan</string>
     <string name="timelapse_camera_overview">Ikhtisar</string>
     <string name="timelapse_camera_follow">Ikuti mobil</string>

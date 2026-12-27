@@ -19,10 +19,14 @@ import java.util.TimeZone;
 public final class TimelineRangeHelper {
 
     static final int PRESET_TODAY = 0;
-    static final int PRESET_LAST_24H = 1;
-    static final int PRESET_LAST_7_DAYS = 2;
-    static final int PRESET_LAST_30_DAYS = 3;
-    static final int PRESET_CUSTOM = 4;
+    static final int PRESET_LAST_3H = 1;
+    static final int PRESET_LAST_12H = 2;
+    static final int PRESET_LAST_24H = 3;
+    static final int PRESET_LAST_3_DAYS = 4;
+    static final int PRESET_LAST_7_DAYS = 5;
+    static final int PRESET_LAST_30_DAYS = 6;
+    static final int PRESET_CUSTOM = 7;
+    static final int DEFAULT_PRESET = PRESET_LAST_3H;
 
     public interface RangeCallback {
         void onRangeSelected(long sinceSec, long untilSec);
@@ -47,8 +51,14 @@ public final class TimelineRangeHelper {
                 cal.set(Calendar.MILLISECOND, 0);
                 return new long[]{cal.getTimeInMillis() / 1000L, nowSec};
             }
+            case PRESET_LAST_3H:
+                return new long[]{nowSec - 3L * 3600L, nowSec};
+            case PRESET_LAST_12H:
+                return new long[]{nowSec - 12L * 3600L, nowSec};
             case PRESET_LAST_24H:
                 return new long[]{nowSec - 24L * 3600L, nowSec};
+            case PRESET_LAST_3_DAYS:
+                return new long[]{nowSec - 3L * 24L * 3600L, nowSec};
             case PRESET_LAST_30_DAYS:
                 return new long[]{nowSec - 30L * 24L * 3600L, nowSec};
             case PRESET_LAST_7_DAYS:
@@ -63,18 +73,36 @@ public final class TimelineRangeHelper {
 
     static void showRangePickerDialog(AppCompatActivity activity, long initialSinceSec,
                                       long initialUntilSec, RangeCallback callback) {
+        int[] presets = {
+                PRESET_LAST_3H,
+                PRESET_LAST_12H,
+                PRESET_LAST_24H,
+                PRESET_LAST_3_DAYS,
+                PRESET_LAST_7_DAYS,
+                PRESET_LAST_30_DAYS,
+                PRESET_CUSTOM
+        };
         CharSequence[] labels = {
-                activity.getString(R.string.timeline_range_today),
+                activity.getString(R.string.timeline_range_3h),
+                activity.getString(R.string.timeline_range_12h),
                 activity.getString(R.string.timeline_range_24h),
+                activity.getString(R.string.timeline_range_3d),
                 activity.getString(R.string.timeline_range_7d),
                 activity.getString(R.string.timeline_range_30d),
                 activity.getString(R.string.timeline_range_custom)
         };
-        final int[] selected = {PRESET_LAST_7_DAYS};
+        int defaultIndex = 0;
+        for (int i = 0; i < presets.length; i++) {
+            if (presets[i] == DEFAULT_PRESET) {
+                defaultIndex = i;
+                break;
+            }
+        }
+        final int[] selected = {DEFAULT_PRESET};
         new MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.timeline_range_title)
-                .setSingleChoiceItems(labels, PRESET_LAST_7_DAYS,
-                        (dialog, which) -> selected[0] = which)
+                .setSingleChoiceItems(labels, defaultIndex,
+                        (dialog, which) -> selected[0] = presets[which])
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.timeline_range_open, (dialog, which) -> {
                     if (selected[0] != PRESET_CUSTOM) {

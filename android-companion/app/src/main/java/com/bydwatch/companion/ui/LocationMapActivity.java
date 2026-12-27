@@ -6,8 +6,6 @@ import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,8 +43,6 @@ public class LocationMapActivity extends AppCompatActivity {
     public static final String EXTRA_LABEL = "extra_label";
 
     private static final int REQ_MY_LOCATION = 41;
-    /** A refresh that never answers must not leave the button dead forever. */
-    private static final long REFRESH_WATCHDOG_MS = 25_000L;
 
     static final float FIT_SIDE_MARGIN_DP = 64f;
     static final float FIT_TOP_MARGIN_DP = 52f;
@@ -72,10 +68,7 @@ public class LocationMapActivity extends AppCompatActivity {
     @Nullable
     private Double myLng;
 
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Runnable refreshWatchdog = this::stopRefreshing;
-    /** True between a refresh tap and its answer, so a manual refresh may move the camera. */
-    private boolean refreshRequested;
+    private boolean carLocationFitted;
 
     private final BydRepository.StatusListener statusListener =
             status -> runOnUiThread(() -> applyStatus(status));
@@ -105,14 +98,11 @@ public class LocationMapActivity extends AppCompatActivity {
         bindSheet();
         findViewById(R.id.btnMapBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnMapMyLocation).setOnClickListener(v -> showMyLocation());
-        findViewById(R.id.btnMapRefresh).setOnClickListener(v -> refreshFromMap());
 
-        if (VehicleStatus.isValidCoordinates(lat, lng)) {
+        if (hasCarCoordinates(lat, lng)) {
             surface.setCar(lat, lng, heading);
             fitSinglePoint(surface, lat, lng);
-        } else {
-            Toast.makeText(this, R.string.map_no_location, Toast.LENGTH_SHORT).show();
-            finish();
+            carLocationFitted = true;
         }
         applyViewportPadding();
         if (MapSurface.debugZoomControlsEnabled(BuildConfig.DEBUG)) {
@@ -142,7 +132,7 @@ public class LocationMapActivity extends AppCompatActivity {
             if (!refit) return;
             if (myLat != null && myLng != null) {
                 fitCarAndMe();
-            } else if (VehicleStatus.isValidCoordinates(lat, lng)) {
+            } else if (hasCarCoordinates(lat, lng)) {
                 fitSinglePoint(surface, lat, lng);
             }
         });
@@ -181,6 +171,10 @@ public class LocationMapActivity extends AppCompatActivity {
         }
     }
 
+    static boolean hasCarCoordinates(double lat, double lng) {
+        return VehicleStatus.isValidCoordinates(lat, lng);
+    }
+
     private void resolveLocation(@Nullable Intent intent) {
         lat = intent != null ? intent.getDoubleExtra(EXTRA_LAT, Double.NaN) : Double.NaN;
         lng = intent != null ? intent.getDoubleExtra(EXTRA_LNG, Double.NaN) : Double.NaN;
@@ -189,7 +183,7 @@ public class LocationMapActivity extends AppCompatActivity {
         VehicleStatus status = repository != null ? repository.getCachedStatus() : null;
         if (status == null) return;
         if (status.hasLocation()) {
-            if (!VehicleStatus.isValidCoordinates(lat, lng)) {
+            if (!hasCarCoordinates(lat, lng)) {
                 lat = status.latitude;
                 lng = status.longitude;
             }
@@ -208,23 +202,32 @@ public class LocationMapActivity extends AppCompatActivity {
         TextView battery = findViewById(R.id.tvMapBattery);
         TextView range = findViewById(R.id.tvMapRange);
         TextView rangeLabel = findViewById(R.id.tvMapRangeLabel);
+        View btnNavigate = findViewById(R.id.btnMapNavigate);
+        View btnGoogle = findViewById(R.id.btnMapGoogle);
 
-        String cachedStreet = VehicleLocationHelper.getCachedStreetName(lat, lng);
-        address.setText(cachedStreet != null
-                ? cachedStreet
-                : VehicleLocationHelper.formatCoordinates(lat, lng));
-        subtitle.setText(getString(R.string.map_coordinates_fmt,
-                label != null && !label.trim().isEmpty() ? label.trim() : "BYD",
-                VehicleLocationHelper.formatCoordinates(lat, lng)));
+        String displayLabel = label != null && !label.trim().isEmpty() ? label.trim() : "BYD";
+        boolean hasCoords = hasCarCoordinates(lat, lng);
+        if (hasCoords) {
+            String cachedStreet = VehicleLocationHelper.getCachedStreetName(lat, lng);
+            address.setText(cachedStreet != null
+                    ? cachedStreet
+                    : VehicleLocationHelper.formatCoordinates(lat, lng));
+            subtitle.setText(getString(R.string.map_coordinates_fmt,
+                    displayLabel,
+                    VehicleLocationHelper.formatCoordinates(lat, lng)));
 
-        if (cachedStreet == null) {
-            VehicleLocationHelper.resolveStreetName(this, lat, lng, street ->
-                    runOnUiThread(() -> {
-                        if (street != null && !street.isEmpty() && !isFinishing() && !isDestroyed()) {
-                            address.setText(street);
-                            updateViewportPadding(false);
-                        }
-                    }));
+            if (cachedStreet == null) {
+                VehicleLocationHelper.resolveStreetName(this, lat, lng, street ->
+                        runOnUiThread(() -> {
+                            if (street != null && !street.isEmpty() && !isFinishing() && !isDestroyed()) {
+                                address.setText(street);
+                                updateViewportPadding(false);
+                            }
+                        }));
+            }
+        } else {
+            address.setText(R.string.map_no_location);
+            subtitle.setText(displayLabel);
         }
 
         battery.setText(soc >= 0 ? soc + "%" : "—");
@@ -232,9 +235,17 @@ public class LocationMapActivity extends AppCompatActivity {
         rangeLabel.setText(charging ? R.string.map_range_charging : R.string.map_range_label);
         bindFreshness();
 
-        findViewById(R.id.btnMapNavigate).setOnClickListener(v -> openNavigation());
-        findViewById(R.id.btnMapGoogle).setOnClickListener(v -> startActivity(
-                VehicleLocationHelper.buildWebMapsFallbackIntent(lat, lng)));
+        btnNavigate.setEnabled(hasCoords);
+        btnNavigate.setAlpha(hasCoords ? 1f : 0.4f);
+        btnNavigate.setOnClickListener(hasCoords ? v -> openNavigation() : null);
+
+        btnGoogle.setEnabled(hasCoords);
+        btnGoogle.setAlpha(hasCoords ? 1f : 0.4f);
+        btnGoogle.setOnClickListener(hasCoords ? v -> {
+            if (!hasCarCoordinates(lat, lng)) return;
+            startActivity(VehicleLocationHelper.buildWebMapsFallbackIntent(lat, lng));
+        } : null);
+
         findViewById(R.id.btnMapJourneys).setOnClickListener(v ->
                 startActivity(new Intent(this, JourneyListActivity.class)));
     }
@@ -299,9 +310,10 @@ public class LocationMapActivity extends AppCompatActivity {
         }
     }
 
-    /** A status arrived — from the refresh button or from the app's own sync. */
+    /** A status arrived from an overall sync elsewhere in the app. */
     private void applyStatus(@Nullable VehicleStatus status) {
-        if (status == null || !status.hasLocation() || isFinishing()) return;
+        if (status == null || !status.hasLocation() || isFinishing() || isDestroyed()) return;
+        boolean firstLocation = !carLocationFitted;
         lat = status.latitude;
         lng = status.longitude;
         heading = status.gpsHeading;
@@ -312,68 +324,17 @@ public class LocationMapActivity extends AppCompatActivity {
         bindSheet();
         try {
             surface.setCar(lat, lng, heading);
-            if (refreshRequested) {
-                // "Refresh" means "take me to the car", not just "update the numbers".
-                surface.animateTo(lat, lng);
+            if (firstLocation) {
+                if (myLat != null && myLng != null) {
+                    fitCarAndMe();
+                } else {
+                    fitSinglePoint(surface, lat, lng);
+                }
+                carLocationFitted = true;
             }
         } catch (RuntimeException mapHiccup) {
-            LocationStore.diag("[map] refresh update failed: " + mapHiccup);
+            LocationStore.diag("[map] status update failed: " + mapHiccup);
         }
-        stopRefreshing();
-    }
-
-    private void refreshFromMap() {
-        if (repository == null) {
-            Toast.makeText(this, R.string.map_refresh_no_session, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        refreshRequested = true;
-        startRefreshing();
-        // Explicit user refresh: bypasses the consumer debounce and reports errors directly.
-        repository.refreshFromUi(new BydRepository.RefreshCallback() {
-            @Override
-            public void onSuccess(VehicleStatus status) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (status != null && status.hasLocation()) {
-                        applyStatus(status);
-                    } else {
-                        bindFreshness();
-                        stopRefreshing();
-                    }
-                });
-            }
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    stopRefreshing();
-                    String text = (message != null && !message.trim().isEmpty())
-                            ? message
-                            : getString(R.string.map_refresh_no_session);
-                    Toast.makeText(LocationMapActivity.this, text, Toast.LENGTH_SHORT).show();
-                });
-            }
-        });
-    }
-
-    private void startRefreshing() {
-        View button = findViewById(R.id.btnMapRefresh);
-        button.setEnabled(false);
-        button.setAlpha(0.35f);
-        Toast.makeText(this, R.string.map_refresh_running, Toast.LENGTH_SHORT).show();
-        ui.removeCallbacks(refreshWatchdog);
-        ui.postDelayed(refreshWatchdog, REFRESH_WATCHDOG_MS);
-    }
-
-    private void stopRefreshing() {
-        refreshRequested = false;
-        if (isFinishing() || isDestroyed()) return;
-        View button = findViewById(R.id.btnMapRefresh);
-        button.setEnabled(true);
-        button.setAlpha(1f);
-        ui.removeCallbacks(refreshWatchdog);
     }
 
     private void showMyLocation() {
@@ -430,7 +391,7 @@ public class LocationMapActivity extends AppCompatActivity {
 
     private void fitCarAndMe() {
         List<MapSurface.Point> points = new ArrayList<>(2);
-        if (VehicleStatus.isValidCoordinates(lat, lng)) {
+        if (hasCarCoordinates(lat, lng)) {
             points.add(new MapSurface.Point(lat, lng));
         }
         if (myLat != null && myLng != null) {
@@ -466,7 +427,7 @@ public class LocationMapActivity extends AppCompatActivity {
         configStore.setDebugContextZoom(next);
         updateDebugMapZoomLabel();
         if (surface != null && (myLat == null || myLng == null)
-                && VehicleStatus.isValidCoordinates(lat, lng)) {
+                && hasCarCoordinates(lat, lng)) {
             fitSinglePoint(surface, lat, lng, next);
         }
     }
@@ -488,6 +449,7 @@ public class LocationMapActivity extends AppCompatActivity {
     }
 
     private void openNavigation() {
+        if (!hasCarCoordinates(lat, lng)) return;
         try {
             startActivity(VehicleLocationHelper.buildNavigationChooserIntent(this, lat, lng, label));
         } catch (Exception e) {
@@ -521,7 +483,6 @@ public class LocationMapActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        ui.removeCallbacks(refreshWatchdog);
         if (repository != null) repository.removeStatusListener(statusListener);
         if (surface != null) surface.onDestroy();
         super.onDestroy();

@@ -1,5 +1,9 @@
 package com.bydwatch.companion.model;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -94,37 +98,86 @@ public final class RoutedJourney {
     }
 
     private final List<Leg> legs;
+    private final double[] activeSpans;
+    private final double[] cumulativeActiveEnds;
+    private final double totalActiveSpan;
+    private final boolean legEndsNonDecreasing;
+    private final TrailLeg[] fullTrailLegs;
+
+    /** Playback cuts are separate from road geometry. Never add a leg across missing data. */
+    public static final class TripCut {
+        public final double progress;
+        public final Vertex departure, arrival;
+        public final double meters;
+
+        private TripCut(Leg before, Leg after) {
+            progress = before.activeEnd;
+            departure = before.vertices.get(before.vertices.size() - 1);
+            arrival = after.vertices.get(0);
+            meters = LocationMath.distanceMeters(departure.lat, departure.lng, arrival.lat, arrival.lng);
+        }
+    }
+
+    private final List<TripCut> cuts;
+
+    public List<TripCut> tripCuts() {
+        return cuts;
+    }
 
     private RoutedJourney(List<Leg> legs) {
+        List<TripCut> boundaries = new ArrayList<>();
+        int count = legs.size();
+        double[] spans = new double[count];
+        double[] cumulativeEnds = new double[count];
         double totalActive = 0d;
-        for (Leg leg : legs) {
-            totalActive += Math.max(1d, leg.t1 - leg.t0);
-        }
-        double accum = 0d;
-        for (int i = 0; i < legs.size(); i++) {
+        boolean endsNonDecreasing = true;
+        for (int i = 0; i < count; i++) {
             Leg leg = legs.get(i);
             double span = Math.max(1d, leg.t1 - leg.t0);
-            if (legs.size() == 1) {
+            spans[i] = span;
+            totalActive += span;
+            cumulativeEnds[i] = totalActive;
+            if (i > 0 && leg.t1 < legs.get(i - 1).t1) {
+                endsNonDecreasing = false;
+            }
+        }
+        TrailLeg[] cachedTrailLegs = new TrailLeg[count];
+        for (int i = 0; i < count; i++) {
+            Leg leg = legs.get(i);
+            double startAccum = i == 0 ? 0d : cumulativeEnds[i - 1];
+            double endAccum = cumulativeEnds[i];
+            if (count == 1) {
                 leg.activeStart = 0d;
                 leg.activeEnd = 1d;
             } else if (totalActive > 0d) {
-                leg.activeStart = accum / totalActive;
-                leg.activeEnd = (accum + span) / totalActive;
+                leg.activeStart = startAccum / totalActive;
+                leg.activeEnd = endAccum / totalActive;
             } else {
                 leg.activeStart = 0d;
                 leg.activeEnd = 1d;
             }
-            accum += span;
             if (i == 0) {
                 leg.tripIndex = 0;
             } else {
                 Leg previous = legs.get(i - 1);
+                if (leg.t0 > previous.t1) {
+                    TripCut cut = new TripCut(previous, leg);
+                    // A parked stop must not shorten a nearby camera move.
+                    if (cut.meters >= 25d) boundaries.add(cut);
+                }
                 leg.tripIndex = leg.t0 > previous.t1
                         ? previous.tripIndex + 1
                         : previous.tripIndex;
             }
+            cachedTrailLegs[i] = fullTrailLeg(leg);
         }
+        this.cuts = Collections.unmodifiableList(boundaries);
         this.legs = Collections.unmodifiableList(legs);
+        this.activeSpans = spans;
+        this.cumulativeActiveEnds = cumulativeEnds;
+        this.totalActiveSpan = totalActive;
+        this.legEndsNonDecreasing = endsNonDecreasing;
+        this.fullTrailLegs = cachedTrailLegs;
     }
 
     /**
@@ -211,6 +264,65 @@ public final class RoutedJourney {
         return out;
     }
 
+    /** Exact leg geometry for diagnostic replay, including straight-line fallback legs. */
+    public static final class ResolvedLeg {
+        public final long t0;
+        public final long t1;
+        public final int tripIndex;
+        public final List<Vertex> vertices;
+
+        private ResolvedLeg(Leg leg) {
+            this.t0 = leg.t0;
+            this.t1 = leg.t1;
+            this.tripIndex = leg.tripIndex;
+            this.vertices = Collections.unmodifiableList(new ArrayList<>(leg.vertices));
+        }
+    }
+
+    /** Immutable snapshot of the resolved legs in playback order. Contains precise location data. */
+    public List<ResolvedLeg> resolvedLegs() {
+        List<ResolvedLeg> out = new ArrayList<>(legs.size());
+        for (Leg leg : legs) {
+            out.add(new ResolvedLeg(leg));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /**
+     * SHA-256 of the resolved leg snapshot. Version 1 encodes the UTF-8 tag, a big-endian
+     * 32-bit leg count, then each leg's 64-bit timestamps, 32-bit trip index and vertex count,
+     * followed by the ordered latitude and longitude raw IEEE 754 double bits (64 bits each).
+     */
+    public static String routeFingerprint(List<ResolvedLeg> resolvedLegs) {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+        digest.update("RoutedJourney/v1".getBytes(StandardCharsets.UTF_8));
+        ByteBuffer buffer = ByteBuffer.allocate(24);
+        buffer.putInt(resolvedLegs.size());
+        digest.update(buffer.array(), 0, buffer.position());
+        for (ResolvedLeg leg : resolvedLegs) {
+            buffer.clear();
+            buffer.putLong(leg.t0).putLong(leg.t1).putInt(leg.tripIndex).putInt(leg.vertices.size());
+            digest.update(buffer.array(), 0, buffer.position());
+            for (Vertex vertex : leg.vertices) {
+                buffer.clear();
+                buffer.putLong(Double.doubleToRawLongBits(vertex.lat));
+                buffer.putLong(Double.doubleToRawLongBits(vertex.lng));
+                digest.update(buffer.array(), 0, buffer.position());
+            }
+        }
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : digest.digest()) {
+            hex.append(Character.forDigit((b & 0xff) >>> 4, 16));
+            hex.append(Character.forDigit(b & 0x0f, 16));
+        }
+        return hex.toString();
+    }
+
     public long startTs() {
         return legs.isEmpty() ? 0L : legs.get(0).t0;
     }
@@ -249,25 +361,22 @@ public final class RoutedJourney {
             Leg only = legs.get(0);
             return only.t0 + (only.t1 - only.t0) * p;
         }
-        double totalActive = 0d;
-        double[] spans = new double[legs.size()];
-        for (int i = 0; i < legs.size(); i++) {
-            Leg leg = legs.get(i);
-            spans[i] = Math.max(1d, leg.t1 - leg.t0);
-            totalActive += spans[i];
-        }
-        if (totalActive <= 0d) return legs.get(0).t0;
-        double target = p * totalActive;
-        double accum = 0d;
-        for (int i = 0; i < legs.size(); i++) {
-            Leg leg = legs.get(i);
-            if (target <= accum + spans[i] || i == legs.size() - 1) {
-                double f = Math.max(0d, Math.min(1d, (target - accum) / spans[i]));
-                return leg.t0 + (leg.t1 - leg.t0) * f;
+        if (totalActiveSpan <= 0d) return legs.get(0).t0;
+        double target = p * totalActiveSpan;
+        int lo = 0;
+        int hi = legs.size() - 1;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (target <= cumulativeActiveEnds[mid]) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
             }
-            accum += spans[i];
         }
-        return legs.get(legs.size() - 1).t1;
+        Leg leg = legs.get(lo);
+        double accum = lo == 0 ? 0d : cumulativeActiveEnds[lo - 1];
+        double f = Math.max(0d, Math.min(1d, (target - accum) / activeSpans[lo]));
+        return leg.t0 + (leg.t1 - leg.t0) * f;
     }
 
     public double[] positionAt(long ts) {
@@ -292,12 +401,29 @@ public final class RoutedJourney {
     }
 
     public double speedKmhAt(double ts) {
-        for (Leg leg : legs) {
-            if (ts > leg.t1) continue;
-            double span = Math.max(1d, leg.t1 - leg.t0);
-            return leg.meters / span * 3.6d;
+        if (legs.isEmpty()) return 0d;
+        if (!legEndsNonDecreasing) {
+            for (Leg leg : legs) {
+                if (ts > leg.t1) continue;
+                double span = Math.max(1d, leg.t1 - leg.t0);
+                return leg.meters / span * 3.6d;
+            }
+            return 0d;
         }
-        return 0d;
+        int lastIndex = legs.size() - 1;
+        if (ts > legs.get(lastIndex).t1) return 0d;
+        int lo = 0;
+        int hi = lastIndex;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (ts > legs.get(mid).t1) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Leg leg = legs.get(lo);
+        return leg.meters / activeSpans[lo] * 3.6d;
     }
 
     /** Battery percentage at a moment, or null for journeys recorded before SOC was stored. */
@@ -347,7 +473,8 @@ public final class RoutedJourney {
      */
     public List<TrailLeg> partialTrailLegsAt(double ts) {
         List<TrailLeg> result = new ArrayList<>();
-        for (Leg leg : legs) {
+        for (int i = 0; i < legs.size(); i++) {
+            Leg leg = legs.get(i);
             if (ts <= leg.t0) {
                 if (result.isEmpty()) {
                     List<Vertex> single = new ArrayList<>(1);
@@ -358,7 +485,7 @@ public final class RoutedJourney {
                 break;
             }
             if (ts >= leg.t1) {
-                result.add(fullTrailLeg(leg));
+                result.add(fullTrailLegs[i]);
                 continue;
             }
             double span = Math.max(1d, leg.t1 - leg.t0);
@@ -516,7 +643,7 @@ public final class RoutedJourney {
         return count + 1;
     }
 
-    private TrailLeg fullTrailLeg(Leg leg) {
+    private static TrailLeg fullTrailLeg(Leg leg) {
         int count = leg.vertices.size();
         float[] progress = new float[count];
         for (int j = 0; j < count; j++) {

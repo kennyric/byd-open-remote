@@ -107,9 +107,9 @@
 
     <string name="label_vehicle_health">Vehicle Health &amp; TPMS</string>
     <string name="label_car_location">Car Location</string>
-    <string name="label_location_unset">Coordinates: Not synced</string>
-    <string name="label_location_tap_nav">Tap to open in navigation app</string>
-    <string name="label_location_tap_sync">Tap Sync to locate vehicle</string>
+    <string name="label_location_unset">Location: Unavailable</string>
+    <string name="label_location_tap_nav">Tap to open in-app GPS map</string>
+    <string name="label_location_tap_sync">Tap to open in-app GPS map</string>
     <string name="location_widget_label">Car Location</string>
     <string name="location_widget_empty">Tap Sync for location</string>
     <string name="nav_dialog_title">Navigate to Car?</string>
@@ -127,7 +127,7 @@
     <string name="map_battery">Battery</string>
     <string name="map_navigate">Navigate</string>
     <string name="map_google_maps">Google Maps</string>
-    <string name="map_no_location">No location yet — sync first</string>
+    <string name="map_no_location">No car location available</string>
     <string name="map_heading_unknown">No heading</string>
     <string name="map_my_location">My location</string>
     <string name="map_refresh">Refresh car location</string>
@@ -943,7 +943,10 @@
     <string name="timelapse_change_range">Range</string>
     <string name="timeline_range_title">Select timeline range</string>
     <string name="timeline_range_today">Today</string>
+    <string name="timeline_range_3h">Last 3 hours</string>
+    <string name="timeline_range_12h">Last 12 hours</string>
     <string name="timeline_range_24h">Last 24 hours</string>
+    <string name="timeline_range_3d">Last 3 days</string>
     <string name="timeline_range_7d">Last 7 days</string>
     <string name="timeline_range_30d">Last 30 days</string>
     <string name="timeline_range_custom">Custom date &amp; time…</string>
@@ -977,6 +980,8 @@
     <string name="journey_tracking_enabled_toast">Auto-record trips enabled (every 3 min)</string>
     <string name="timelapse_share_note">Sharing hands the file to the app you pick. Nothing is uploaded from here.</string>
     <string name="timelapse_export_trip_data">Export trip data</string>
+    <string name="timelapse_share_diagnostics">Share journey diagnostics</string>
+    <string name="timelapse_diagnostics_share_failed">Could not share journey diagnostics</string>
     <string name="timelapse_export_trip_failed">Could not export trip data</string>
     <string name="timelapse_camera_overview">Overview</string>
     <string name="timelapse_camera_follow">Follow car</string>

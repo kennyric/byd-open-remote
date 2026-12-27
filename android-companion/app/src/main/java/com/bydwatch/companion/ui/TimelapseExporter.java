@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -131,6 +133,17 @@ public final class TimelapseExporter {
         void onProgress(int percent, int secondsLeft);
 
         void onFirstFrame(Bitmap frame);
+
+        default void onFrameStart(int index) { }
+        default void onFrameDrainComplete() { }
+        default void onLoopEnd() { }
+
+        default void onFrameRendered(long durationMs) { }
+
+        default void onFrameRendered(long durationMs, int frameIndex, float progress,
+                                     Map<String, Long> stages) {
+            onFrameRendered(durationMs);
+        }
     }
 
     /** Number of freshness steps the trail is split into, one Path per step. */
@@ -483,11 +496,15 @@ public final class TimelapseExporter {
         return lineOne.trim() + " · " + lineTwo.trim();
     }
 
+    /** Card date from the exact moment the trail uses: two-digit day and short month, e.g. "07 Dec". */
+    static String hudCardDateText(double momentSec) {
+        return new java.text.SimpleDateFormat("dd MMM", java.util.Locale.US)
+                .format(new java.util.Date(Math.round(momentSec * 1000d)));
+    }
+
     /** Card date: two-digit day and short month, e.g. "07 Dec". */
     static String hudCardDateText(RoutedJourney journey) {
-        long dateSec = journey != null ? journey.startTs() : 0L;
-        return new java.text.SimpleDateFormat("dd MMM", java.util.Locale.US)
-                .format(new java.util.Date(dateSec * 1000L));
+        return hudCardDateText(journey != null ? journey.startTs() : 0d);
     }
 
     /** Real-time fraction of the trip at {@code momentSec}; drives the footer dot. */
@@ -790,6 +807,29 @@ public final class TimelapseExporter {
         void render(Canvas canvas, Paint paint, int frame, float progress, float headingDeg);
     }
 
+    /** Debug-only timings for the current encoded frame, excluding thumbnail rendering. */
+    private static final class FrameProfile {
+        Map<String, Long> stages;
+        long stageStartedNanos;
+        boolean rendering;
+
+        long beginRender(long lockStartedNanos) {
+            long lockFinishedNanos = System.nanoTime();
+            stages = new HashMap<>();
+            stages.put("lock_us", (lockFinishedNanos - lockStartedNanos) / 1_000L);
+            rendering = true;
+            stageStartedNanos = System.nanoTime();
+            return stageStartedNanos;
+        }
+
+        void finishDrawStage(String key) {
+            long now = System.nanoTime();
+            long elapsedUs = (now - stageStartedNanos) / 1_000L;
+            stages.put(key, stages.getOrDefault(key, 0L) + elapsedUs);
+            stageStartedNanos = now;
+        }
+    }
+
     /**
      * As above, with the persisted overlay offsets read through the same geometry helper the
      * preview uses.
@@ -813,11 +853,14 @@ public final class TimelapseExporter {
         String brandLineTwo = showBranding
                 ? resolveBrandString(context, R.string.timelapse_brand_line_two) : null;
         int totalFrames = Math.max(1, seconds * FPS);
+        TrailRenderCache trailCache = new TrailRenderCache(journey);
+        FrameProfile profile = BuildConfig.DEBUG && listener != null ? new FrameProfile() : null;
         return runEncoder(totalFrames, outFile, height,
-                computeSmoothHeadings(journey, totalFrames, FPS), listener,
+                computeSmoothHeadings(journey, totalFrames, FPS), listener, profile,
                 (canvas, paint, frame, progress, headingDeg) -> drawFrame(
                         canvas, paint, mapSnapshot, srcRect, croppedBounds, journey, progress,
-                        height, headingDeg, brandLineOne, brandLineTwo, distanceUnit, chrome));
+                        height, headingDeg, brandLineOne, brandLineTwo, distanceUnit, chrome,
+                        profile != null && profile.rendering ? profile : null, trailCache));
     }
 
     /**
@@ -876,17 +919,21 @@ public final class TimelapseExporter {
         String brandLineTwo = showBranding
                 ? resolveBrandString(context, R.string.timelapse_brand_line_two) : null;
         String attribution = resolveBrandString(context, R.string.timelapse_map_attribution);
+        TrailRenderCache trailCache = new TrailRenderCache(journey);
+        FrameProfile profile = BuildConfig.DEBUG && listener != null ? new FrameProfile() : null;
         return runEncoder(totalFrames, outFile, height,
-                computeFollowHeadings(journey, plan, totalFrames, FPS), listener,
+                computeFollowHeadings(journey, plan, totalFrames, FPS), listener, profile,
                 (canvas, paint, frame, progress, headingDeg) -> drawFollowFrame(
                         canvas, paint, patches.get(plan.framePatchIndex[frame]), endingPatch,
                         plan.frameViewports[frame], plan.frameEndingProgress[frame],
                         journey, progress, height, headingDeg,
-                        brandLineOne, brandLineTwo, distanceUnit, chrome, attribution));
+                        brandLineOne, brandLineTwo, distanceUnit, chrome, attribution,
+                        profile != null && profile.rendering ? profile : null, trailCache));
     }
 
     private static File runEncoder(int totalFrames, File outFile, int height, float[] headings,
-                                   Progress listener, FrameRenderer renderer) throws Exception {
+                                   Progress listener, @Nullable FrameProfile profile,
+                                   FrameRenderer renderer) throws Exception {
 
         MediaCodec codec = null;
         Surface input = null;
@@ -976,10 +1023,23 @@ public final class TimelapseExporter {
             for (int frame = 0; frame < totalFrames; frame++) {
                 float progress = travelProgress(frame, totalFrames, FPS);
                 float heading = headings.length > frame ? headings[frame] : 0f;
+                if (profile != null) listener.onFrameStart(frame);
+                long lockStartedNanos = profile != null ? System.nanoTime() : 0L;
                 Canvas canvas = input.lockCanvas(null);
+                long renderDurationMs = 0L;
                 if (canvas != null) {
+                    long renderStartedNanos = profile != null
+                            ? profile.beginRender(lockStartedNanos) : 0L;
                     renderer.render(canvas, paint, frame, progress, heading);
+                    if (profile != null) {
+                        renderDurationMs = (System.nanoTime() - renderStartedNanos) / 1_000_000L;
+                        profile.rendering = false;
+                    }
+                    long postStartedNanos = profile != null ? System.nanoTime() : 0L;
                     input.unlockCanvasAndPost(canvas);
+                    if (profile != null) {
+                        profile.stages.put("post_us", (System.nanoTime() - postStartedNanos) / 1_000L);
+                    }
                 }
                 if (listener != null) {
                     if (frame == 0) {
@@ -995,15 +1055,25 @@ public final class TimelapseExporter {
                         listener.onProgress(percent, left);
                     }
                 }
+                long drainStartedNanos = profile != null ? System.nanoTime() : 0L;
                 trackIndex = drain(encoderSource, muxerSink, trackIndex, timeline, info, 0L);
 
+                if (profile != null) listener.onFrameDrainComplete();
                 nextFrameAt += frameNanos;
+                if (profile != null && canvas != null) {
+                    long finishedNanos = System.nanoTime();
+                    profile.stages.put("encoder_drain_us", (finishedNanos - drainStartedNanos) / 1_000L);
+                    // Relative lateness against the scheduled end of this frame.
+                    profile.stages.put("lateness_us", Math.max(0L, finishedNanos - nextFrameAt) / 1_000L);
+                    listener.onFrameRendered(renderDurationMs, frame, progress, profile.stages);
+                }
                 long sleep = nextFrameAt - System.nanoTime();
                 if (sleep > 0) {
                     Thread.sleep(sleep / 1_000_000L, (int) (sleep % 1_000_000L));
                 }
             }
 
+            if (profile != null) listener.onLoopEnd();
             codec.signalEndOfInputStream();
             trackIndex = drainUntilEos(encoderSource, muxerSink, trackIndex, timeline, info,
                     EOS_DRAIN_TIMEOUT_US, EOS_DRAIN_DEADLINE_NANOS);
@@ -1275,22 +1345,27 @@ public final class TimelapseExporter {
                                   RoutedJourney journey, float progress, int height,
                                   float headingDeg, @Nullable String brandLineOne,
                                   @Nullable String brandLineTwo, String distanceUnit,
-                                  ChromeLayout chrome) {
+                                  ChromeLayout chrome, @Nullable FrameProfile profile,
+                                  TrailRenderCache trailCache) {
         canvas.drawColor(0xFFF4F6F5);
         double momentSec = journey.timestampAtPlaybackProgress(progress);
         float scale = zoomScaleForBounds(bounds);
 
         // The map is never rotated and never cropped to the car: the whole route stays in frame.
         double[] viewBounds = bounds;
+        if (profile != null) profile.finishDrawStage("base_map_us");
         double[] carPosition = journey.positionAt(momentSec);
+        if (profile != null) profile.finishDrawStage("vehicle_us");
 
         if (map != null && srcRect != null) {
             canvas.drawBitmap(map, srcRect,
                     new android.graphics.Rect(0, 0, WIDTH, height), paint);
         }
 
+        if (profile != null) profile.finishDrawStage("base_map_us");
         drawTravelledTrail(canvas, paint, journey, momentSec, progress, viewBounds, height, scale,
-                false);
+                false, trailCache);
+        if (profile != null) profile.finishDrawStage("trail_us");
 
         // Parked stops: where a previous trip ended and the car sat until the next one began.
         for (double[] stop : journey.parkedStopsAt(momentSec)) {
@@ -1302,14 +1377,18 @@ public final class TimelapseExporter {
             canvas.drawCircle(at[0], at[1], Math.max(4f, 7f * scale), paint);
         }
 
+        if (profile != null) profile.finishDrawStage("stops_us");
         // Car marker and heading cone, then the pins, so the destination disc is never hidden by
         // the car parked on it at the end of the drive.
-        drawCarMarker(canvas, paint, carPosition, viewBounds, height, scale, headingDeg, false);
+        drawCarMarker(canvas, paint, carPosition, viewBounds, height, scale, headingDeg, false, 1f);
+        if (profile != null) profile.finishDrawStage("vehicle_us");
 
         drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress, false);
+        if (profile != null) profile.finishDrawStage("endpoints_us");
 
         drawEndCard(canvas, paint, journey, momentSec, progress, distanceUnit,
                 brandLineOne, brandLineTwo, chrome);
+        if (profile != null) profile.finishDrawStage("hud_us");
     }
 
     /**
@@ -1342,6 +1421,21 @@ public final class TimelapseExporter {
                                 float headingDeg, @Nullable String brandLineOne,
                                 @Nullable String brandLineTwo, String distanceUnit,
                                 ChromeLayout chrome, @Nullable String attribution) {
+        drawFollowFrame(canvas, paint, patch, endingPatch, viewport, endingRaw, journey, progress,
+                height, headingDeg, brandLineOne, brandLineTwo, distanceUnit, chrome, attribution,
+                null, null);
+    }
+
+    private static void drawFollowFrame(Canvas canvas, Paint paint,
+                                        FollowCamera.CapturedPatch patch,
+                                        @Nullable FollowCamera.CapturedPatch endingPatch,
+                                        FollowCamera.Viewport viewport, double endingRaw,
+                                        RoutedJourney journey, float progress, int height,
+                                        float headingDeg, @Nullable String brandLineOne,
+                                        @Nullable String brandLineTwo, String distanceUnit,
+                                        ChromeLayout chrome, @Nullable String attribution,
+                                        @Nullable FrameProfile profile,
+                                        @Nullable TrailRenderCache trailCache) {
         canvas.drawColor(0xFFF4F6F5);
         double momentSec = journey.timestampAtPlaybackProgress(progress);
         double[] viewBounds = viewport.bounds;
@@ -1359,8 +1453,10 @@ public final class TimelapseExporter {
             drawAlignedPatch(canvas, paint, patch, viewBounds, dst, 255);
         }
 
+        if (profile != null) profile.finishDrawStage("base_map_us");
         drawTravelledTrail(canvas, paint, journey, momentSec, progress, viewBounds, height, scale,
-                true);
+                true, trailCache);
+        if (profile != null) profile.finishDrawStage("trail_us");
 
         for (double[] stop : journey.parkedStopsAt(momentSec)) {
             float[] at = projectPoint(stop[0], stop[1], viewBounds, WIDTH, height, true);
@@ -1371,12 +1467,16 @@ public final class TimelapseExporter {
             canvas.drawCircle(at[0], at[1], Math.max(4f, 7f * scale), paint);
         }
 
+        if (profile != null) profile.finishDrawStage("stops_us");
         drawCarMarker(canvas, paint, journey.positionAt(momentSec), viewBounds, height, scale,
-                headingDeg, true);
+                headingDeg, true, viewport.markerOpacity);
+        if (profile != null) profile.finishDrawStage("vehicle_us");
         drawEndpoints(canvas, paint, journey, viewBounds, height, scale, progress, true);
+        if (profile != null) profile.finishDrawStage("endpoints_us");
         drawFollowAttribution(canvas, paint, chrome, attribution);
         drawEndCard(canvas, paint, journey, momentSec, progress, distanceUnit,
                 brandLineOne, brandLineTwo, chrome);
+        if (profile != null) profile.finishDrawStage("hud_us");
     }
 
     private static void drawAlignedPatch(Canvas canvas, Paint paint,
@@ -1407,14 +1507,66 @@ public final class TimelapseExporter {
                 : project(lat, lng, bounds, width, height);
     }
 
+    /** Projection constants for a single trail draw, using that frame's viewport. */
+    private static final class TrailProjection {
+        final int width, height;
+        final boolean unwrap;
+        final double west, midLng, mercNorth, lonSpan, mercSpan;
+
+        TrailProjection(double[] bounds, int width, int height, boolean unwrap) {
+            this.width = width;
+            this.height = height;
+            this.unwrap = unwrap;
+            west = bounds[1];
+            double east = bounds[3];
+            midLng = (west + east) * 0.5d;
+            mercNorth = unwrap ? FollowCamera.mercY(bounds[2]) : mercY(bounds[2]);
+            double mercSouth = unwrap ? FollowCamera.mercY(bounds[0]) : mercY(bounds[0]);
+            double floor = unwrap ? 1e-12d : 1e-9;
+            lonSpan = Math.max(floor, east - west);
+            mercSpan = Math.max(floor, mercNorth - mercSouth);
+        }
+    }
+
+    private static float[] projectPoint(double lat, double lng, TrailProjection projection) {
+        float[] point = new float[2];
+        projectPoint(lat, lng, projection, point);
+        return point;
+    }
+
+    private static void projectPoint(double lat, double lng, TrailProjection projection, float[] point) {
+        double mercLat = projection.unwrap ? FollowCamera.mercY(lat) : mercY(lat);
+        projectMercatorPoint(mercLat, lng, projection, point);
+    }
+
+    private static float[] projectMercatorPoint(double mercLat, double lng, TrailProjection projection) {
+        float[] point = new float[2];
+        projectMercatorPoint(mercLat, lng, projection, point);
+        return point;
+    }
+
+    private static void projectMercatorPoint(double mercLat, double lng, TrailProjection projection,
+                                             float[] point) {
+        double uLng = projection.unwrap ? FollowCamera.unwrapLng(lng, projection.midLng) : lng;
+        double x = (uLng - projection.west) / projection.lonSpan * projection.width;
+        double y = (projection.mercNorth - mercLat) / projection.mercSpan * projection.height;
+        point[0] = (float) x;
+        point[1] = (float) y;
+    }
+
     private static void drawCarMarker(Canvas canvas, Paint paint, @Nullable double[] position,
                                       double[] viewBounds, int height, float scale,
-                                      float headingDeg, boolean unwrap) {
-        if (position == null) return;
+                                      float headingDeg, boolean unwrap, float opacity) {
+        if (position == null || opacity <= 0f) return;
         float[] at = projectPoint(position[0], position[1], viewBounds, WIDTH, height, unwrap);
 
         float coneTip = Math.max(28f, 70f * scale);
         float coneBase = Math.max(12f, 26f * scale);
+        if (opacity < 1f) {
+            float radius = coneTip + 2f;
+            canvas.saveLayerAlpha(at[0] - radius, at[1] - radius, at[0] + radius,
+                    at[1] + radius, Math.round(255f * opacity));
+        }
         Path cone = new Path();
         cone.moveTo(coneTip, 0f);
         cone.lineTo(0f, -coneBase / 2f);
@@ -1436,6 +1588,7 @@ public final class TimelapseExporter {
         canvas.drawCircle(at[0], at[1], Math.max(10f, 30f * scale), paint);
         paint.setColor(0xFF1E8E63);
         canvas.drawCircle(at[0], at[1], Math.max(7f, 22f * scale), paint);
+        if (opacity < 1f) canvas.restore();
     }
 
     /** Bounds of the subtle licensed map attribution pill drawn above the HUD in Follow exports. */
@@ -1472,6 +1625,119 @@ public final class TimelapseExporter {
         paint.setTextAlign(Paint.Align.LEFT);
     }
 
+    /** One export owns this cache. Partial legs are transient and retain their exact tip colour. */
+    private static final class TrailRenderCache {
+        private final Map<RoutedJourney.TrailLeg, PreparedTrailLeg> completed = new IdentityHashMap<>();
+
+        // One cache per serial export. Rewind preserves native storage while clearing
+        // contours. Bound retention for unusually colorful routes.
+        private final List<Path> pathPool = new ArrayList<>();
+        private int usedPaths;
+
+        private Path acquirePath() {
+            if (usedPaths == 320) return new Path();
+            if (usedPaths == pathPool.size()) pathPool.add(new Path());
+            Path path = pathPool.get(usedPaths++);
+            path.rewind();
+            return path;
+        }
+
+        TrailRenderCache(RoutedJourney journey) {
+            if (journey == null) return;
+            for (RoutedJourney.TrailLeg leg : journey.partialTrailLegsAt(Double.POSITIVE_INFINITY)) {
+                completed.put(leg, new PreparedTrailLeg(journey, leg));
+            }
+        }
+
+        @Nullable PreparedTrailLeg get(RoutedJourney.TrailLeg leg) {
+            return completed.get(leg);
+        }
+    }
+
+    private static final class PreparedTrailLeg {
+        final int[] colors;
+        final int[] orderedColors;
+        final int[] colorRunEnds;
+        final boolean monotoneProgress;
+        final double[] mercatorLatitudes, followMercatorLatitudes;
+        final double minLat, minLng, maxLat, maxLng;
+
+        PreparedTrailLeg(RoutedJourney journey, RoutedJourney.TrailLeg leg) {
+            colors = new int[leg.vertices.size()];
+            mercatorLatitudes = new double[leg.vertices.size()];
+            double[] followLatitudes = mercatorLatitudes;
+            double south = Double.POSITIVE_INFINITY, west = Double.POSITIVE_INFINITY;
+            double north = Double.NEGATIVE_INFINITY, east = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < leg.vertices.size(); i++) {
+                RoutedJourney.Vertex vertex = leg.vertices.get(i);
+                mercatorLatitudes[i] = mercY(vertex.lat);
+                // Both modes agree within Overview's latitude clamp.
+                if (Math.abs(vertex.lat) > 85d) {
+                    if (followLatitudes == mercatorLatitudes) {
+                        followLatitudes = mercatorLatitudes.clone();
+                    }
+                    followLatitudes[i] = FollowCamera.mercY(vertex.lat);
+                } else if (followLatitudes != mercatorLatitudes) {
+                    followLatitudes[i] = mercatorLatitudes[i];
+                }
+                south = Math.min(south, vertex.lat);
+                north = Math.max(north, vertex.lat);
+                west = Math.min(west, vertex.lng);
+                east = Math.max(east, vertex.lng);
+                if (i > 0) {
+                    colors[i] = trailSpeedColor(trailSegmentSpeedKmh(journey, leg, i)) & 0xFFFFFF;
+                }
+            }
+            // Preserve first insertion order even when a hidden leg contributes no pixels.
+            java.util.LinkedHashSet<Integer> unique = new java.util.LinkedHashSet<>();
+            boolean ordered = Float.isFinite(leg.vertexProgress[0]);
+            for (int i = 1; i < colors.length; i++) {
+                if (i == 1 || colors[i] != colors[i - 1]) unique.add(colors[i]);
+                ordered &= Float.isFinite(leg.vertexProgress[i])
+                        && leg.vertexProgress[i] >= leg.vertexProgress[i - 1];
+            }
+            // Segment indices start at one. Only uniform-freshness legs can
+            // consume a complete color run without checking intermediate buckets.
+            colorRunEnds = new int[colors.length];
+            for (int i = colors.length - 1; i >= 1; i--) {
+                colorRunEnds[i] = i + 1 < colors.length && colors[i] == colors[i + 1]
+                        ? colorRunEnds[i + 1] : i;
+            }
+            monotoneProgress = ordered;
+            orderedColors = new int[unique.size()];
+            int index = 0;
+            for (int color : unique) orderedColors[index++] = color;
+            followMercatorLatitudes = followLatitudes;
+            minLat = south;
+            minLng = west;
+            maxLat = north;
+            maxLng = east;
+        }
+
+        /** Reject only whole independent legs, including room for their round casing and AA. */
+        boolean isOutside(double[] bounds, int height, float margin, boolean unwrap, Rect clip) {
+            return isOutside(new TrailProjection(bounds, WIDTH, height, unwrap), margin, clip);
+        }
+
+        boolean isOutside(TrailProjection projection, float margin, Rect clip) {
+            if (!Double.isFinite(minLat) || !Double.isFinite(maxLat)
+                    || !Double.isFinite(minLng) || !Double.isFinite(maxLng)) return false;
+            float[] southwest = projectPoint(minLat, minLng, projection);
+            float[] northeast = projectPoint(maxLat, maxLng, projection);
+            if (!Float.isFinite(southwest[0]) || !Float.isFinite(southwest[1])
+                    || !Float.isFinite(northeast[0]) || !Float.isFinite(northeast[1])) return false;
+            if (southwest[1] < clip.top - margin || northeast[1] > clip.bottom + margin) {
+                return true;
+            }
+            // Longitude projection is monotone only within one unwrap interval. A leg crossing
+            // the discontinuity may have visible segments even if both extremes are off-screen.
+            double midLng = projection.midLng;
+            boolean monotone = !projection.unwrap || (minLng - midLng >= -180d && maxLng - midLng <= 180d);
+            return monotone && (northeast[0] < clip.left - margin
+                    || southwest[0] > clip.right + margin);
+        }
+    }
+
     /**
      * The driven prefix up to {@code momentSec}. Casing and freshness behave exactly as before;
      * the core colour now follows {@link #trailSpeedColor(float)}, bucketed with freshness so a
@@ -1479,7 +1745,8 @@ public final class TimelapseExporter {
      */
     private static void drawTravelledTrail(Canvas canvas, Paint paint, RoutedJourney journey,
                                            double momentSec, float progress, double[] bounds,
-                                           int height, float scale, boolean unwrap) {
+                                           int height, float scale, boolean unwrap,
+                                           @Nullable TrailRenderCache trailCache) {
         if (journey == null || journey.isEmpty()) return;
         List<RoutedJourney.TrailLeg> trailLegs = journey.partialTrailLegsAt(momentSec);
         int currentTripIndex = trailLegs.isEmpty()
@@ -1491,52 +1758,113 @@ public final class TimelapseExporter {
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setPathEffect(null);
 
+        float trailBaseWidth = Math.max(4.5f, 12.5f * scale);
+        float margin = trailCasingWidth(trailBaseWidth, 1f) + 2f;
+        Rect clip = canvas.getClipBounds();
+        if (trailCache != null) trailCache.usedPaths = 0;
         Path[] casingPaths = new Path[FADE_BUCKETS];
         Map<Long, Path> corePaths = new HashMap<>();
+        TrailProjection projection = new TrailProjection(bounds, WIDTH, height, unwrap);
+        float[] from = new float[2];
+        float[] to = new float[2];
         for (RoutedJourney.TrailLeg leg : trailLegs) {
             int count = leg.vertices.size();
             if (count < 2) continue;
+            PreparedTrailLeg prepared = trailCache != null ? trailCache.get(leg) : null;
+            boolean visible = prepared == null || !prepared.isOutside(projection, margin, clip);
+            int uniformBucket = -1;
+            // With ordered progress, freshness is monotone, so matching endpoints
+            // prove every segment has the same bucket, including across the floor.
+            if (prepared != null && prepared.monotoneProgress) {
+                int first = fadeBucket(leg, 1, currentTripIndex, progress);
+                if (first == fadeBucket(leg, count - 1, currentTripIndex, progress)) {
+                    uniformBucket = first;
+                    if (!visible) {
+                        if (casingPaths[first] == null) casingPaths[first] = trailCache.acquirePath();
+                        for (int color : prepared.orderedColors) {
+                            long key = ((long) first << 24) | color;
+                            if (!corePaths.containsKey(key)) corePaths.put(key, trailCache.acquirePath());
+                        }
+                        continue;
+                    }
+                }
+            }
+            int runEnd = 0;
             int activeBucket = -1;
             int activeColor = 0;
             Path activeCasing = null;
             Path activeCore = null;
+            RoutedJourney.Vertex a = leg.vertices.get(0);
+            if (prepared != null) {
+                projectMercatorPoint(unwrap ? prepared.followMercatorLatitudes[0]
+                        : prepared.mercatorLatitudes[0], a.lng, projection, from);
+            } else {
+                projectPoint(a.lat, a.lng, projection, from);
+            }
             for (int i = 1; i < count; i++) {
-                RoutedJourney.Vertex a = leg.vertices.get(i - 1);
                 RoutedJourney.Vertex b = leg.vertices.get(i);
-                float[] from = projectPoint(a.lat, a.lng, bounds, WIDTH, height, unwrap);
-                float[] to = projectPoint(b.lat, b.lng, bounds, WIDTH, height, unwrap);
-
-                int bucket = fadeBucket(leg, i, currentTripIndex, progress);
-                int color = trailSpeedColor(trailSegmentSpeedKmh(journey, leg, i)) & 0xFFFFFF;
-                long key = ((long) bucket << 24) | color;
-
-                Path casing = casingPaths[bucket];
-                if (casing == null) {
-                    casing = new Path();
-                    casingPaths[bucket] = casing;
+                if (visible) {
+                    if (prepared != null) {
+                        projectMercatorPoint(unwrap ? prepared.followMercatorLatitudes[i]
+                                : prepared.mercatorLatitudes[i], b.lng, projection, to);
+                    } else {
+                        projectPoint(b.lat, b.lng, projection, to);
+                    }
+                } else {
+                    to[0] = from[0];
+                    to[1] = from[1];
                 }
-                Path core = corePaths.get(key);
-                if (core == null) {
-                    core = new Path();
-                    corePaths.put(key, core);
+
+                // Within a visible uniform run both paths are already selected.
+                if (i <= runEnd) {
+                    activeCasing.lineTo(to[0], to[1]);
+                    activeCore.lineTo(to[0], to[1]);
+                    float[] previous = from;
+                    from = to;
+                    to = previous;
+                    continue;
                 }
+                if (uniformBucket >= 0 && prepared != null) runEnd = prepared.colorRunEnds[i];
+                int bucket = uniformBucket >= 0 ? uniformBucket
+                        : fadeBucket(leg, i, currentTripIndex, progress);
+                int color = prepared != null ? prepared.colors[i]
+                        : trailSpeedColor(trailSegmentSpeedKmh(journey, leg, i)) & 0xFFFFFF;
 
                 boolean newRun = bucket != activeBucket || color != activeColor
                         || activeCasing == null || activeCore == null;
                 if (newRun) {
-                    casing.moveTo(from[0], from[1]);
-                    core.moveTo(from[0], from[1]);
+                    long key = ((long) bucket << 24) | color;
+                    Path casing = casingPaths[bucket];
+                    if (casing == null) {
+                        casing = trailCache == null ? new Path() : trailCache.acquirePath();
+                        casingPaths[bucket] = casing;
+                    }
+                    Path core = corePaths.get(key);
+                    if (core == null) {
+                        core = trailCache == null ? new Path() : trailCache.acquirePath();
+                        corePaths.put(key, core);
+                    }
+                    // Even invisible runs establish keys in their original order, since equal-
+                    // freshness core paths are painted in HashMap iteration order.
+                    if (visible) {
+                        casing.moveTo(from[0], from[1]);
+                        core.moveTo(from[0], from[1]);
+                    }
                     activeBucket = bucket;
                     activeColor = color;
                     activeCasing = casing;
                     activeCore = core;
                 }
-                casing.lineTo(to[0], to[1]);
-                core.lineTo(to[0], to[1]);
+                if (visible) {
+                    activeCasing.lineTo(to[0], to[1]);
+                    activeCore.lineTo(to[0], to[1]);
+                }
+                float[] previous = from;
+                from = to;
+                to = previous;
             }
         }
 
-        float trailBaseWidth = Math.max(4.5f, 12.5f * scale);
         for (int bucket = 0; bucket < FADE_BUCKETS; bucket++) {
             Path casing = casingPaths[bucket];
             if (casing == null) continue;
@@ -1605,7 +1933,7 @@ public final class TimelapseExporter {
         paint.setFakeBoldText(false);
         paint.setTextSize(chrome.dateTextSize);
         paint.setColor(withAlpha(MUTED, textAlpha));
-        canvas.drawText(hudCardDateText(journey), chrome.brandRight, chrome.dateBaseline, paint);
+        canvas.drawText(hudCardDateText(momentSec), chrome.brandRight, chrome.dateBaseline, paint);
 
         // Three equal stat columns.
         String[] values = summaryValues(journey, momentSec, progress, distanceUnit);

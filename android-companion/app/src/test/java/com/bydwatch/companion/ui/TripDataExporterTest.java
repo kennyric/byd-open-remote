@@ -70,6 +70,62 @@ public class TripDataExporterTest {
     }
 
     @Test
+    public void tripJsonContainsExactResolvedRouteForReplay() throws Exception {
+        double[] start = {-6.200123456789012d, 106.80012345678901d};
+        double[] middle = {-6.201234567890123d, 106.80523456789012d};
+        double[] end = {-6.200345678901234d, 106.81034567890123d};
+        List<double[]> vertices = Arrays.asList(start, middle, end);
+        JourneyTimeline timeline = JourneyTimeline.of(Arrays.asList(
+                new JourneyTimeline.Point(1_000L, start[0], start[1]),
+                new JourneyTimeline.Point(2_000L, end[0], end[1])),
+                JourneyTimeline.DEFAULT_GAP_SECONDS);
+        RoutedJourney journey = RoutedJourney.of(timeline, Arrays.asList(vertices));
+
+        JSONObject json = new JSONObject(TripDataExporter.build(
+                "TESTVIN", 0L, 3_000L, 15, timeline, journey, null).toString());
+
+        JSONArray resolvedRoute = json.optJSONArray("resolvedRoute");
+        assertNotNull("trip JSON must contain resolvedRoute geometry for exact replay", resolvedRoute);
+        assertEquals(1, resolvedRoute.length());
+        JSONObject leg = resolvedRoute.getJSONObject(0);
+        assertEquals(1_000L, leg.getLong("t0"));
+        assertEquals(2_000L, leg.getLong("t1"));
+        assertEquals(0, leg.getInt("tripIndex"));
+
+        JSONArray exportedVertices = leg.getJSONArray("vertices");
+        assertEquals(vertices.size(), exportedVertices.length());
+        for (int i = 0; i < vertices.size(); i++) {
+            JSONArray vertex = exportedVertices.getJSONArray(i);
+            assertEquals(2, vertex.length());
+            assertEquals(vertices.get(i)[0], vertex.getDouble(0), 0d);
+            assertEquals(vertices.get(i)[1], vertex.getDouble(1), 0d);
+        }
+
+        JSONObject meta = json.getJSONObject("meta");
+        assertEquals(3, meta.getInt("resolvedVertexCount"));
+        String fingerprint = meta.getString("routeFingerprint");
+        assertTrue("route fingerprint must be a lowercase SHA-256 hex digest",
+                fingerprint.matches("[0-9a-f]{64}"));
+
+        RoutedJourney repeatedJourney = RoutedJourney.of(timeline, Arrays.asList(vertices));
+        JSONObject repeatedMeta = TripDataExporter.build(
+                "TESTVIN", 0L, 3_000L, 15, timeline, repeatedJourney, null).getJSONObject("meta");
+        assertEquals("identical resolved geometry must have the same fingerprint",
+                fingerprint, repeatedMeta.getString("routeFingerprint"));
+
+        List<double[]> changedVertices = Arrays.asList(
+                start, new double[]{-6.202234567890123d, middle[1]}, end);
+        RoutedJourney changedJourney = RoutedJourney.of(timeline, Arrays.asList(changedVertices));
+        JSONObject changedMeta = TripDataExporter.build(
+                "TESTVIN", 0L, 3_000L, 15, timeline, changedJourney, null).getJSONObject("meta");
+        assertEquals(3, changedMeta.getInt("resolvedVertexCount"));
+        String changedFingerprint = changedMeta.getString("routeFingerprint");
+        assertTrue(changedFingerprint.matches("[0-9a-f]{64}"));
+        assertFalse("changing only the middle vertex must change the route fingerprint",
+                fingerprint.equals(changedFingerprint));
+    }
+
+    @Test
     public void anomalyDetectorFiresOnThreePointJump() throws Exception {
         JSONArray samples = new JSONArray()
                 .put(sample(0.0d, 1_000L, 37))

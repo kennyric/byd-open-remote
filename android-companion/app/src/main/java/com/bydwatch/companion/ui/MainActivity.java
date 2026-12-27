@@ -2190,15 +2190,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (cardLocation != null) {
             cardLocation.setOnClickListener(v -> onLocationCardClicked());
-            cardLocation.setOnLongClickListener(v -> {
-                if (BuildConfig.DEBUG) {
-                    if (repository != null) repository.probeGps();
-                    Toast.makeText(this, "GPS probe: getGpsInfo only, see logcat tag BydLoc",
-                            Toast.LENGTH_LONG).show();
-                    return true;
-                }
-                return false;
-            });
         }
         if (locationMiniMap != null) {
             locationMiniMap.setOnClickListener(v -> onLocationCardClicked());
@@ -2209,7 +2200,7 @@ public class MainActivity extends AppCompatActivity {
             debugZoomStrip.setVisibility(View.GONE);
         }
         if (btnRefreshLocation != null) {
-            btnRefreshLocation.setOnClickListener(v -> executeWatchAction(WatchProtocol.ACTION_LOCATION, -1));
+            btnRefreshLocation.setOnClickListener(v -> onLocationCardClicked());
         }
         if (btnUnitDist != null) {
             btnUnitDist.setOnClickListener(v -> cycleDistanceUnit());
@@ -3767,7 +3758,7 @@ public class MainActivity extends AppCompatActivity {
                 break;
             }
             case WidgetSlotConfig.SINGLE_LOCATION:
-                executeWatchAction(WatchProtocol.ACTION_LOCATION, -1);
+                onLocationCardClicked();
                 break;
             case WidgetSlotConfig.SINGLE_STATUS:
             default:
@@ -3806,6 +3797,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onLocationCardClicked() {
+        Intent intent = new Intent(this, LocationMapActivity.class);
         if (lastStatus != null && lastStatus.hasLocation()) {
             String preferred = VehicleWidgetProvider.resolvePreferredModelName(configStore);
             String carLabel = preferred != null
@@ -3813,14 +3805,11 @@ public class MainActivity extends AppCompatActivity {
                     : ((lastStatus.modelName != null && !lastStatus.modelName.trim().isEmpty())
                             ? lastStatus.modelName.trim()
                             : (configStore != null ? configStore.getVehicleName() : "BYD Vehicle"));
-            Intent intent = new Intent(this, LocationMapActivity.class);
             intent.putExtra(LocationMapActivity.EXTRA_LAT, lastStatus.latitude);
             intent.putExtra(LocationMapActivity.EXTRA_LNG, lastStatus.longitude);
             intent.putExtra(LocationMapActivity.EXTRA_LABEL, carLabel);
-            startActivity(intent);
-        } else {
-            executeWatchAction(WatchProtocol.ACTION_LOCATION, -1);
         }
+        startActivity(intent);
     }
 
     private boolean isManualAcActive() {

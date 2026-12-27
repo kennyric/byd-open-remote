@@ -5,6 +5,8 @@ import android.appwidget.AppWidgetManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
 import android.view.View;
 import android.widget.TextView;
 
@@ -30,8 +32,11 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowAppWidgetManager;
 import org.robolectric.shadows.ShadowLooper;
+import org.xmlpull.v1.XmlPullParser;
 
 import java.io.IOException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -519,5 +524,89 @@ public class LocationFeatureTest {
         store.setJourneyTrackingPromptDismissed(true);
         assertFalse("never show again hides the prompt",
                 JourneyListActivity.shouldShowTrackingPrompt(store, false));
+    }
+
+    @Test
+    public void hasCarCoordinatesRejectsInvalidCoordinatesAndAcceptsBandarLampung() throws Exception {
+        final Method helper;
+        try {
+            helper = LocationMapActivity.class.getDeclaredMethod(
+                    "hasCarCoordinates", double.class, double.class);
+        } catch (NoSuchMethodException e) {
+            throw new AssertionError(
+                    "Missing package-private static helper LocationMapActivity.hasCarCoordinates(double, double)",
+                    e);
+        }
+
+        int modifiers = helper.getModifiers();
+        assertTrue("hasCarCoordinates must be static", Modifier.isStatic(modifiers));
+        assertFalse("hasCarCoordinates must be package-private",
+                Modifier.isPublic(modifiers) || Modifier.isPrivate(modifiers) || Modifier.isProtected(modifiers));
+        assertEquals("hasCarCoordinates must return boolean", boolean.class, helper.getReturnType());
+
+        assertFalse("NaN coordinates must be invalid",
+                (Boolean) helper.invoke(null, Double.NaN, Double.NaN));
+        assertFalse("NaN latitude must be invalid",
+                (Boolean) helper.invoke(null, Double.NaN, 105.26));
+        assertFalse("NaN longitude must be invalid",
+                (Boolean) helper.invoke(null, -5.41, Double.NaN));
+        assertFalse("Origin (0, 0) must be invalid",
+                (Boolean) helper.invoke(null, 0.0, 0.0));
+        assertFalse("Out-of-range latitude (> 90) must be invalid",
+                (Boolean) helper.invoke(null, 91.0, 105.26));
+        assertFalse("Out-of-range latitude (< -90) must be invalid",
+                (Boolean) helper.invoke(null, -91.0, 105.26));
+        assertFalse("Out-of-range longitude (> 180) must be invalid",
+                (Boolean) helper.invoke(null, -5.41, 181.0));
+        assertFalse("Out-of-range longitude (< -180) must be invalid",
+                (Boolean) helper.invoke(null, -5.41, -181.0));
+        assertFalse("Infinite latitude must be invalid",
+                (Boolean) helper.invoke(null, Double.POSITIVE_INFINITY, 105.26));
+        assertFalse("Infinite longitude must be invalid",
+                (Boolean) helper.invoke(null, -5.41, Double.NEGATIVE_INFINITY));
+
+        assertTrue("Valid Bandar Lampung coordinate must be accepted",
+                (Boolean) helper.invoke(null, -5.41, 105.26));
+    }
+
+    @Test
+    public void locationMapLayoutDoesNotExposeBtnMapRefresh() throws Exception {
+        final String androidNs = "http://schemas.android.com/apk/res/android";
+        int refreshId = app.getResources().getIdentifier("btnMapRefresh", "id", app.getPackageName());
+        boolean foundInLayout = false;
+
+        XmlResourceParser parser = app.getResources().getLayout(R.layout.activity_location_map);
+        try {
+            int event = parser.getEventType();
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    int attrResId = parser.getAttributeResourceValue(androidNs, "id", 0);
+                    String rawId = parser.getAttributeValue(androidNs, "id");
+                    if ((refreshId != 0 && attrResId == refreshId)
+                            || "@id/btnMapRefresh".equals(rawId)
+                            || "@+id/btnMapRefresh".equals(rawId)) {
+                        foundInLayout = true;
+                        break;
+                    }
+                    if (attrResId != 0 && "btnMapRefresh".equals(safeResourceEntryName(attrResId))) {
+                        foundInLayout = true;
+                        break;
+                    }
+                }
+                event = parser.next();
+            }
+        } finally {
+            parser.close();
+        }
+
+        assertFalse("LocationMapActivity layout must not expose btnMapRefresh", foundInLayout);
+    }
+
+    private String safeResourceEntryName(int resId) {
+        try {
+            return app.getResources().getResourceEntryName(resId);
+        } catch (Resources.NotFoundException ignored) {
+            return null;
+        }
     }
 }

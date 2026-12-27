@@ -19,10 +19,15 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
+import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -885,6 +890,69 @@ public class TimelapseExporterTest {
         assertEquals(moment, reconstructed, 1e-3);
         assertEquals(TimelapseExporter.hudClockText(moment),
                 TimelapseExporter.hudClockText(reconstructed));
+    }
+
+    @Test
+    public void hudCardDateTextFollowsSuppliedMomentAcrossMidnight() {
+        TimeZone previousZone = TimeZone.getDefault();
+        TimeZone zone = TimeZone.getTimeZone("GMT+07:00");
+        TimeZone.setDefault(zone);
+        try {
+            Calendar cal = Calendar.getInstance(zone);
+            cal.set(Calendar.MILLISECOND, 0);
+
+            cal.set(2025, Calendar.DECEMBER, 7, 23, 50, 0);
+            long journeyStartSec = cal.getTimeInMillis() / 1000L;
+
+            cal.set(2025, Calendar.DECEMBER, 7, 23, 59, 59);
+            double justBeforeMidnightSec = cal.getTimeInMillis() / 1000d;
+
+            cal.set(2025, Calendar.DECEMBER, 8, 0, 0, 0);
+            double midnightSec = cal.getTimeInMillis() / 1000d;
+
+            cal.set(2025, Calendar.DECEMBER, 8, 0, 10, 0);
+            long journeyEndSec = cal.getTimeInMillis() / 1000L;
+
+            cal.set(2025, Calendar.DECEMBER, 9, 12, 30, 0);
+            double laterDaySec = cal.getTimeInMillis() / 1000d;
+
+            RoutedJourney journey = RoutedJourney.of(
+                    JourneyTimeline.of(Arrays.asList(
+                            new JourneyTimeline.Point(journeyStartSec, 0d, 0d),
+                            new JourneyTimeline.Point(journeyEndSec, 0d, 0.01d)), 7200L),
+                    Collections.singletonList(null));
+
+            assertEquals("07 Dec",
+                    invokeHudCardDateText(journey.timestampAtPlaybackProgress(0f)));
+            assertEquals("07 Dec", invokeHudCardDateText(justBeforeMidnightSec));
+            assertEquals("08 Dec", invokeHudCardDateText(midnightSec));
+            assertEquals("08 Dec",
+                    invokeHudCardDateText(journey.timestampAtPlaybackProgress(1f)));
+            assertEquals("09 Dec", invokeHudCardDateText(laterDaySec));
+        } finally {
+            TimeZone.setDefault(previousZone);
+        }
+    }
+
+    private static String invokeHudCardDateText(double momentSec) {
+        try {
+            Method method = TimelapseExporter.class.getDeclaredMethod(
+                    "hudCardDateText", double.class);
+            assertTrue("TimelapseExporter.hudCardDateText(double) must be static",
+                    Modifier.isStatic(method.getModifiers()));
+            method.setAccessible(true);
+            Object value = method.invoke(null, momentSec);
+            assertTrue("TimelapseExporter.hudCardDateText(double) must return String",
+                    value instanceof String);
+            return (String) value;
+        } catch (NoSuchMethodException e) {
+            fail("Missing TimelapseExporter.hudCardDateText(double momentSec)");
+            return null;
+        } catch (IllegalAccessException | InvocationTargetException e) {
+            fail("Failed to invoke TimelapseExporter.hudCardDateText(double): "
+                    + e.getMessage());
+            return null;
+        }
     }
 
     @Test

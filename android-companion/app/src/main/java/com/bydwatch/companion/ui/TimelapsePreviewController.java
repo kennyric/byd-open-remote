@@ -2,6 +2,7 @@ package com.bydwatch.companion.ui;
 
 import androidx.annotation.Nullable;
 
+import com.bydwatch.companion.BuildConfig;
 import com.bydwatch.companion.model.JourneyTimeline;
 import com.bydwatch.companion.model.LocationMath;
 import com.bydwatch.companion.model.RoutedJourney;
@@ -51,6 +52,13 @@ final class TimelapsePreviewController {
     }
 
     interface Sink {
+        /**
+         * Reports synchronous controller and sink update work for one preview render. This does
+         * not measure asynchronous MapLibre/GPU presentation.
+         */
+        default void onPreviewRender(long durationMs) {
+        }
+
         /**
          * Receives the single sampled vehicle coordinate and heading for the current frame.
          * Implementations must apply the exact same {@code (lat, lng)} to both marker and camera.
@@ -357,6 +365,7 @@ final class TimelapsePreviewController {
     private void renderInternal(double dtSeconds, boolean updateHeavy, boolean forceHud,
                                 long frameNanos) {
         if (timeline == null) return;
+        long renderStartedNanos = BuildConfig.DEBUG ? System.nanoTime() : 0L;
         boolean followMode = cameraMode == FollowCamera.Mode.FOLLOW;
         float travelProgress = followMode
                 ? FollowCamera.previewTravelProgress(progress, previewDurationSeconds)
@@ -403,6 +412,9 @@ final class TimelapsePreviewController {
                 endingTailCommitted = travelProgress >= 1f;
             }
             sink.renderHeavy(progress, momentSec, playing, forceHud);
+        }
+        if (BuildConfig.DEBUG) {
+            sink.onPreviewRender((System.nanoTime() - renderStartedNanos) / 1_000_000L);
         }
     }
 }

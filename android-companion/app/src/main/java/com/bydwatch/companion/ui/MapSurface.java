@@ -79,6 +79,10 @@ public interface MapSurface {
     /** Places the car pin. {@code headingDeg} is degrees clockwise from north, or null. */
     void setCar(double lat, double lng, Double headingDeg);
 
+    default void setCar(double lat, double lng, Double headingDeg, float opacity) {
+        setCar(lat, lng, headingDeg);
+    }
+
     /** Places the phone's own position as a separate, quieter dot. */
     void setUserLocation(double lat, double lng);
 

@@ -58,6 +58,26 @@ public class TimelapseFollowPacingTest {
     }
 
     @Test
+    public void followUsesTravelTimeAndPullsBackForTheFullRoute() {
+        RoutedJourney trip = singleTripJourney(-6.2, 106.8, -6.2, 106.86, 10333L);
+        View dialog = inflateExportDialog();
+        TimelapseActivity.bindExportDialog(dialog, trip, FollowCamera.Mode.FOLLOW, false);
+        EditText input = dialog.findViewById(R.id.etExportDurationSeconds);
+        assertEquals("15", input.getText().toString());
+        assertTrue(dialog.findViewById(R.id.btnPreset15s).isSelected());
+        FollowCamera.PlanResult result = FollowCamera.planExport(trip, FRAMES_15S, FPS,
+                FollowCamera.OVERRIDE_CONFIG.withCalmerFollow(true), chrome);
+        assertTrue(result.isSuccess());
+        assertEquals(13.474840071745337, result.plan.frameViewports[0].zoom, 1e-6);
+        assertTrue(result.plan.frameViewports[FRAMES_15S - 1].zoom < result.plan.frameViewports[0].zoom);
+        View longer = inflateExportDialog();
+        TimelapseActivity.bindExportDialog(longer,
+                singleTripJourney(-6.2, 106.8, -6.2, 106.86, 10401L), FollowCamera.Mode.FOLLOW, false);
+        EditText longerInput = longer.findViewById(R.id.etExportDurationSeconds);
+        assertEquals("30", longerInput.getText().toString());
+    }
+
+    @Test
     public void recommendationBoundariesMatchTarget40xRoundedUpTo15s() {
         TimelapseActivity.ExportDurationRecommendation zero =
                 TimelapseActivity.recommendExportDuration(0L);
@@ -148,7 +168,7 @@ public class TimelapseFollowPacingTest {
         TimelapseActivity.bindExportDialog(
                 content5635,
                 singleTripJourney(-6.20d, 106.80d, -6.10d, 106.90d, 3381L),
-                FollowCamera.Mode.FOLLOW,
+                FollowCamera.Mode.OVERVIEW,
                 false);
 
         ViewGroup presetRow = content5635.findViewById(R.id.rowExportPresets);
@@ -188,7 +208,7 @@ public class TimelapseFollowPacingTest {
         TimelapseActivity.bindExportDialog(
                 content25m,
                 singleTripJourney(-6.20d, 106.80d, -6.10d, 106.90d, 1500L),
-                FollowCamera.Mode.FOLLOW,
+                FollowCamera.Mode.OVERVIEW,
                 false);
         EditText input25m = content25m.findViewById(R.id.etExportDurationSeconds);
         ViewGroup presetRow25m = content25m.findViewById(R.id.rowExportPresets);
@@ -217,8 +237,8 @@ public class TimelapseFollowPacingTest {
         assertSame(card, label.getParent());
         assertSame(seconds.getParent(), detail.getParent());
         assertSame(card, ((View) seconds.getParent()).getParent());
-        assertEquals("90 sec", seconds.getText().toString());
-        assertEquals("about 38× speed\nfor a 56-minute drive", detail.getText().toString());
+        assertEquals("15 sec", seconds.getText().toString());
+        assertEquals("about 260× speed\nfor a 56-minute drive", detail.getText().toString());
         assertTrue(seconds.getTextSize() > label.getTextSize());
         assertTrue(seconds.getTextSize() > detail.getTextSize());
         assertEquals(Gravity.END, detail.getGravity() & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK);
@@ -236,14 +256,10 @@ public class TimelapseFollowPacingTest {
         assertBefore(content, card, durationLabel);
         assertBefore(content, durationLabel, inputPanel);
         View presets = content.findViewById(R.id.rowExportPresets);
-        View calmerDivider = view(content, "dividerExportCalmerFollow");
-        View calmer = content.findViewById(R.id.rowExportCalmerFollow);
         View brandingDivider = view(content, "dividerExportBranding");
         View branding = view(content, "rowExportBranding");
         assertBefore(content, inputPanel, presets);
-        assertBefore(content, presets, calmerDivider);
-        assertBefore(content, calmerDivider, calmer);
-        assertBefore(content, calmer, brandingDivider);
+        assertBefore(content, presets, brandingDivider);
         assertBefore(content, brandingDivider, branding);
     }
 
@@ -251,7 +267,7 @@ public class TimelapseFollowPacingTest {
     public void longRangeShowsMaxAndAmberWarningInsteadOfRecommendation() {
         View content = inflateExportDialog();
         TimelapseActivity.bindExportDialog(content,
-                singleTripJourney(0d, 106.8d, 0d, 107.052d, 90_000L),
+                singleTripJourney(0d, 106.8d, 0d, 107.052d, 100_000L),
                 FollowCamera.Mode.FOLLOW, true);
         TextView summary = view(content, "tvExportRouteSummary");
         TextView label = view(content, "tvExportRecommendationLabel");
@@ -259,7 +275,7 @@ public class TimelapseFollowPacingTest {
         TextView detail = view(content, "tvExportRecommendationDetail");
         TextView warning = view(content, "tvExportRecommendationWarning");
         EditText input = content.findViewById(R.id.etExportDurationSeconds);
-        assertEquals("Follow car · 28 km · 25 h", summary.getText().toString());
+        assertEquals("Follow car · 28 km · 27 h 47 min", summary.getText().toString());
         assertEquals(View.GONE, label.getVisibility());
         assertEquals(View.GONE, detail.getVisibility());
         assertEquals("120 sec max", seconds.getText().toString());
@@ -274,23 +290,27 @@ public class TimelapseFollowPacingTest {
     }
 
     @Test
-    public void calmerFollowSwitchVisibleAndCheckedOnlyInFollowMode() {
+    public void calmerFollowToggleAbsentAndBrandingWorksInFollowAndOverview() {
+        String pkg = themedContext.getPackageName();
+        assertEquals(0, themedContext.getResources().getIdentifier(
+                "dividerExportCalmerFollow", "id", pkg));
+        assertEquals(0, themedContext.getResources().getIdentifier(
+                "rowExportCalmerFollow", "id", pkg));
+        assertEquals(0, themedContext.getResources().getIdentifier(
+                "switchExportCalmerFollow", "id", pkg));
+
         View followContent = inflateExportDialog();
         TimelapseActivity.bindExportDialog(
                 followContent,
                 singleTripJourney(-6.20d, 106.80d, -6.19d, 106.81d, 600L),
                 FollowCamera.Mode.FOLLOW,
                 false);
-        View followRow = followContent.findViewById(R.id.rowExportCalmerFollow);
-        SwitchCompat followSwitch = followContent.findViewById(R.id.switchExportCalmerFollow);
-        assertNotNull(followRow);
-        assertNotNull(followSwitch);
-        assertEquals(View.VISIBLE, followRow.getVisibility());
-        assertTrue(followSwitch.isChecked());
-        followSwitch.performClick();
-        assertFalse(followSwitch.isChecked());
+        assertEquals(View.VISIBLE, view(followContent, "dividerExportBranding").getVisibility());
         SwitchCompat followBranding = followContent.findViewById(R.id.switchExportBranding);
+        assertNotNull(followBranding);
         assertFalse(followBranding.isChecked());
+        followBranding.performClick();
+        assertTrue(followBranding.isChecked());
 
         View overviewContent = inflateExportDialog();
         TimelapseActivity.bindExportDialog(
@@ -298,15 +318,12 @@ public class TimelapseFollowPacingTest {
                 singleTripJourney(-6.20d, 106.80d, -6.19d, 106.81d, 600L),
                 FollowCamera.Mode.OVERVIEW,
                 true);
-        View overviewRow = overviewContent.findViewById(R.id.rowExportCalmerFollow);
-        assertNotNull(overviewRow);
-        assertEquals(View.GONE, overviewRow.getVisibility());
-        assertEquals(View.GONE, view(overviewContent, "dividerExportCalmerFollow").getVisibility());
         assertEquals(View.VISIBLE, view(overviewContent, "dividerExportBranding").getVisibility());
-        SwitchCompat overviewCalmer = overviewContent.findViewById(R.id.switchExportCalmerFollow);
         SwitchCompat overviewBranding = overviewContent.findViewById(R.id.switchExportBranding);
-        assertFalse(overviewCalmer.isChecked());
+        assertNotNull(overviewBranding);
         assertTrue(overviewBranding.isChecked());
+        overviewBranding.performClick();
+        assertFalse(overviewBranding.isChecked());
         TextView summary = view(overviewContent, "tvExportRouteSummary");
         assertEquals("Overview · 2 km · 10 min", summary.getText().toString());
         EditText input = overviewContent.findViewById(R.id.etExportDurationSeconds);
@@ -315,14 +332,14 @@ public class TimelapseFollowPacingTest {
 
     @Test
     public void calmerFollowUsesMotionLimitedZoomAndPreservesSilentOverride() {
-        assertEquals(FollowCamera.FOLLOW_ZOOM - 1.0d, FollowCamera.CALMER_FOLLOW_ZOOM, 1e-9d);
+        assertEquals(FollowCamera.FOLLOW_ZOOM, FollowCamera.CALMER_FOLLOW_ZOOM, 1e-9d);
         assertSame(FollowCamera.DEFAULT_CONFIG, FollowCamera.DEFAULT_CONFIG.withCalmerFollow(false));
         assertSame(FollowCamera.OVERRIDE_CONFIG, FollowCamera.OVERRIDE_CONFIG.withCalmerFollow(false));
 
         FollowCamera.Viewport calmerEq = FollowCamera.resolveExportViewport(0d, 106.8d, true);
         double calmerSpanMeters = LocationMath.distanceMeters(
                 calmerEq.targetLat, calmerEq.bounds[1], calmerEq.targetLat, calmerEq.bounds[3]);
-        assertEquals(6600d, calmerSpanMeters, 10d);
+        assertEquals(3300d, calmerSpanMeters, 10d);
         assertEquals(FollowCamera.CALMER_FOLLOW_ZOOM, calmerEq.zoom, 1e-9d);
         assertEquals(0.5d, calmerEq.anchorX, 1e-9d);
         assertEquals(0.43d, calmerEq.anchorY, 1e-9d);
@@ -342,12 +359,18 @@ public class TimelapseFollowPacingTest {
         FollowCamera.Plan plan = planResult.plan;
         assertTrue(plan.config.calmerFollow);
         int animationFrames = TimelapseExporter.animationFrames(FRAMES_15S, FPS);
+        double compression = shortRoute.activeDurationSeconds() / (animationFrames / (double) FPS);
+        double ramp = Math.log10(compression / 10d) / 3d;
+        double expectedScale = 1d + 2d * ramp;
+        double expectedZoom = FollowCamera.CALMER_FOLLOW_ZOOM - Math.log(expectedScale) / Math.log(2d);
+        assertEquals(expectedScale, plan.profile.scale, 1e-9d);
+        assertEquals(1d + 7d * ramp, plan.profile.comfortScale, 1e-9d);
         for (int f = 0; f < animationFrames; f++) {
-            assertEquals(FollowCamera.CALMER_FOLLOW_ZOOM, plan.frameViewports[f].zoom, 1e-9d);
+            assertEquals(expectedZoom, plan.frameViewports[f].zoom, 1e-9d);
         }
-        assertTrue(plan.frameViewports[FRAMES_15S - 1].zoom <= FollowCamera.CALMER_FOLLOW_ZOOM + 1e-9d);
+        assertTrue(plan.frameViewports[FRAMES_15S - 1].zoom <= expectedZoom + 1e-9d);
 
-        // Captured patch validation accepts 6.6 km bounds and rejects 3.3 km bounds.
+        // Captured patch validation accepts adaptive bounds and rejects standard Follow bounds.
         FollowCamera.PatchSpec spec = plan.patches.get(0);
         Bitmap validBmp = Bitmap.createBitmap(spec.pixelWidth, spec.pixelHeight, Bitmap.Config.ARGB_8888);
         assertNull(FollowCamera.validateCapturedPatch(
@@ -381,8 +404,8 @@ public class TimelapseFollowPacingTest {
         assertTrue(resolution.result.plan.config.calmerFollow);
         assertEquals(FollowCamera.OVERRIDE_MAX_PATCH_COUNT,
                 resolution.result.plan.config.maxPatchCount);
-        assertEquals(1d, resolution.result.plan.profile.scale, 1e-9d);
-        assertEquals(FollowCamera.CALMER_FOLLOW_ZOOM,
+        assertEquals(1.5d, resolution.result.plan.profile.scale, 1e-9d);
+        assertEquals(FollowCamera.CALMER_FOLLOW_ZOOM - Math.log(1.5d) / Math.log(2d),
                 resolution.result.plan.profile.zoom, 1e-9d);
         assertEquals(resolution.result.plan.profile.zoom,
                 resolution.result.plan.frameViewports[0].zoom, 1e-9d);

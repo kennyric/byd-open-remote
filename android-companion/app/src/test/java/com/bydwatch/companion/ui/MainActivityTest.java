@@ -856,38 +856,111 @@ public class MainActivityTest {
         View cardLocation = activity.findViewById(R.id.cardLocation);
         TextView tvLocation = activity.findViewById(R.id.tvCarLocation);
         TextView tvHint = activity.findViewById(R.id.tvCarLocationHint);
-        Button btnRefreshLoc = activity.findViewById(R.id.btnRefreshLocation);
+        Button btnRefresh = activity.findViewById(R.id.btnRefresh);
 
-        // Falls back gracefully to coordinates when offline/geocoder unavailable
-        fakeGateway.currentLocation = new com.bydwatch.companion.data.BydGateway.VehicleLocation(
-                -6.20880, 106.84560, 1700000123L);
-        btnRefreshLoc.performClick();
-        awaitAsyncWork();
-        VehicleLocationHelper.awaitExecutorForTesting();
-        ShadowLooper.idleMainLooper();
+        try {
+            VehicleLocationHelper.clearCacheForTesting();
 
-        assertEquals("-6.20880, 106.84560", tvLocation.getText().toString());
-        assertEquals(activity.getString(R.string.label_location_tap_nav), tvHint.getText().toString());
+            // Falls back gracefully to coordinates when offline/geocoder unavailable
+            fakeGateway.currentStatus = fakeGateway.currentStatus.toBuilder()
+                    .location(-6.20880, 106.84560, 1700000123L)
+                    .build();
+            btnRefresh.performClick();
+            awaitAsyncWork();
+            VehicleLocationHelper.awaitExecutorForTesting();
+            ShadowLooper.idleMainLooper();
 
-        // Replaces coordinates with resolved street name once reverse-geocoded
-        VehicleLocationHelper.setTestStreetLookupForTesting((ctx, lat, lng) -> "Jl. Jenderal Sudirman, Menteng");
-        fakeGateway.currentLocation = new com.bydwatch.companion.data.BydGateway.VehicleLocation(
-                -6.19500, 106.82300, 1700000200L);
-        btnRefreshLoc.performClick();
-        awaitAsyncWork();
-        VehicleLocationHelper.awaitExecutorForTesting();
-        ShadowLooper.idleMainLooper();
+            assertEquals("-6.20880, 106.84560", tvLocation.getText().toString());
+            assertEquals(activity.getString(R.string.label_location_tap_nav), tvHint.getText().toString());
 
-        assertEquals("Jl. Jenderal Sudirman, Menteng", tvLocation.getText().toString());
+            // Replaces coordinates with resolved street name once reverse-geocoded
+            VehicleLocationHelper.setTestStreetLookupForTesting((ctx, lat, lng) -> "Jl. Jenderal Sudirman, Menteng");
+            fakeGateway.currentStatus = fakeGateway.currentStatus.toBuilder()
+                    .location(-6.19500, 106.82300, 1700000200L)
+                    .build();
+            btnRefresh.performClick();
+            awaitAsyncWork();
+            VehicleLocationHelper.awaitExecutorForTesting();
+            ShadowLooper.idleMainLooper();
+
+            assertEquals("Jl. Jenderal Sudirman, Menteng", tvLocation.getText().toString());
+
+            cardLocation.performClick();
+            ShadowLooper.idleMainLooper();
+
+            Intent launched = Shadows.shadowOf(activity).getNextStartedActivity();
+            assertNotNull("Tapping the location card opens the in-app map", launched);
+            assertEquals(LocationMapActivity.class.getName(), launched.getComponent().getClassName());
+            assertEquals(-6.19500, launched.getDoubleExtra(LocationMapActivity.EXTRA_LAT, 0), 1e-5);
+            assertEquals(106.82300, launched.getDoubleExtra(LocationMapActivity.EXTRA_LNG, 0), 1e-5);
+        } finally {
+            VehicleLocationHelper.clearCacheForTesting();
+        }
+    }
+
+    @Test
+    public void tappingLocationCardWithoutCachedGpsOpensMapWithoutFetchingOrSyncing() {
+        View cardLocation = activity.findViewById(R.id.cardLocation);
+        assertTrue(repository.getCachedStatus() == null || !repository.getCachedStatus().hasLocation());
+
+        int gpsCallsBefore = fakeGateway.fetchGpsCalls.get();
+        int realtimeCallsBefore = fakeGateway.fetchRealtimeCalls.get();
 
         cardLocation.performClick();
-        ShadowLooper.idleMainLooper();
+        awaitAsyncWork();
+
+        assertEquals(gpsCallsBefore, fakeGateway.fetchGpsCalls.get());
+        assertEquals(realtimeCallsBefore, fakeGateway.fetchRealtimeCalls.get());
 
         Intent launched = Shadows.shadowOf(activity).getNextStartedActivity();
-        assertNotNull("Tapping the location card opens the in-app map", launched);
+        assertNotNull("Tapping the location card without cached GPS opens the in-app map", launched);
         assertEquals(LocationMapActivity.class.getName(), launched.getComponent().getClassName());
-        assertEquals(-6.19500, launched.getDoubleExtra(LocationMapActivity.EXTRA_LAT, 0), 1e-5);
-        assertEquals(106.82300, launched.getDoubleExtra(LocationMapActivity.EXTRA_LNG, 0), 1e-5);
+        assertFalse(VehicleStatus.isValidCoordinates(
+                launched.getDoubleExtra(LocationMapActivity.EXTRA_LAT, Double.NaN),
+                launched.getDoubleExtra(LocationMapActivity.EXTRA_LNG, Double.NaN)));
+    }
+
+    @Test
+    public void tappingGpsShortcutWithoutCachedGpsOpensMapWithoutFetchingOrSyncing() {
+        Button btnGps = activity.findViewById(R.id.btnRefreshLocation);
+        assertEquals("GPS", btnGps.getText().toString());
+        assertTrue(repository.getCachedStatus() == null || !repository.getCachedStatus().hasLocation());
+
+        int gpsCallsBefore = fakeGateway.fetchGpsCalls.get();
+        int realtimeCallsBefore = fakeGateway.fetchRealtimeCalls.get();
+
+        btnGps.performClick();
+        awaitAsyncWork();
+
+        assertEquals(gpsCallsBefore, fakeGateway.fetchGpsCalls.get());
+        assertEquals(realtimeCallsBefore, fakeGateway.fetchRealtimeCalls.get());
+
+        Intent launched = Shadows.shadowOf(activity).getNextStartedActivity();
+        assertNotNull("Tapping the GPS shortcut without cached GPS opens the in-app map", launched);
+        assertEquals(LocationMapActivity.class.getName(), launched.getComponent().getClassName());
+        assertFalse(VehicleStatus.isValidCoordinates(
+                launched.getDoubleExtra(LocationMapActivity.EXTRA_LAT, Double.NaN),
+                launched.getDoubleExtra(LocationMapActivity.EXTRA_LNG, Double.NaN)));
+    }
+
+    @Test
+    public void longPressingLocationCardDoesNotFetchGps() throws Exception {
+        View cardLocation = activity.findViewById(R.id.cardLocation);
+        assertNotNull(cardLocation);
+
+        int gpsCallsBefore = fakeGateway.fetchGpsCalls.get();
+
+        cardLocation.performLongClick();
+        awaitAsyncWork();
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if ("byd-gps-probe".equals(thread.getName())) {
+                thread.join(5000);
+            }
+        }
+        awaitAsyncWork();
+
+        assertEquals("Long-pressing the location card must not trigger a GPS fetch",
+                gpsCallsBefore, fakeGateway.fetchGpsCalls.get());
     }
 
     @Test

@@ -71,9 +71,10 @@ public final class FollowCamera {
                     / (TILE_SIZE_PX * HORIZONTAL_SPAN_METERS)) / Math.log(2d);
     static final double WORLD_SIZE_PX = TILE_SIZE_PX * Math.pow(2d, FOLLOW_ZOOM);
 
-    /** Calmer Follow uses one zoom level wider (6.6 km equatorial horizontal span). */
-    static final double CALMER_HORIZONTAL_SPAN_METERS = HORIZONTAL_SPAN_METERS * 2d;
-    static final double CALMER_FOLLOW_ZOOM = FOLLOW_ZOOM - 1.0d;
+    // Keep motion sensitivity independent of the closer 3.3–4.95 km framing.
+    private static final double MOTION_REFERENCE_METERS = HORIZONTAL_SPAN_METERS * 2d;
+    static final double CALMER_HORIZONTAL_SPAN_METERS = HORIZONTAL_SPAN_METERS;
+    static final double CALMER_FOLLOW_ZOOM = FOLLOW_ZOOM;
     static final double CALMER_WORLD_SIZE_PX = TILE_SIZE_PX * Math.pow(2d, CALMER_FOLLOW_ZOOM);
 
     static double followZoom(boolean calmerFollow) {
@@ -358,6 +359,7 @@ public final class FollowCamera {
     static final class Viewport {
         final double carLat;
         final double carLng;
+        float markerOpacity = 1f;
         final double targetLat;
         final double targetLng;
         final double zoom;
@@ -393,6 +395,52 @@ public final class FollowCamera {
             this.worldBottom = worldBottom;
             this.bounds = bounds;
         }
+    }
+
+    // Ease only the missing displacement. Keep the real travel on either side and
+    // never feed the interpolated camera target into the trail or distance counters.
+    static final class GapPan {
+        final double lat, lng;
+        final float opacity;
+
+        GapPan(double lat, double lng, float opacity) {
+            this.lat = lat;
+            this.lng = lng;
+            this.opacity = opacity;
+        }
+    }
+
+    @Nullable
+    static GapPan gapPan(RoutedJourney journey, double progress, double travelSeconds,
+                         double lat, double lng) {
+        List<RoutedJourney.TripCut> cuts = journey.tripCuts();
+        if (cuts.isEmpty() || travelSeconds <= 0d) return null;
+        int lo = 0, hi = cuts.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (cuts.get(mid).progress < progress) lo = mid + 1;
+            else hi = mid;
+        }
+        int index = lo;
+        if (lo > 0 && (lo == cuts.size() || progress - cuts.get(lo - 1).progress
+                < cuts.get(lo).progress - progress)) index--;
+        RoutedJourney.TripCut cut = cuts.get(index);
+        double delta = progress - cut.progress;
+        if (Math.abs(delta) * travelSeconds >= .4d) return null;
+        // Reserve at most half of either neighboring drive so adjacent pans cannot overlap.
+        double start = index == 0 ? 0d : cuts.get(index - 1).progress;
+        double end = index + 1 == cuts.size() ? 1d : cuts.get(index + 1).progress;
+        double radius = Math.min(Math.min(cut.progress - start, end - cut.progress) * .5d,
+                Math.min(.4d, .12d + cut.meters / 15000d) / travelSeconds);
+        if (Math.abs(delta) >= radius) return null;
+        double fraction = .5d + .5d * delta / radius;
+        double eased = fraction * fraction * (3d - 2d * fraction);
+        // timestampAtPlaybackProgress assigns the exact cut to the departing trip.
+        double offset = delta > 0d ? eased - 1d : eased;
+        double dy = mercY(cut.arrival.lat) - mercY(cut.departure.lat);
+        double dx = unwrapLng(cut.arrival.lng, cut.departure.lng) - cut.departure.lng;
+        float opacity = (float) Math.max(0d, 1d - 4d * Math.min(eased, 1d - eased));
+        return new GapPan(invMercY(mercY(lat) + offset * dy), normalizeLng(lng + offset * dx), opacity);
     }
 
     static Viewport resolveExportViewport(double carLat, double carLng) {
@@ -988,13 +1036,17 @@ public final class FollowCamera {
         static MotionProfile calmer(long activeSeconds, int animationFrames, int fps,
                                     double p90WithinTripMeters) {
             double compression = activeSeconds / (animationFrames / (double) fps);
-            double timeScale = Math.sqrt(Math.max(1d, compression / 40d));
-            double distanceScale = Math.max(1d, p90WithinTripMeters / 20d);
-            double comfortScale = Math.min(8d, Math.max(timeScale, distanceScale));
+            double speedRamp = compression <= 10d
+                    ? 0d
+                    : Math.max(0d, Math.min(1d, (Math.log10(compression) - 1d) / 3d));
+            double speedComfort = 1d + 7d * speedRamp;
+            double routeComfort = Math.max(1d, p90WithinTripMeters / 20d);
+            double comfortScale = Math.min(8d, Math.max(speedComfort, routeComfort));
             double originAlpha = Math.max(0.08d, Math.min(0.22d, 0.22d / Math.sqrt(comfortScale)));
+            double speedZoomFloor = 1d + 2d * speedRamp;
             double rawZoomScale = p90WithinTripMeters * TimelapseExporter.WIDTH * originAlpha
-                    / (CALMER_HORIZONTAL_SPAN_METERS * 8d);
-            double zoomScale = Math.max(1d, Math.min(8d, rawZoomScale));
+                    / (MOTION_REFERENCE_METERS * 8d);
+            double zoomScale = Math.max(1d, Math.min(1.5d, Math.max(rawZoomScale, speedZoomFloor)));
             return new MotionProfile(true, comfortScale, zoomScale, originAlpha);
         }
     }
@@ -1352,9 +1404,13 @@ public final class FollowCamera {
             }
             // Keep the actual previous origin across trip boundaries as well as within a trip.
             Viewport previous = cfg.calmerFollow && f > 0 ? viewports[f - 1] : null;
-            Viewport vp = resolveExportViewport(pos[0], pos[1], refLng,
+            GapPan pan = gapPan(journey, TimelapseExporter.travelProgress(f, totalFrames, fps),
+                    (animationFrames - 1d) / fps, pos[0], pos[1]);
+            Viewport vp = resolveExportViewport(pan == null ? pos[0] : pan.lat,
+                    pan == null ? pos[1] : pan.lng, refLng,
                     profile.zoom, activeWorldSizePx, previous, profile.originAlpha);
             // Advance refLng smoothly so multi-segment trips unwrap continuously without jumping.
+            if (pan != null) vp.markerOpacity = pan.opacity;
             refLng = vp.carLng;
 
             if (vp.bounds[2] > MAX_LATITUDE || vp.bounds[0] < MIN_LATITUDE) {

@@ -553,7 +553,21 @@ public class FollowCameraTest {
         assertTrue("expected spatial reuse plan, got " + result.failureReason, result.isSuccess());
         FollowCamera.Plan plan = result.plan;
         assertFalse("expected multi-patch plan for ~18 km span", plan.singleAtlas);
-        assertEquals("6 visits across 2 clusters must reuse into 2 patches", 2, plan.patches.size());
+        // The camera now shows the corridor between clusters. Reversing direction
+        // must reuse the same coverage rather than recapturing each crossing.
+        assertTrue("cover both clusters and the pan corridor", plan.patches.size() > 2);
+        int framesPerVisit = TimelapseExporter.animationFrames(FRAMES_15S, FPS) / 6;
+        java.util.Set<Integer> firstRoundTrip = new java.util.HashSet<>();
+        for (int f = 0; f < 3 * framesPerVisit; f++) {
+            firstRoundTrip.add(plan.framePatchIndex[f]);
+        }
+        assertEquals("later crossings must reuse the first round trip's patches",
+                firstRoundTrip.size(), plan.patches.size());
+        for (int visit = 2; visit < 6; visit++) {
+            int middle = visit * framesPerVisit + framesPerVisit / 2;
+            assertEquals("reuse each cluster at the middle of each visit",
+                    plan.framePatchIndex[middle - 2 * framesPerVisit], plan.framePatchIndex[middle]);
+        }
         assertTrue(plan.totalEstimatedBytes <= FollowCamera.MAX_TOTAL_BITMAP_BYTES);
 
         for (FollowCamera.PatchSpec spec : plan.patches) {
@@ -1233,6 +1247,38 @@ public class FollowCameraTest {
                 FollowCamera.captureTimeoutMs(FollowCamera.DEFAULT_CONFIG));
         assertTrue(FollowCamera.captureTimeoutMs(FollowCamera.OVERRIDE_CONFIG)
                 > FollowCamera.MAX_CAPTURE_TIMEOUT_MS);
+    }
+
+    @Test
+    public void calmerFollowCurveMatchesLogarithmicRampAndSpeedFloorAtZeroP90() {
+        long[] compressions = {1L, 10L, 100L, 1000L, 10000L};
+        double[] expectedComfort = {1d, 1d, 3.333333d, 5.666667d, 8d};
+        double[] expectedScale = {1d, 1d, 1.5d, 1.5d, 1.5d};
+        double[] expectedSpan = {3300d, 3300d, 4950d, 4950d, 4950d};
+        double[] expectedOrigin = {0.22d, 0.22d, 0.120499d, 0.092418d, 0.08d};
+        double[] expectedHeading = {0.25d, 0.25d, 0.136931d, 0.105021d, 0.088388d};
+        double[] expectedMaxStep = {5d, 5d, 2.738613d, 2.100420d, 1.767767d};
+
+        for (int i = 0; i < compressions.length; i++) {
+            long c = compressions[i];
+            FollowCamera.MotionProfile profile =
+                    FollowCamera.MotionProfile.calmer(c * 10L, 300, 30, 0d);
+            assertEquals("comfort at c=" + c, expectedComfort[i], profile.comfortScale, 1e-6d);
+            assertEquals("scale at c=" + c, expectedScale[i], profile.scale, 1e-6d);
+            assertEquals("span at c=" + c, expectedSpan[i], profile.spanMeters, 1e-3d);
+            assertEquals("origin at c=" + c, expectedOrigin[i], profile.originAlpha, 1e-6d);
+            assertEquals("heading at c=" + c, expectedHeading[i], profile.headingAlpha, 1e-6d);
+            assertEquals("maxStep at c=" + c, expectedMaxStep[i], profile.headingMaxStepDeg, 1e-6d);
+        }
+    }
+
+    @Test
+    public void calmerFollowSyntheticHighP90UsesExpectedSpanAndComfort() {
+        FollowCamera.MotionProfile profile =
+                FollowCamera.MotionProfile.calmer(26154L, 300, 30, 3000d);
+        assertEquals(8d, profile.comfortScale, 1e-6d);
+        assertEquals(1.5d, profile.scale, 1e-6d);
+        assertEquals(4950d, profile.spanMeters, 1e-3d);
     }
 
     private static RoutedJourney singleTripJourney(double lat0, double lng0,

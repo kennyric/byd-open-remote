@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -61,14 +62,17 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -82,12 +86,12 @@ import java.util.function.IntConsumer;
  */
 public class TimelapseActivity extends AppCompatActivity {
 
-    private static final long LOOKBACK_SECONDS = 7L * 24L * 3600L;
+    private static final long LOOKBACK_SECONDS = 3L * 3600L;
     private static final int REQ_SAVE_VIDEO = 42;
     /** An export snapshot that has not landed by now is abandoned for the live-view fallback. */
     private static final long EXPORT_SNAPSHOT_TIMEOUT_MS = 10000L;
 
-    /** Optional window from the journey list; absent means "the last seven days". */
+    /** Optional window from the journey list; absent means "the last three hours". */
     public static final String EXTRA_SINCE_TS = "extra_since_ts";
     public static final String EXTRA_UNTIL_TS = "extra_until_ts";
     /** Optional car to play; absent means "the active vehicle". */
@@ -170,6 +174,8 @@ public class TimelapseActivity extends AppCompatActivity {
     static final int DEFAULT_EXPORT_DURATION_INDEX = 0;
 
     static final int RECOMMENDED_TARGET_SPEED_X = 40;
+    // A 10,333-second drive played comfortably in 13 seconds of Follow travel.
+    private static final int FOLLOW_TARGET_SPEED_X = 800;
     static final int RECOMMENDED_STEP_SECONDS = 15;
     static final int RECOMMENDED_MIN_SECONDS = 15;
 
@@ -197,18 +203,26 @@ public class TimelapseActivity extends AppCompatActivity {
     }
 
     static ExportDurationRecommendation recommendExportDuration(long activeDurationSeconds) {
+        return recommendExportDuration(activeDurationSeconds, false);
+    }
+
+    private static ExportDurationRecommendation recommendExportDuration(long activeDurationSeconds,
+                                                                       boolean follow) {
         long safeActive = Math.max(0L, activeDurationSeconds);
-        long bucketSeconds = (long) RECOMMENDED_TARGET_SPEED_X * RECOMMENDED_STEP_SECONDS;
+        int speed = follow ? FOLLOW_TARGET_SPEED_X : RECOMMENDED_TARGET_SPEED_X;
+        int hold = follow ? Math.round(TimelapseExporter.HOLD_SECONDS) : 0;
+        long bucketSeconds = (long) speed * RECOMMENDED_STEP_SECONDS;
         long uncapped = safeActive <= 0L
                 ? RECOMMENDED_MIN_SECONDS
-                : ((safeActive + bucketSeconds - 1L) / bucketSeconds) * RECOMMENDED_STEP_SECONDS;
+                : (1L + (safeActive - 1L + (long) hold * speed) / bucketSeconds)
+                        * RECOMMENDED_STEP_SECONDS;
         int recommended = (int) Math.max(
                 RECOMMENDED_MIN_SECONDS,
                 Math.min(ConfigStore.MAX_TIMELAPSE_EXPORT_SECONDS, uncapped));
         boolean tooLong = uncapped > ConfigStore.MAX_TIMELAPSE_EXPORT_SECONDS;
         int speedX = safeActive <= 0L
                 ? 0
-                : (int) Math.round(safeActive / (double) recommended);
+                : (int) Math.round(safeActive / (double) (recommended - hold));
         return new ExportDurationRecommendation(safeActive, uncapped, recommended, speedX, tooLong);
     }
 
@@ -284,12 +298,11 @@ public class TimelapseActivity extends AppCompatActivity {
         TextView summary = content.findViewById(R.id.tvExportRouteSummary);
         ViewGroup presetRow = content.findViewById(R.id.rowExportPresets);
         EditText durationInput = content.findViewById(R.id.etExportDurationSeconds);
-        View calmerRow = content.findViewById(R.id.rowExportCalmerFollow);
-        SwitchCompat calmerSwitch = content.findViewById(R.id.switchExportCalmerFollow);
         SwitchCompat brandingSwitch = content.findViewById(R.id.switchExportBranding);
 
-        ExportDurationRecommendation rec = recommendExportDuration(journey);
         boolean isFollow = mode == FollowCamera.Mode.FOLLOW;
+        ExportDurationRecommendation rec = recommendExportDuration(
+                journey == null ? 0L : journey.activeDurationSeconds(), isFollow);
         String driveDuration = formatExportDriveDuration(context, rec.activeDurationSeconds);
         long kilometers = journey == null ? 0L : Math.round(journey.distanceMeters() / 1000d);
         summary.setText(context.getString(R.string.timelapse_export_route_summary,
@@ -335,14 +348,6 @@ public class TimelapseActivity extends AppCompatActivity {
             }
         }
 
-        content.findViewById(R.id.dividerExportCalmerFollow)
-                .setVisibility(isFollow ? View.VISIBLE : View.GONE);
-        if (calmerRow != null) {
-            calmerRow.setVisibility(isFollow ? View.VISIBLE : View.GONE);
-        }
-        if (calmerSwitch != null) {
-            calmerSwitch.setChecked(isFollow);
-        }
         if (brandingSwitch != null) {
             brandingSwitch.setChecked(showBranding);
         }
@@ -397,6 +402,8 @@ public class TimelapseActivity extends AppCompatActivity {
     private long untilTs;
     private String vin;
     private final AtomicInteger loadGeneration = new AtomicInteger();
+    private volatile JourneyDiagnostics.Session diagnosticsSession = new JourneyDiagnostics.Session();
+    private long exportStartedElapsedMs = -1L;
 
     private RouteResolver routeResolver;
 
@@ -547,12 +554,20 @@ public class TimelapseActivity extends AppCompatActivity {
         final long since = sinceTs;
         final long until = untilTs;
         final int generation = loadGeneration.incrementAndGet();
+        final JourneyDiagnostics.Session session = new JourneyDiagnostics.Session();
+        diagnosticsSession = session;
         new Thread(() -> {
+            long loadStartedNs = BuildConfig.DEBUG && generation == loadGeneration.get()
+                    ? System.nanoTime() : 0L;
             List<Ping> pings = store != null
                     ? store.pingsFor(vehicle, since, until)
                     : new ArrayList<>();
             JourneyTimeline built = JourneyTimeline.fromPings(
                     pings, since, until, JourneyTimeline.DEFAULT_GAP_SECONDS);
+            if (BuildConfig.DEBUG && generation == loadGeneration.get()) {
+                session.recordLoadMetrics((System.nanoTime() - loadStartedNs) / 1_000_000L,
+                        pings.size(), built.size(), built.legCount());
+            }
             runOnUiThread(() -> {
                 if (generation != loadGeneration.get() || isFinishing() || isDestroyed()) return;
                 bindTimeline(built, generation);
@@ -564,6 +579,12 @@ public class TimelapseActivity extends AppCompatActivity {
     private void reloadRange(long since, long until) {
         sinceTs = since;
         untilTs = until;
+        resetPreviewForLoad();
+        loadPings();
+    }
+
+    private void resetPreviewForLoad() {
+        diagnosticsSession = new JourneyDiagnostics.Session();
         previewController.resetForReload();
         lastSeekProgress = -1;
         lastClockEpochMinute = Long.MIN_VALUE;
@@ -578,7 +599,14 @@ public class TimelapseActivity extends AppCompatActivity {
         resolvingRoads = false;
         setControlsEnabled(false);
         ((TextView) findViewById(R.id.btnTimelapsePlay)).setText(R.string.timelapse_play);
-        loadPings();
+    }
+
+    private void showRange(JourneyTimeline built) {
+        SimpleDateFormat format = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
+        ((TextView) findViewById(R.id.tvTimelapseRange)).setText(getString(
+                R.string.timelapse_range_fmt,
+                format.format(new Date(built.startTs() * 1000L)),
+                format.format(new Date(built.endTs() * 1000L))));
     }
 
     private void bindTimeline(@Nullable JourneyTimeline built, int generation) {
@@ -606,11 +634,7 @@ public class TimelapseActivity extends AppCompatActivity {
             surface.fit(route);
         }
 
-        SimpleDateFormat format = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
-        ((TextView) findViewById(R.id.tvTimelapseRange)).setText(getString(
-                R.string.timelapse_range_fmt,
-                format.format(new Date(built.startTs() * 1000L)),
-                format.format(new Date(built.endTs() * 1000L))));
+        showRange(built);
         showStats(built);
 
         setControlsEnabled(true);
@@ -625,6 +649,9 @@ public class TimelapseActivity extends AppCompatActivity {
      * reported one. Runs once per screen, on a background thread; a failure leaves the straight line.
      */
     private void resolveRoads(JourneyTimeline built, int generation) {
+        final JourneyDiagnostics.Session session = diagnosticsSession;
+        long routeStartedNs = BuildConfig.DEBUG && generation == loadGeneration.get()
+                ? System.nanoTime() : 0L;
         int joinable = 0;
         for (int i = 1; i < built.size(); i++) {
             if (!built.connected(i)) continue;
@@ -636,6 +663,13 @@ public class TimelapseActivity extends AppCompatActivity {
             // Every pair is more than 30 minutes apart: there is no continuous drive to draw a road
             // through, and leaving the "resolving" label up would be a lie.
             resolvingRoads = false;
+            if (BuildConfig.DEBUG && generation == loadGeneration.get()) {
+                RoutedJourney unrouted = RoutedJourney.of(built, null);
+                int routeVertices = 0;
+                for (RoutedJourney.LegInfo leg : unrouted.legs()) routeVertices += leg.vertexCount;
+                session.recordRouteMetrics((System.nanoTime() - routeStartedNs) / 1_000_000L,
+                        joinable, routeVertices);
+            }
             setEnabled(R.id.btnTimelapseExport, !exporting);
             showStats(built);
             return;
@@ -659,6 +693,12 @@ public class TimelapseActivity extends AppCompatActivity {
                                         shown, joinableCount));
                     }));
             RoutedJourney routed = RoutedJourney.of(built, routes);
+            if (BuildConfig.DEBUG && generation == loadGeneration.get()) {
+                long routeDurationMs = (System.nanoTime() - routeStartedNs) / 1_000_000L;
+                int routeVertices = 0;
+                for (RoutedJourney.LegInfo leg : routed.legs()) routeVertices += leg.vertexCount;
+                session.recordRouteMetrics(routeDurationMs, joinableCount, routeVertices);
+            }
             runOnUiThread(() -> {
                 if (generation != loadGeneration.get() || isFinishing() || isDestroyed()) return;
                 resolvingRoads = false;
@@ -861,7 +901,12 @@ public class TimelapseActivity extends AppCompatActivity {
             public void renderPose(double lat, double lng, @Nullable Double headingDeg,
                                    boolean followMode, float progress, double endingEased,
                                    double momentSec, float travelProgress) {
-                surface.setCar(lat, lng, headingDeg);
+                RoutedJourney active = journey != null ? journey : previewJourney;
+                double travelSeconds = previewDurationSeconds
+                        * (1d - FollowCamera.previewTailFraction(previewDurationSeconds));
+                FollowCamera.GapPan pan = followMode && active != null && Double.isFinite(momentSec)
+                        ? FollowCamera.gapPan(active, travelProgress, travelSeconds, lat, lng) : null;
+                surface.setCar(lat, lng, headingDeg, pan == null ? 1f : pan.opacity);
                 if (followMode && !exporting && mapView != null
                         && mapView.getWidth() > 0 && mapView.getHeight() > 0) {
                     int[] clamped = MapLibreMapSurface.clampPadding(
@@ -869,7 +914,8 @@ public class TimelapseActivity extends AppCompatActivity {
                             mapView.getWidth(), mapView.getHeight(), Math.round(dp(64f)));
                     float density = getResources().getDisplayMetrics().density;
                     FollowCamera.Viewport startVp = FollowCamera.resolvePreviewViewport(
-                            lat, lng, mapView.getWidth(), mapView.getHeight(),
+                            pan == null ? lat : pan.lat, pan == null ? lng : pan.lng,
+                            mapView.getWidth(), mapView.getHeight(),
                             clamped[0], clamped[1], clamped[2], clamped[3],
                             density);
                     FollowCamera.Viewport vp = startVp;
@@ -885,11 +931,10 @@ public class TimelapseActivity extends AppCompatActivity {
                     }
                     surface.setFollowCamera(vp.targetLat, vp.targetLng, vp.zoom);
                     if (followTrailTipView != null) {
-                        if (endingEased > 0d || travelProgress >= 1f
+                        if (pan != null || endingEased > 0d || travelProgress >= 1f
                                 || !Double.isFinite(momentSec)) {
                             followTrailTipView.clearTip();
                         } else {
-                            RoutedJourney active = journey != null ? journey : previewJourney;
                             boolean fits = followTrailTipView.updateTip(
                                     active, momentSec, lat, lng, vp,
                                     clamped[0], clamped[1], density);
@@ -909,6 +954,11 @@ public class TimelapseActivity extends AppCompatActivity {
             @Override
             public void onMissingPose() {
                 if (followTrailTipView != null) followTrailTipView.clearTip();
+            }
+
+            @Override
+            public void onPreviewRender(long durationMs) {
+                diagnosticsSession.recordPreviewRender(durationMs);
             }
 
             @Override
@@ -1090,7 +1140,6 @@ public class TimelapseActivity extends AppCompatActivity {
 
         View content = getLayoutInflater().inflate(R.layout.dialog_timelapse_export, null);
         EditText durationInput = content.findViewById(R.id.etExportDurationSeconds);
-        SwitchCompat calmerFollowSwitch = content.findViewById(R.id.switchExportCalmerFollow);
         SwitchCompat brandingSwitch = content.findViewById(R.id.switchExportBranding);
 
         bindExportDialog(content, forVideo, cameraMode,
@@ -1114,14 +1163,12 @@ public class TimelapseActivity extends AppCompatActivity {
                 return;
             }
             boolean showBranding = brandingSwitch.isChecked();
-            boolean calmerFollow = cameraMode == FollowCamera.Mode.FOLLOW
-                    && calmerFollowSwitch != null && calmerFollowSwitch.isChecked();
             if (store != null) {
                 store.setTimelapseExportSeconds(seconds);
                 store.setTimelapseBrandingEnabled(showBranding);
             }
             dialog.dismiss();
-            startExport(seconds, showBranding, cameraMode, calmerFollow);
+            startExport(seconds, showBranding, cameraMode);
         });
     }
 
@@ -1132,15 +1179,69 @@ public class TimelapseActivity extends AppCompatActivity {
         android.view.MenuItem offsetsItem = BuildConfig.DEBUG
                 ? popup.getMenu().add(R.string.timelapse_overlay_offsets)
                 : null;
+        android.view.MenuItem diagnosticsItem = BuildConfig.DEBUG
+                ? popup.getMenu().add(R.string.timelapse_share_diagnostics)
+                : null;
         popup.setOnMenuItemClickListener(item -> {
             if (offsetsItem != null && item == offsetsItem) {
                 showOverlayOffsetsDialog();
+            } else if (diagnosticsItem != null && item == diagnosticsItem) {
+                shareJourneyDiagnostics();
             } else {
                 exportTripData();
             }
             return true;
         });
         popup.show();
+    }
+
+    private void shareJourneyDiagnostics() {
+        if (!BuildConfig.DEBUG || isFinishing() || isDestroyed()) return;
+        JourneyDiagnostics.Session session = diagnosticsSession;
+        long rangeDays = Math.max(0L, (untilTs - sinceTs) / 86400L);
+        new Thread(() -> {
+            try {
+                Map<String, Object> reportMetrics = session.snapshot();
+                String apkSha256 = JourneyDiagnostics.sha256File(new File(getApplicationInfo().sourceDir));
+                reportMetrics.put("app_version", BuildConfig.VERSION_NAME);
+                reportMetrics.put("app_version_code", BuildConfig.VERSION_CODE);
+                reportMetrics.put("app_build_type", BuildConfig.BUILD_TYPE);
+                reportMetrics.put("installed_apk_sha256", apkSha256);
+                reportMetrics.put("device_model", Build.MODEL);
+                reportMetrics.put("android_api", Build.VERSION.SDK_INT);
+                reportMetrics.put("range_days", rangeDays);
+                String contents = JourneyDiagnostics.formatReport(reportMetrics);
+                File directory = new File(getCacheDir(), "journey-diagnostics");
+                if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+                    throw new IOException("cache unavailable");
+                }
+                File report = File.createTempFile("journey-diagnostics-", ".txt", directory);
+                try (FileOutputStream output = new FileOutputStream(report)) {
+                    output.write(contents.getBytes(StandardCharsets.UTF_8));
+                }
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", report);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    try {
+                        startActivity(Intent.createChooser(send,
+                                getString(R.string.timelapse_share_diagnostics)));
+                    } catch (ActivityNotFoundException | SecurityException failure) {
+                        showDiagnosticsShareFailure();
+                    }
+                });
+            } catch (Exception failure) {
+                runOnUiThread(this::showDiagnosticsShareFailure);
+            }
+        }, "byd-journey-diagnostics").start();
+    }
+
+    private void showDiagnosticsShareFailure() {
+        if (isFinishing() || isDestroyed()) return;
+        Toast.makeText(this, R.string.timelapse_diagnostics_share_failed, Toast.LENGTH_SHORT).show();
     }
 
     /** Debug-only measuring sheet for the video overlay offsets. */
@@ -1378,20 +1479,59 @@ public class TimelapseActivity extends AppCompatActivity {
         public void onFirstFrame(Bitmap frame) {
             runOnUiThread(() -> exportThumb = frame);
         }
+
+        @Override
+        public void onFrameStart(int index) {
+            diagnosticsSession.frameStarted(index, SystemClock.elapsedRealtime());
+        }
+
+        @Override
+        public void onFrameDrainComplete() {
+            diagnosticsSession.frameDrained(SystemClock.elapsedRealtime());
+        }
+
+        @Override
+        public void onLoopEnd() {
+            diagnosticsSession.loopEnded(SystemClock.elapsedRealtime());
+        }
+
+        @Override
+        public void onFrameRendered(long durationMs) {
+            if (BuildConfig.DEBUG) diagnosticsSession.recordExportFrame(durationMs);
+        }
+
+        @Override
+        public void onFrameRendered(long durationMs, int frameIndex, float progress,
+                                    java.util.Map<String, Long> stages) {
+            if (BuildConfig.DEBUG) {
+                diagnosticsSession.recordExportFrame(durationMs, frameIndex, progress, stages);
+            }
+        }
     };
 
     private void startExport(int durationSeconds, boolean showBranding) {
-        startExport(durationSeconds, showBranding, cameraMode, cameraMode == FollowCamera.Mode.FOLLOW);
+        startExport(durationSeconds, showBranding, cameraMode);
     }
 
     private void startExport(int durationSeconds, boolean showBranding,
                              FollowCamera.Mode exportMode) {
-        startExport(durationSeconds, showBranding, exportMode, false);
-    }
-
-    private void startExport(int durationSeconds, boolean showBranding,
-                             FollowCamera.Mode exportMode, boolean calmerFollow) {
         if (timeline == null || exporting) return;
+        final RoutedJourney forVideo = journey != null ? journey : RoutedJourney.of(timeline, null);
+        if (BuildConfig.DEBUG) {
+            diagnosticsSession.resetExportMetrics();
+            exportStartedElapsedMs = SystemClock.elapsedRealtime();
+            diagnosticsSession.beginTiming(exportStartedElapsedMs, SystemClock.uptimeMillis());
+            List<RoutedJourney.LegInfo> legs = forVideo.legs();
+            int vertexCount = 0;
+            for (RoutedJourney.LegInfo leg : legs) {
+                vertexCount += leg.vertexCount;
+            }
+            String routeFingerprint = RoutedJourney.routeFingerprint(forVideo.resolvedLegs());
+            diagnosticsSession.recordExportContext(
+                    exportMode == FollowCamera.Mode.FOLLOW ? "follow" : "overview",
+                    TimelapseExporter.FPS, durationSeconds, forVideo.activeDurationSeconds(),
+                    legs.size(), vertexCount, routeFingerprint);
+        }
         exporting = true;
         exportSeconds = durationSeconds;
         exportThumb = null;
@@ -1412,15 +1552,15 @@ public class TimelapseActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.btnTimelapseExport)).setText(R.string.timelapse_exporting);
 
         if (exportMode == FollowCamera.Mode.FOLLOW) {
-            startFollowExport(durationSeconds, showBranding,
-                    FollowCamera.DEFAULT_CONFIG.withCalmerFollow(calmerFollow), false);
+            startFollowExport(durationSeconds, showBranding, forVideo,
+                    FollowCamera.DEFAULT_CONFIG.withCalmerFollow(true), false);
             return;
         }
 
         List<MapSurface.Point> points = routePoints;
         if (points == null || points.isEmpty()) {
             // Nothing to frame: fall back to the live view the same way the old exporter did.
-            captureLiveSnapshot(durationSeconds, showBranding);
+            captureLiveSnapshot(durationSeconds, showBranding, forVideo);
             return;
         }
 
@@ -1436,7 +1576,7 @@ public class TimelapseActivity extends AppCompatActivity {
         final Runnable[] timeout = new Runnable[1];
         timeout[0] = () -> {
             if (captured.compareAndSet(false, true)) {
-                captureLiveSnapshot(durationSeconds, showBranding);
+                captureLiveSnapshot(durationSeconds, showBranding, forVideo);
             }
         };
         ui.postDelayed(timeout[0], EXPORT_SNAPSHOT_TIMEOUT_MS);
@@ -1447,11 +1587,11 @@ public class TimelapseActivity extends AppCompatActivity {
                     ui.removeCallbacks(timeout[0]);
                     if (isFinishing() || isDestroyed()) return;
                     if (bitmap == null || bounds == null) {
-                        captureLiveSnapshot(durationSeconds, showBranding);
+                        captureLiveSnapshot(durationSeconds, showBranding, forVideo);
                         return;
                     }
                     surface.setOverlaysVisible(true);
-                    renderVideo(bitmap, bounds, durationSeconds, showBranding);
+                    renderVideo(bitmap, bounds, durationSeconds, showBranding, forVideo);
                 });
     }
 
@@ -1583,9 +1723,9 @@ public class TimelapseActivity extends AppCompatActivity {
      * never silently falls back to Overview or a live map crop.
      */
     private void startFollowExport(int durationSeconds, boolean showBranding,
+                                   RoutedJourney forVideo,
                                    @Nullable FollowCamera.PlannerConfig followBudget,
                                    boolean usingOverrideBudget) {
-        final RoutedJourney forVideo = journey != null ? journey : RoutedJourney.of(timeline, null);
         final int totalFrames = Math.max(1, durationSeconds * TimelapseExporter.FPS);
         final TimelapseExporter.ChromeLayout chrome = TimelapseExporter.chromeLayoutForExport(
                 configStoreOrNull(), TimelapseExporter.WIDTH, TimelapseExporter.HEIGHT);
@@ -1659,7 +1799,7 @@ public class TimelapseActivity extends AppCompatActivity {
         }
         long remainingMs = deadlineMs - System.currentTimeMillis();
         if (remainingMs <= 0L) {
-            failFollowCapture(cancelled, ownedPatches, FollowCamera.FailureReason.TIMEOUT,
+            failFollowCapture(cancelled, ownedPatches, forVideo, FollowCamera.FailureReason.TIMEOUT,
                     false, usingOverrideBudget, plan.config.calmerFollow,
                     durationSeconds, showBranding);
             return;
@@ -1684,7 +1824,7 @@ public class TimelapseActivity extends AppCompatActivity {
             if (cancelled.get() || isFinishing() || isDestroyed()) return;
             if (!settled.compareAndSet(false, true)) return;
             activeFollowTimeout = null;
-            failFollowCapture(cancelled, ownedPatches, FollowCamera.FailureReason.TIMEOUT,
+            failFollowCapture(cancelled, ownedPatches, forVideo, FollowCamera.FailureReason.TIMEOUT,
                     false, usingOverrideBudget, plan.config.calmerFollow,
                     durationSeconds, showBranding);
         };
@@ -1724,7 +1864,7 @@ public class TimelapseActivity extends AppCompatActivity {
                             }
                             boolean budgetFailure = FollowCamera.isBudgetFailure(invalid)
                                     && !capturingEnding && plan.singleAtlas;
-                            failFollowCapture(cancelled, ownedPatches, invalid, budgetFailure,
+                            failFollowCapture(cancelled, ownedPatches, forVideo, invalid, budgetFailure,
                                     usingOverrideBudget, plan.config.calmerFollow,
                                     durationSeconds, showBranding);
                             return;
@@ -1737,7 +1877,7 @@ public class TimelapseActivity extends AppCompatActivity {
                                         bmpBytes, plan.config);
                         if (budgetError != null) {
                             if (!bitmap.isRecycled()) bitmap.recycle();
-                            failFollowCapture(cancelled, ownedPatches, budgetError, true,
+                            failFollowCapture(cancelled, ownedPatches, forVideo, budgetError, true,
                                     usingOverrideBudget, plan.config.calmerFollow,
                                     durationSeconds, showBranding);
                             return;
@@ -1778,7 +1918,7 @@ public class TimelapseActivity extends AppCompatActivity {
                                 : FollowCamera.FailureReason.SNAPSHOT_FAILED;
                         boolean budgetFailure = FollowCamera.isBudgetFailure(mapped)
                                 && !capturingEnding && plan.singleAtlas;
-                        failFollowCapture(cancelled, ownedPatches, mapped, budgetFailure,
+                        failFollowCapture(cancelled, ownedPatches, forVideo, mapped, budgetFailure,
                                 usingOverrideBudget, plan.config.calmerFollow,
                                 durationSeconds, showBranding);
                     }
@@ -1821,7 +1961,8 @@ public class TimelapseActivity extends AppCompatActivity {
     }
 
     private void failFollowCapture(AtomicBoolean cancelled, FollowCamera.PatchSet ownedPatches,
-                                   FollowCamera.FailureReason reason, boolean budgetFailure,
+                                   RoutedJourney forVideo, FollowCamera.FailureReason reason,
+                                   boolean budgetFailure,
                                    boolean usingOverrideBudget, boolean calmerFollow,
                                    int durationSeconds, boolean showBranding) {
         handleFollowCaptureFailure(
@@ -1842,14 +1983,22 @@ public class TimelapseActivity extends AppCompatActivity {
                         finishExportCancelled();
                         return;
                     }
-                    startFollowExport(durationSeconds, showBranding,
+                    startFollowExport(durationSeconds, showBranding, forVideo,
                             FollowCamera.OVERRIDE_CONFIG.withCalmerFollow(calmerFollow), true);
                 },
                 () -> abortFollowExport(reason, durationSeconds, showBranding));
     }
 
+    private void recordExportWallTime() {
+        if (exportStartedElapsedMs < 0L) return;
+        diagnosticsSession.finishTiming(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
+        diagnosticsSession.recordExportWallMs(SystemClock.elapsedRealtime() - exportStartedElapsedMs);
+        exportStartedElapsedMs = -1L;
+    }
+
     private void abortFollowExport(@Nullable FollowCamera.FailureReason reason,
                                    int durationSeconds, boolean showBranding) {
+        recordExportWallTime();
         exporting = false;
         previewController.setExporting(false);
         surface.setOverlaysVisible(true);
@@ -1865,10 +2014,11 @@ public class TimelapseActivity extends AppCompatActivity {
         showFollowUnavailableDialog(
                 this,
                 reason,
-                () -> startExport(durationSeconds, showBranding, FollowCamera.Mode.OVERVIEW, false));
+                () -> startExport(durationSeconds, showBranding, FollowCamera.Mode.OVERVIEW));
     }
 
     private void finishExportCancelled() {
+        recordExportWallTime();
         exporting = false;
         previewController.setExporting(false);
         surface.setOverlaysVisible(true);
@@ -1904,8 +2054,27 @@ public class TimelapseActivity extends AppCompatActivity {
                         plan.endingPatch != null && allCaptured.size() > drivingCount
                                 ? allCaptured.get(drivingCount)
                                 : null;
+                if (BuildConfig.DEBUG && diagnosticsSession != null) {
+                    double[] travelZooms = new double[plan.frameViewports.length];
+                    int travelCount = 0;
+                    Double endingStartZoom = null;
+                    Double endingEndZoom = null;
+                    for (int i = 0; i < plan.frameViewports.length; i++) {
+                        double zoom = plan.frameViewports[i].zoom;
+                        if (plan.frameEndingProgress[i] > 0d) {
+                            if (endingStartZoom == null) endingStartZoom = zoom;
+                            endingEndZoom = zoom;
+                        } else {
+                            travelZooms[travelCount++] = zoom;
+                        }
+                    }
+                    diagnosticsSession.recordFollowZoomStats(
+                            java.util.Arrays.copyOf(travelZooms, travelCount), endingStartZoom, endingEndZoom);
+                }
+                if (BuildConfig.DEBUG) diagnosticsSession.encoderEntered(SystemClock.elapsedRealtime());
                 TimelapseExporter.exportFollow(this, plan, drivingPatches, endingPatch, forVideo,
                         durationSeconds, out, showBranding, distanceUnit, store, exportProgress);
+                if (BuildConfig.DEBUG) diagnosticsSession.encoderReturned(SystemClock.elapsedRealtime());
                 runOnUiThread(() -> {
                     finishExport(true);
                     showExportResult(out);
@@ -1922,7 +2091,8 @@ public class TimelapseActivity extends AppCompatActivity {
      * The pre-snapshotter path: fit the whole route into the export frame on the live map and take a
      * view snapshot. Also the timeout fallback, so an export can never hang forever.
      */
-    private void captureLiveSnapshot(int durationSeconds, boolean showBranding) {
+    private void captureLiveSnapshot(int durationSeconds, boolean showBranding,
+                                     RoutedJourney forVideo) {
         if (isFinishing() || isDestroyed()) return;
         surface.setOverlaysVisible(false);
         // The video has no sheets, so frame it against the whole map, not the visible strip.
@@ -1939,13 +2109,13 @@ public class TimelapseActivity extends AppCompatActivity {
                     finishExport(false);
                     return;
                 }
-                renderVideo(bitmap, bounds, durationSeconds, showBranding);
+                renderVideo(bitmap, bounds, durationSeconds, showBranding, forVideo);
             });
         }, 1600L);
     }
 
     private void renderVideo(Bitmap bitmap, double[] bounds, int durationSeconds,
-                             boolean showBranding) {
+                             boolean showBranding, RoutedJourney forVideo) {
         new Thread(() -> {
             try {
                 File dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
@@ -1954,15 +2124,14 @@ public class TimelapseActivity extends AppCompatActivity {
                         + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date())
                         + ".mp4";
                 File out = new File(dir, name);
-                RoutedJourney forVideo = journey != null
-                        ? journey
-                        : RoutedJourney.of(timeline, null);
                 ConfigStore store = configStoreOrNull();
                 String distanceUnit = store != null
                         ? store.getDistanceUnit()
                         : UnitPreferences.DIST_KM;
+                if (BuildConfig.DEBUG) diagnosticsSession.encoderEntered(SystemClock.elapsedRealtime());
                 TimelapseExporter.export(this, bitmap, bounds, forVideo, durationSeconds, out,
                         showBranding, distanceUnit, store, exportProgress);
+                if (BuildConfig.DEBUG) diagnosticsSession.encoderReturned(SystemClock.elapsedRealtime());
                 runOnUiThread(() -> {
                     finishExport(true);
                     showExportResult(out);
@@ -1974,6 +2143,7 @@ public class TimelapseActivity extends AppCompatActivity {
     }
 
     private void finishExport(boolean ok) {
+        recordExportWallTime();
         exporting = false;
         previewController.setExporting(false);
         View cancelBtn = findViewById(R.id.btnExportCancel);

@@ -61,18 +61,6 @@
             android:scaleType="center"
             android:src="@drawable/ic_map_my_location"
             app:tint="@color/text_primary" />
-
-        <ImageButton
-            android:id="@+id/btnMapRefresh"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_map_pill"
-            android:contentDescription="@string/map_refresh"
-            android:padding="0dp"
-            android:scaleType="center"
-            android:src="@drawable/ic_map_refresh"
-            app:tint="@color/text_primary" />
     </LinearLayout>
 
     <!-- DEBUG ONLY: debug builds supply the zoom tuner; release includes a GONE no-op. -->

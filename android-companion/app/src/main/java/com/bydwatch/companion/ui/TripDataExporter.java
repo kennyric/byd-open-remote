@@ -14,11 +14,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Builds the diagnostic trip JSON for one timelapse window. The SOC sample array is produced by
  * the same route the HUD uses: {@code timestampAtPlaybackProgress(fraction)} followed by
  * {@code RoutedJourney.socAt(ts)}, never a second implementation of the interpolation.
+ * The diagnostic contains precise route-location data, including the full resolved geometry.
  */
 final class TripDataExporter {
 
@@ -77,6 +80,27 @@ final class TripDataExporter {
             }
         }
         root.put("legs", legs);
+
+        List<RoutedJourney.ResolvedLeg> resolvedLegs = journey != null
+                ? journey.resolvedLegs() : Collections.emptyList();
+        JSONArray resolvedRoute = new JSONArray();
+        long resolvedVertexCount = 0;
+        for (RoutedJourney.ResolvedLeg leg : resolvedLegs) {
+            JSONObject out = new JSONObject();
+            out.put("t0", leg.t0);
+            out.put("t1", leg.t1);
+            out.put("tripIndex", leg.tripIndex);
+            JSONArray vertices = new JSONArray();
+            for (RoutedJourney.Vertex vertex : leg.vertices) {
+                vertices.put(new JSONArray().put(vertex.lat).put(vertex.lng));
+            }
+            out.put("vertices", vertices);
+            resolvedRoute.put(out);
+            resolvedVertexCount += leg.vertices.size();
+        }
+        root.put("resolvedRoute", resolvedRoute);
+        meta.put("routeFingerprint", RoutedJourney.routeFingerprint(resolvedLegs));
+        meta.put("resolvedVertexCount", resolvedVertexCount);
 
         JSONArray samples = samplesFor(journey);
         root.put("samples", samples);

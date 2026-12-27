@@ -73,6 +73,7 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
     @Nullable
     private Marker carMarker;
+    private int carAlpha = 255;
     @Nullable
     private Marker userMarker;
     @Nullable
@@ -281,7 +282,14 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
     /** Re-creates the pin only when the heading actually changed (a fresh probe, not a dribble). */
     @Override
     public void setCar(double lat, double lng, @Nullable Double headingDeg) {
-        boolean headingChanged = !equalHeadings(carHeading, headingDeg);
+        setCar(lat, lng, headingDeg, 1f);
+    }
+
+    @Override
+    public void setCar(double lat, double lng, @Nullable Double headingDeg, float opacity) {
+        int alpha = Math.round(255f * opacity);
+        boolean headingChanged = !equalHeadings(carHeading, headingDeg) || alpha != carAlpha;
+        carAlpha = alpha;
         hasCar = true;
         carLat = lat;
         carLng = lng;
@@ -1095,6 +1103,7 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
         Canvas canvas = new Canvas(bitmap);
         float c = size / 2f;
 
+        if (carAlpha < 255) canvas.saveLayerAlpha(0, 0, size, size, carAlpha);
         Paint halo = fill(0x291E8E63);
         canvas.drawCircle(c, c, 26f * d, halo);
 
@@ -1113,6 +1122,7 @@ public final class MapLibreMapSurface implements MapSurface, LocationMiniMapCont
 
         canvas.drawCircle(c, c, 13f * d, fill(Color.WHITE));
         canvas.drawCircle(c, c, 9f * d, fill(0xFF1E8E63));
+        if (carAlpha < 255) canvas.restore();
         return bitmap;
     }
 

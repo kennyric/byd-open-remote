@@ -192,55 +192,6 @@
     </LinearLayout>
 
     <View
-        android:id="@+id/dividerExportCalmerFollow"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="12dp"
-        android:background="@color/stroke_subtle"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:id="@+id/rowExportCalmerFollow"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:labelFor="@id/switchExportCalmerFollow"
-                android:text="@string/timelapse_export_calmer_follow"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="@string/timelapse_export_calmer_follow_sub"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/switchExportCalmerFollow"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:checked="true" />
-    </LinearLayout>
-
-    <View
         android:id="@+id/dividerExportBranding"
         android:layout_width="match_parent"
         android:layout_height="1dp"
