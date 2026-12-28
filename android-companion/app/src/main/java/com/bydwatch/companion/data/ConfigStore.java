@@ -133,6 +133,37 @@ public interface ConfigStore {
         return legacy != null ? legacy.trim() : "";
     }
 
+    /**
+     * Best user-facing display name for a vehicle: per-VIN custom name, legacy global custom name,
+     * model from the stored vehicle list, {@code fallbackModel}, stored vehicle name, or
+     * {@code "Vehicle"}.
+     */
+    default String resolveVehicleDisplayName(String vin, String fallbackModel) {
+        String custom = resolveVehicleCustomName(vin);
+        if (custom != null && !custom.trim().isEmpty()) return custom.trim();
+        String cleanVin = vin != null ? vin.trim() : "";
+        if (!cleanVin.isEmpty()) {
+            List<VehicleSummary> cars = getVehicles();
+            if (cars != null) {
+                for (VehicleSummary car : cars) {
+                    if (car != null && car.vin != null
+                            && car.vin.trim().equalsIgnoreCase(cleanVin)) {
+                        String model = VehicleSummary.formatDisplayModel(car.watchShortLabel());
+                        if (!model.trim().isEmpty()) return model.trim();
+                    }
+                }
+            }
+        }
+        if (fallbackModel != null && !fallbackModel.trim().isEmpty()) {
+            return VehicleSummary.formatDisplayModel(fallbackModel.trim());
+        }
+        String stored = getVehicleName();
+        if (stored != null && !stored.trim().isEmpty()) {
+            return VehicleSummary.formatDisplayModel(stored.trim());
+        }
+        return "Vehicle";
+    }
+
     /** Package that receives the vehicle-status nudge; the patched Maps, renamed or not. */
     String getVehicleStatusTargetPackage();
 

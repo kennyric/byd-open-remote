@@ -186,6 +186,7 @@ public class MainActivity extends AppCompatActivity {
     private int currentPageId = R.id.nav_controls;
     enum DrawerMenuLevel { ROOT, SETTINGS }
     private DrawerMenuLevel drawerMenuLevel = DrawerMenuLevel.ROOT;
+    private boolean settingsExpanded = false;
     private boolean moreExpanded = false;
 
     private SwipeRefreshLayout swipeRefresh;
@@ -199,13 +200,6 @@ public class MainActivity extends AppCompatActivity {
     private View controlsPaneRoot;
     private View controlsStateColumn;
     private View controlsActionColumn;
-    private View cardOverdriveControls;
-    private TextView tvOverdriveControlsStatus;
-    private TextView tvOverdriveCurrentSummary;
-    private TextView tvOverdriveScheduleSummary;
-    private boolean overdriveControlsReachable;
-    private int overdriveProbeGeneration;
-    private String lastOverdriveCardVin = "";
     private View cardAccount;
     private View cardPreferences;
     private View cardBridge;
@@ -578,11 +572,11 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         applyStandardMenuVisibility();
-        refreshOverdriveControlsCard();
         updateWatchStatus();
         updateBleIndicator();
         updateBlePairingState();
         applyAdaptiveControlsLayout();
+        V2BottomNav.bind(this, V2BottomNav.TAB_CONTROLS, currentActiveVin());
         if (locationMiniMapController != null) {
             locationMiniMapController.onResume();
         }
@@ -592,9 +586,13 @@ public class MainActivity extends AppCompatActivity {
         if (navView == null) return;
         boolean standard = !com.bydwatch.companion.BuildConfig.DEMO_BUILD;
         android.view.Menu menu = navView.getMenu();
+        android.view.MenuItem account = menu.findItem(R.id.nav_account);
+        if (account != null) account.setVisible(settingsExpanded);
+        android.view.MenuItem prefs = menu.findItem(R.id.nav_preferences);
+        if (prefs != null) prefs.setVisible(settingsExpanded);
         android.view.MenuItem advanced = menu.findItem(R.id.nav_advanced);
-        if (advanced != null) advanced.setVisible(standard);
-        boolean showMoreChildren = drawerMenuLevel == DrawerMenuLevel.ROOT && moreExpanded;
+        if (advanced != null) advanced.setVisible(settingsExpanded && standard);
+        boolean showMoreChildren = moreExpanded;
         android.view.MenuItem watchBridge = menu.findItem(R.id.nav_watch_bridge);
         if (watchBridge != null) {
             watchBridge.setVisible(showMoreChildren && standard && showWatchBridgeMenuItem(configStore));
@@ -615,44 +613,56 @@ public class MainActivity extends AppCompatActivity {
 
     void showDrawerMenu(DrawerMenuLevel level) {
         if (navView == null) return;
-        DrawerMenuLevel target = level != null ? level : DrawerMenuLevel.ROOT;
-        boolean levelChanged = target != drawerMenuLevel
-                || (target == DrawerMenuLevel.ROOT && navView.getMenu().findItem(R.id.nav_more) == null)
-                || (target == DrawerMenuLevel.SETTINGS && navView.getMenu().findItem(R.id.nav_drawer_back) == null);
-        drawerMenuLevel = target;
-        if (target == DrawerMenuLevel.SETTINGS) {
-            moreExpanded = false;
-        }
-        if (levelChanged) {
+        drawerMenuLevel = DrawerMenuLevel.ROOT;
+        if (navView.getMenu().findItem(R.id.nav_more) == null) {
             navView.getMenu().clear();
-            if (drawerMenuLevel == DrawerMenuLevel.SETTINGS) {
-                navView.inflateMenu(R.menu.drawer_menu_settings);
-            } else {
-                navView.inflateMenu(R.menu.drawer_menu);
-            }
+            navView.inflateMenu(R.menu.drawer_menu);
+        }
+        if (level == DrawerMenuLevel.SETTINGS) {
+            settingsExpanded = true;
+            moreExpanded = false;
         }
         applyStandardMenuVisibility();
         syncDrawerCheckedItem();
-        syncMoreChevron();
+        syncDisclosureChevrons();
         postApplyDrawerRowStyling();
+    }
+
+    void setSettingsExpanded(boolean expanded) {
+        if (navView == null) return;
+        if (settingsExpanded == expanded) {
+            syncDisclosureChevrons();
+            postApplyDrawerRowStyling();
+            return;
+        }
+        settingsExpanded = expanded;
+        if (expanded) {
+            moreExpanded = false;
+        }
+        applyStandardMenuVisibility();
+        syncDrawerCheckedItem();
+        syncDisclosureChevrons();
+        postApplyDrawerRowStyling();
+    }
+
+    boolean isSettingsExpanded() {
+        return settingsExpanded;
     }
 
     void setMoreExpanded(boolean expanded) {
         if (navView == null) return;
-        if (drawerMenuLevel != DrawerMenuLevel.ROOT) {
-            moreExpanded = false;
-            showDrawerMenu(DrawerMenuLevel.ROOT);
-            if (!expanded) return;
-        }
         if (moreExpanded == expanded) {
-            syncMoreChevron();
+            syncDisclosureChevrons();
             postApplyDrawerRowStyling();
             return;
         }
         moreExpanded = expanded;
+        if (expanded) {
+            settingsExpanded = false;
+        }
         applyStandardMenuVisibility();
         syncDrawerCheckedItem();
-        syncMoreChevron();
+        syncDisclosureChevrons();
         postApplyDrawerRowStyling();
     }
 
@@ -667,38 +677,37 @@ public class MainActivity extends AppCompatActivity {
     private void syncDrawerCheckedItem() {
         if (navView == null) return;
         android.view.Menu menu = navView.getMenu();
-        if (drawerMenuLevel == DrawerMenuLevel.SETTINGS) {
-            if (menu.findItem(currentPageId) != null) {
-                navView.setCheckedItem(currentPageId);
-            }
-            return;
-        }
-        int targetId = currentPageId;
-        if (currentPageId == R.id.nav_account || currentPageId == R.id.nav_preferences) {
-            targetId = R.id.nav_settings;
+        android.view.MenuItem settingsItem = menu.findItem(R.id.nav_settings);
+        if (settingsItem != null && settingsItem.isChecked()) {
+            settingsItem.setChecked(false);
         }
         android.view.MenuItem moreItem = menu.findItem(R.id.nav_more);
         if (moreItem != null && moreItem.isChecked()) {
             moreItem.setChecked(false);
         }
-        if (targetId != R.id.nav_more) {
-            android.view.MenuItem selected = menu.findItem(targetId);
+        if (currentPageId != R.id.nav_settings && currentPageId != R.id.nav_more) {
+            android.view.MenuItem selected = menu.findItem(currentPageId);
             if (selected != null && selected.isCheckable()) {
-                navView.setCheckedItem(targetId);
+                navView.setCheckedItem(currentPageId);
             }
         }
     }
 
-    private void syncMoreChevron() {
+    private void syncDisclosureChevrons() {
+        syncChevronForItem(R.id.nav_settings, settingsExpanded);
+        syncChevronForItem(R.id.nav_more, moreExpanded);
+    }
+
+    private void syncChevronForItem(int itemId, boolean expanded) {
         if (navView == null) return;
-        android.view.MenuItem moreItem = navView.getMenu().findItem(R.id.nav_more);
-        if (moreItem == null) return;
-        View actionView = moreItem.getActionView();
+        android.view.MenuItem item = navView.getMenu().findItem(itemId);
+        if (item == null) return;
+        View actionView = item.getActionView();
         if (actionView == null) return;
         ImageView chevron = actionView.findViewById(R.id.ivNavMoreChevron);
         if (chevron == null) return;
-        chevron.setRotation(moreExpanded ? 180f : 0f);
-        int tintAttr = moreExpanded
+        chevron.setRotation(expanded ? 180f : 0f);
+        int tintAttr = expanded
                 ? com.google.android.material.R.attr.colorOnSecondaryContainer
                 : com.google.android.material.R.attr.colorOnSurfaceVariant;
         int tint = MaterialColors.getColor(chevron, tintAttr,
@@ -750,8 +759,11 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
-    private static boolean isMoreChildId(int itemId) {
-        return itemId == R.id.nav_car_web
+    private static boolean isIndentedChildId(int itemId) {
+        return itemId == R.id.nav_account
+                || itemId == R.id.nav_preferences
+                || itemId == R.id.nav_advanced
+                || itemId == R.id.nav_car_web
                 || itemId == R.id.nav_watch_bridge
                 || itemId == R.id.nav_check_update
                 || itemId == R.id.nav_support;
@@ -769,7 +781,7 @@ public class MainActivity extends AppCompatActivity {
             itemView.setMinimumHeight(minRowHeight);
         }
 
-        int desiredIndent = (drawerMenuLevel == DrawerMenuLevel.ROOT && isMoreChildId(itemId))
+        int desiredIndent = isIndentedChildId(itemId)
                 ? getResources().getDimensionPixelSize(R.dimen.drawer_more_child_indent)
                 : 0;
         ViewGroup.LayoutParams rawParams = itemView.getLayoutParams();
@@ -794,9 +806,11 @@ public class MainActivity extends AppCompatActivity {
             itemView.setTag(R.id.tag_nav_item_default_text_colors, savedTextColorsObj);
         }
 
-        if (itemId == R.id.nav_more) {
-            itemView.setActivated(moreExpanded);
-            if (moreExpanded) {
+        boolean isDisclosure = (itemId == R.id.nav_more || itemId == R.id.nav_settings);
+        if (isDisclosure) {
+            boolean expanded = itemId == R.id.nav_settings ? settingsExpanded : moreExpanded;
+            itemView.setActivated(expanded);
+            if (expanded) {
                 int containerColor = MaterialColors.getColor(itemView,
                         com.google.android.material.R.attr.colorSecondaryContainer,
                         ContextCompat.getColor(this, R.color.widget_secondary_container));
@@ -831,8 +845,9 @@ public class MainActivity extends AppCompatActivity {
                             navView != null ? navView.getItemIconTintList() : null);
                 }
             }
-            ViewCompat.setAccessibilityDelegate(itemView, new MoreAccessibilityDelegate(this, moreExpanded));
-            syncMoreChevron();
+            ViewCompat.setAccessibilityDelegate(itemView,
+                    new DisclosureAccessibilityDelegate(this, itemId, expanded));
+            syncChevronForItem(itemId, expanded);
         } else {
             itemView.setActivated(false);
             if ((currentBg == null || currentBg instanceof PaddingNeutralInsetDrawable)
@@ -844,7 +859,7 @@ public class MainActivity extends AppCompatActivity {
                 labelView.setCompoundDrawableTintList(
                         navView != null ? navView.getItemIconTintList() : null);
             }
-            if (ViewCompat.getAccessibilityDelegate(itemView) instanceof MoreAccessibilityDelegate) {
+            if (ViewCompat.getAccessibilityDelegate(itemView) instanceof DisclosureAccessibilityDelegate) {
                 ViewCompat.setAccessibilityDelegate(itemView, null);
             }
         }
@@ -889,12 +904,14 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private static final class MoreAccessibilityDelegate extends AccessibilityDelegateCompat {
+    private static final class DisclosureAccessibilityDelegate extends AccessibilityDelegateCompat {
         private final MainActivity activity;
+        private final int itemId;
         private final boolean expanded;
 
-        MoreAccessibilityDelegate(@NonNull MainActivity activity, boolean expanded) {
+        DisclosureAccessibilityDelegate(@NonNull MainActivity activity, int itemId, boolean expanded) {
             this.activity = activity;
+            this.itemId = itemId;
             this.expanded = expanded;
         }
 
@@ -911,11 +928,13 @@ public class MainActivity extends AppCompatActivity {
         public boolean performAccessibilityAction(@NonNull View host, int action,
                                                   @Nullable Bundle args) {
             if (action == AccessibilityNodeInfoCompat.ACTION_EXPAND) {
-                activity.setMoreExpanded(true);
+                if (itemId == R.id.nav_settings) activity.setSettingsExpanded(true);
+                else activity.setMoreExpanded(true);
                 return true;
             }
             if (action == AccessibilityNodeInfoCompat.ACTION_COLLAPSE) {
-                activity.setMoreExpanded(false);
+                if (itemId == R.id.nav_settings) activity.setSettingsExpanded(false);
+                else activity.setMoreExpanded(false);
                 return true;
             }
             return super.performAccessibilityAction(host, action, args);
@@ -945,141 +964,6 @@ public class MainActivity extends AppCompatActivity {
 
     static boolean showOverdriveMenuItem(@Nullable ConfigStore store) {
         return store != null && store.isShowOverdriveMenu();
-    }
-
-    /**
-     * The card below TPMS: a native summary of the active car's OverDrive current limit and
-     * charging schedule. Strictly VIN-keyed with deviceId/revision/generation checks.
-     */
-    private void refreshOverdriveControlsCard() {
-        if (cardOverdriveControls == null) return;
-        final int generation = ++overdriveProbeGeneration;
-        overdriveControlsReachable = false;
-        applyOverdriveControlsVisibility();
-        if (com.bydwatch.companion.BuildConfig.DEMO_BUILD) return;
-        final String visibility = CarWebPrefs.overdriveControlsVisibility(this);
-        if (CarWebPrefs.CONTROLS_HIDDEN.equals(visibility)) return;
-        final boolean always = CarWebPrefs.CONTROLS_ALWAYS.equals(visibility);
-        final String vin = OverdriveSession.normalizeVin(currentActiveVin());
-        lastOverdriveCardVin = vin;
-        if (vin.isEmpty()
-                || OverdriveSession.isBindingAmbiguous(this, vin)
-                || !OverdriveSession.isAccountValid(this, vin)) {
-            renderOverdriveCardOffline(always);
-            return;
-        }
-        final String base = OverdriveSession.baseUrl(this, vin);
-        final String boundDevice = OverdriveSession.deviceId(this, vin);
-        if (base.trim().isEmpty()) {
-            renderOverdriveCardOffline(always);
-            return;
-        }
-
-        final long revision = OverdriveSession.revision(vin);
-        if (tvOverdriveControlsStatus != null) {
-            tvOverdriveControlsStatus.setText(R.string.overdrive_controls_card_checking);
-            tvOverdriveControlsStatus.setTextColor(
-                    ContextCompat.getColor(this, R.color.accent_emerald));
-        }
-
-        final Context app = getApplicationContext();
-        OverdriveWork.run(() -> {
-            String liveDeviceId = OverdriveClient.deviceId(base);
-            boolean reachable = liveDeviceId != null
-                    && (boundDevice == null || boundDevice.isEmpty()
-                    || boundDevice.equalsIgnoreCase(liveDeviceId));
-            boolean hasSession = reachable
-                    && OverdriveSession.hasJwt(app, vin, System.currentTimeMillis());
-            OverdriveApi.CurrentLimit limit = null;
-            OverdriveApi.Schedule schedule = null;
-            if (reachable && hasSession) {
-                String jwt = OverdriveSession.jwt(app, vin);
-                OverdriveClient.Outcome<OverdriveApi.CurrentLimit> current =
-                        OverdriveClient.currentLimit(base, jwt);
-                if (current.ok()) limit = current.value;
-                OverdriveClient.Outcome<OverdriveApi.Schedule> loaded =
-                        OverdriveClient.schedule(base, jwt);
-                if (loaded.ok()) schedule = loaded.value;
-            }
-            final OverdriveApi.CurrentLimit currentLimit = limit;
-            final OverdriveApi.Schedule loadedSchedule = schedule;
-            runOnUiThread(() -> {
-                if (generation != overdriveProbeGeneration
-                        || !vin.equals(OverdriveSession.normalizeVin(currentActiveVin()))
-                        || revision != OverdriveSession.revision(vin)) {
-                    return;
-                }
-                overdriveControlsReachable = reachable && hasSession;
-                if (tvOverdriveControlsStatus != null) {
-                    if (overdriveControlsReachable) {
-                        tvOverdriveControlsStatus.setText(R.string.overdrive_controls_card_connected);
-                        tvOverdriveControlsStatus.setTextColor(
-                                ContextCompat.getColor(MainActivity.this,
-                                        R.color.accent_emerald));
-                    } else if (always) {
-                        tvOverdriveControlsStatus.setText(R.string.overdrive_controls_card_offline);
-                        tvOverdriveControlsStatus.setTextColor(
-                                ContextCompat.getColor(MainActivity.this, R.color.text_muted));
-                    } else {
-                        tvOverdriveControlsStatus.setText("");
-                    }
-                }
-                if (tvOverdriveCurrentSummary != null) {
-                    tvOverdriveCurrentSummary.setText(currentLimit != null
-                            && currentLimit.label != null
-                            ? currentLimit.label
-                            : getString(R.string.overdrive_controls_summary_unknown));
-                }
-                if (tvOverdriveScheduleSummary != null) {
-                    tvOverdriveScheduleSummary.setText(
-                            scheduleSummary(loadedSchedule));
-                }
-                applyOverdriveControlsVisibility();
-            });
-        });
-    }
-
-    private void renderOverdriveCardOffline(boolean always) {
-        if (always && tvOverdriveControlsStatus != null) {
-            tvOverdriveControlsStatus.setText(R.string.overdrive_controls_card_offline);
-            tvOverdriveControlsStatus.setTextColor(
-                    ContextCompat.getColor(this, R.color.text_muted));
-            if (tvOverdriveCurrentSummary != null) {
-                tvOverdriveCurrentSummary.setText(R.string.overdrive_controls_summary_unknown);
-            }
-            if (tvOverdriveScheduleSummary != null) {
-                tvOverdriveScheduleSummary.setText(R.string.overdrive_controls_summary_unknown);
-            }
-        }
-    }
-
-    /** "23:00–06:00 · Daily" for the card, or an em dash when unknown. */
-    private String scheduleSummary(OverdriveApi.Schedule schedule) {
-        if (schedule == null || schedule.start == null || schedule.end == null) {
-            return getString(R.string.overdrive_controls_summary_unknown);
-        }
-        String repeat;
-        if (schedule.repeat == OverdriveApi.Repeat.ONCE) {
-            repeat = getString(R.string.overdrive_repeat_once);
-        } else if (schedule.repeat == OverdriveApi.Repeat.WEEKDAYS) {
-            repeat = getString(R.string.overdrive_repeat_weekdays);
-        } else {
-            repeat = getString(R.string.overdrive_repeat_daily);
-        }
-        return schedule.start + "–" + schedule.endLabel() + " · " + repeat;
-    }
-
-    private void applyOverdriveControlsVisibility() {
-        if (cardOverdriveControls == null) return;
-        String visibility = CarWebPrefs.overdriveControlsVisibility(this);
-        String vin = currentActiveVin();
-        boolean show = !com.bydwatch.companion.BuildConfig.DEMO_BUILD
-                && currentPageId == R.id.nav_controls
-                && !CarWebPrefs.CONTROLS_HIDDEN.equals(visibility)
-                && (CarWebPrefs.CONTROLS_ALWAYS.equals(visibility)
-                        || (vin != null && !OverdriveSession.baseUrl(this, vin).trim().isEmpty()
-                                && overdriveControlsReachable));
-        cardOverdriveControls.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -1130,7 +1014,7 @@ public class MainActivity extends AppCompatActivity {
         navView = findViewById(R.id.navView);
         applyStandardMenuVisibility();
         syncDrawerCheckedItem();
-        syncMoreChevron();
+        syncDisclosureChevrons();
         setupDrawerRowStyling();
         btnHamburger = findViewById(R.id.btnHamburger);
         if (navView != null && navView.getHeaderCount() > 0) {
@@ -1173,15 +1057,6 @@ public class MainActivity extends AppCompatActivity {
         controlsPaneRoot = findViewById(R.id.controlsPaneRoot);
         controlsStateColumn = findViewById(R.id.controlsStateColumn);
         controlsActionColumn = findViewById(R.id.controlsActionColumn);
-        cardOverdriveControls = findViewById(R.id.cardOverdriveControls);
-        tvOverdriveControlsStatus = findViewById(R.id.tvOverdriveControlsStatus);
-        tvOverdriveCurrentSummary = findViewById(R.id.tvOverdriveCurrentSummary);
-        tvOverdriveScheduleSummary = findViewById(R.id.tvOverdriveScheduleSummary);
-        View odOpen = findViewById(R.id.btnOpenOverdriveControls);
-        if (odOpen != null) {
-            odOpen.setOnClickListener(v -> startActivity(
-                    ChargingActivity.intentForOverdrive(this, currentActiveVin())));
-        }
         cardAccount = findViewById(R.id.cardAccount);
         cardPreferences = findViewById(R.id.cardPreferences);
         cardBridge = findViewById(R.id.cardBridge);
@@ -1638,6 +1513,7 @@ public class MainActivity extends AppCompatActivity {
                 ? restoredPageId
                 : (configured ? R.id.nav_controls : R.id.nav_account);
         showPage(initialPage);
+        V2BottomNav.bind(this, V2BottomNav.TAB_CONTROLS, currentActiveVin());
 
         if (isDemoFlavor()) {
             applyDebugDemoState(getIntent() != null ? getIntent() : new Intent());
@@ -1961,8 +1837,8 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void handleOnBackPressed() {
                 if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                    if (drawerMenuLevel != DrawerMenuLevel.ROOT) {
-                        showDrawerMenu(DrawerMenuLevel.ROOT);
+                    if (settingsExpanded) {
+                        setSettingsExpanded(false);
                         return;
                     }
                     if (moreExpanded) {
@@ -1981,6 +1857,12 @@ public class MainActivity extends AppCompatActivity {
                 getOnBackPressedDispatcher().onBackPressed();
             }
         });
+    }
+
+    void showControlsPage() {
+        if (currentPageId != R.id.nav_controls) {
+            showPage(R.id.nav_controls);
+        }
     }
 
     void showPage(int navItemId) {
@@ -2009,6 +1891,7 @@ public class MainActivity extends AppCompatActivity {
         if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
             drawerLayout.closeDrawer(GravityCompat.START);
         }
+        settingsExpanded = false;
         moreExpanded = false;
         showDrawerMenu(DrawerMenuLevel.ROOT);
         updateHeaderSubtitleForPage(navItemId);
@@ -2022,7 +1905,6 @@ public class MainActivity extends AppCompatActivity {
         if (rootScroll != null) {
             rootScroll.scrollTo(0, 0);
         }
-        applyOverdriveControlsVisibility();
         applyAdaptiveControlsLayout();
     }
 
@@ -2043,6 +1925,7 @@ public class MainActivity extends AppCompatActivity {
         if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
             drawerLayout.closeDrawer(GravityCompat.START);
         }
+        settingsExpanded = false;
         moreExpanded = false;
         showDrawerMenu(DrawerMenuLevel.ROOT);
     }
@@ -2050,12 +1933,13 @@ public class MainActivity extends AppCompatActivity {
     private boolean handleDrawerMenuItemSelected(@NonNull android.view.MenuItem item) {
         int id = item.getItemId();
         if (id == R.id.nav_drawer_back) {
+            settingsExpanded = false;
             moreExpanded = false;
             showDrawerMenu(DrawerMenuLevel.ROOT);
             return false;
         }
         if (id == R.id.nav_settings) {
-            showDrawerMenu(DrawerMenuLevel.SETTINGS);
+            setSettingsExpanded(!settingsExpanded);
             return false;
         }
         if (id == R.id.nav_more) {
@@ -2084,11 +1968,6 @@ public class MainActivity extends AppCompatActivity {
             startActivity(ChargingActivity.intent(this, currentActiveVin()));
             return false;
         }
-        if (id == R.id.nav_battery) {
-            closeDrawerResetMenu();
-            startActivity(com.bydwatch.companion.battery.BatteryActivity.intent(this));
-            return false;
-        }
         if (id == R.id.nav_advanced) {
             closeDrawerResetMenu();
             startActivity(AdvancedActivity.intent(this, currentActiveVin()));
@@ -2101,6 +1980,7 @@ public class MainActivity extends AppCompatActivity {
     private void setupListeners() {
         if (btnHamburger != null && drawerLayout != null) {
             btnHamburger.setOnClickListener(v -> {
+                settingsExpanded = false;
                 moreExpanded = false;
                 showDrawerMenu(DrawerMenuLevel.ROOT);
                 drawerLayout.openDrawer(GravityCompat.START);
@@ -2110,7 +1990,8 @@ public class MainActivity extends AppCompatActivity {
             drawerLayout.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
                 @Override
                 public void onDrawerClosed(View drawerView) {
-                    if (drawerMenuLevel != DrawerMenuLevel.ROOT || moreExpanded) {
+                    if (settingsExpanded || moreExpanded) {
+                        settingsExpanded = false;
                         moreExpanded = false;
                         showDrawerMenu(DrawerMenuLevel.ROOT);
                     }
@@ -4881,7 +4762,7 @@ public class MainActivity extends AppCompatActivity {
             plateInput.setText(configStore.getVehiclePlate(car.vin));
         }
         if (title != null) {
-            String display = saved != null && !saved.trim().isEmpty() ? saved.trim() : car.watchShortLabel();
+            String display = configStore.resolveVehicleDisplayName(car.vin, car.watchShortLabel());
             title.setText(getString(R.string.edit_vehicle_title_fmt, display));
         }
 
@@ -5138,7 +5019,7 @@ public class MainActivity extends AppCompatActivity {
                 : (configStore != null ? configStore.getVehicles() : null);
         if (!activeVin.isEmpty() && list != null) {
             for (VehicleSummary v : list) {
-                if (v != null && activeVin.equals(v.vin) && !VehicleSummary.isGenericModelName(v.modelName)) {
+                if (v != null && activeVin.equalsIgnoreCase(v.vin) && !VehicleSummary.isGenericModelName(v.modelName)) {
                     return v.modelName;
                 }
             }
@@ -5203,10 +5084,6 @@ public class MainActivity extends AppCompatActivity {
         if (layoutVehicleCarousel != null) {
             layoutVehicleCarousel.setSelectedVin(currentActiveVin());
         }
-        String active = OverdriveSession.normalizeVin(currentActiveVin());
-        if (!active.equals(lastOverdriveCardVin)) {
-            refreshOverdriveControlsCard();
-        }
     }
 
     /** Binds one card; the shared carousel owns inflation, dots, peek and swipe. */
@@ -5216,15 +5093,10 @@ public class MainActivity extends AppCompatActivity {
         String region = configStore != null
                 ? RegionOption.findByCode(configStore.getRegion()).formatLabel()
                 : "";
-        String model = VehicleSummary.formatDisplayModel(car.watchShortLabel());
-        boolean hasCustomName = configStore != null
-                && !configStore.getVehicleCustomName(car.vin).trim().isEmpty();
         String identity = VehicleMeta.displayIdentity(car,
                 configStore != null && configStore.isVehicleShowPlate(car.vin),
                 configStore != null ? configStore.getVehiclePlate(car.vin) : "");
-        meta.setText(hasCustomName
-                ? getString(R.string.vehicle_card_meta_fmt, model, region, identity)
-                : getString(R.string.vehicle_card_meta_short_fmt, region, identity));
+        meta.setText(getString(R.string.vehicle_card_meta_short_fmt, region, identity));
         bindVehicleIcon(icon, iconEmoji, car.vin);
     }
 

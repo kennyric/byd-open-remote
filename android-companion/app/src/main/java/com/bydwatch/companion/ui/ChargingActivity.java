@@ -348,10 +348,8 @@ public class ChargingActivity extends AppCompatActivity {
         carousel.setSwipeHintDismissed(
                 configStore != null && configStore.isVehicleSwipeHintDismissed());
         carousel.setCardBinder((car, photo, emoji, name, meta) -> {
-            String customName = configStore != null
-                    ? configStore.getVehicleCustomName(car.vin) : "";
-            name.setText(customName != null && !customName.trim().isEmpty()
-                    ? customName.trim()
+            name.setText(configStore != null
+                    ? configStore.resolveVehicleDisplayName(car.vin, car.watchShortLabel())
                     : VehicleSummary.formatDisplayModel(car.watchShortLabel()));
             boolean showPlate = configStore != null && configStore.isVehicleShowPlate(car.vin);
             String plate = configStore != null ? configStore.getVehiclePlate(car.vin) : "";
@@ -1863,8 +1861,8 @@ public class ChargingActivity extends AppCompatActivity {
     private String displayCarName(String vin) {
         String norm = OverdriveSession.normalizeVin(vin);
         if (configStore != null) {
-            String custom = configStore.getVehicleCustomName(norm);
-            if (custom != null && !custom.trim().isEmpty()) return custom.trim();
+            String resolved = configStore.resolveVehicleDisplayName(norm, null);
+            if (!"Vehicle".equals(resolved)) return resolved;
         }
         for (VehicleSummary car : vehicles) {
             if (car != null && norm.equals(OverdriveSession.normalizeVin(car.vin))) {

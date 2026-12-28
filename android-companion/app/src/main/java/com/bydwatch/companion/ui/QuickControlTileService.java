@@ -95,12 +95,13 @@ public class QuickControlTileService extends TileService {
             applySubtitle(tile, resCtx.getString(R.string.qs_setup_needed));
         } else if (st != null) {
             tile.setState(st.locked ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-            tile.setLabel(cfg.getVehicleName());
+            tile.setLabel(cfg.resolveVehicleDisplayName(
+                    st.vin != null && !st.vin.isEmpty() ? st.vin : cfg.getVin(), st.modelName));
             applySubtitle(tile, resCtx.getString(st.locked ? R.string.state_locked : R.string.state_unlocked)
                     + " • " + st.soc + "%");
         } else {
             tile.setState(Tile.STATE_INACTIVE);
-            tile.setLabel(cfg.getVehicleName());
+            tile.setLabel(cfg.resolveVehicleDisplayName(cfg.getVin(), null));
             applySubtitle(tile, resCtx.getString(R.string.qs_tap_sync));
         }
         tile.updateTile();

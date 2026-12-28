@@ -17,6 +17,7 @@ public class WidgetSyncBootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             WidgetSyncJobService.ensurePeriodicSyncScheduled(context);
+            com.bydwatch.companion.automation.AutomationScheduler.reschedule(context);
         }
     }
 }

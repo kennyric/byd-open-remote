@@ -125,43 +125,6 @@ public class AdvancedActivityTest {
     }
 
     @Test
-    public void visibilityChoicePersists() {
-        AdvancedActivity activity = open();
-
-        android.widget.RadioButton always = activity.findViewById(
-                com.bydwatch.companion.R.id.rbAdvControlsAlways);
-        always.setChecked(true);
-        activity.findViewById(com.bydwatch.companion.R.id.btnAdvSave).performClick();
-
-        assertEquals(CarWebPrefs.CONTROLS_ALWAYS,
-                CarWebPrefs.overdriveControlsVisibility(context));
-    }
-
-    @Test
-    public void savedVisibilityChoiceIsRestored() {
-        CarWebPrefs.setOverdriveControlsVisibility(context, CarWebPrefs.CONTROLS_CONNECTED);
-        AdvancedActivity activity = open();
-
-        android.widget.RadioGroup group = activity.findViewById(
-                com.bydwatch.companion.R.id.rgAdvControlsVisibility);
-        assertEquals(com.bydwatch.companion.R.id.rbAdvControlsConnected,
-                group.getCheckedRadioButtonId());
-    }
-
-    @Test
-    public void resetHidesOverdriveControls() {
-        CarWebPrefs.setOverdriveControlsVisibility(context, CarWebPrefs.CONTROLS_ALWAYS);
-        AdvancedActivity activity = open();
-
-        activity.findViewById(com.bydwatch.companion.R.id.btnAdvReset).performClick();
-
-        android.widget.RadioGroup group = activity.findViewById(
-                com.bydwatch.companion.R.id.rgAdvControlsVisibility);
-        assertEquals(com.bydwatch.companion.R.id.rbAdvControlsHidden,
-                group.getCheckedRadioButtonId());
-    }
-
-    @Test
     public void defaultLiveViewChoicePersistsAndResets() {
         AdvancedActivity activity = open();
 

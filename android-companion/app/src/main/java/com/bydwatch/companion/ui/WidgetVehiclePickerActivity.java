@@ -82,7 +82,10 @@ public class WidgetVehiclePickerActivity extends AppCompatActivity {
                 String identity = VehicleMeta.displayIdentity(car,
                         configStore != null && configStore.isVehicleShowPlate(car.vin),
                         configStore != null ? configStore.getVehiclePlate(car.vin) : "");
-                String meta = identity + " · " + car.watchShortLabel();
+                String custom = configStore.resolveVehicleCustomName(car.vin);
+                String displayName = (custom != null && !custom.trim().isEmpty())
+                        ? custom.trim() : car.watchShortLabel();
+                String meta = identity + " · " + displayName;
                 VehicleStatus st = repository != null ? repository.getStatusForVin(car.vin) : null;
                 if (st != null) {
                     meta = identity + " · " + st.soc + "% · " + st.rangeKm + " km";
@@ -92,7 +95,7 @@ public class WidgetVehiclePickerActivity extends AppCompatActivity {
                         meta = identity + " · " + live.soc + "% · " + live.rangeKm + " km";
                     }
                 }
-                container.addView(buildRow(container, car.vin, car.watchShortLabel(), meta, bound));
+                container.addView(buildRow(container, car.vin, displayName, meta, bound));
             }
         }
     }

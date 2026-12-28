@@ -17,3 +17,6 @@
 -keep class com.bydwatch.companion.ui.WidgetSyncJobService
 -keep class com.bydwatch.companion.ui.QuickControlTileService
 -keep class com.bydwatch.companion.wear.WearBridgeService
+-keep class com.bydwatch.companion.automation.AutomationsActivity
+-keep class com.bydwatch.companion.automation.GeofencePickerActivity
+-keep class com.bydwatch.companion.automation.AutomationActionReceiver

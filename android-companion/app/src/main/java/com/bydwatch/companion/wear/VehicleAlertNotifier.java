@@ -13,7 +13,9 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
+import com.bydwatch.companion.BydWatchApp;
 import com.bydwatch.companion.R;
+import com.bydwatch.companion.data.ConfigStore;
 import com.bydwatch.companion.model.VehicleStatus;
 import com.bydwatch.companion.ui.MainActivity;
 
@@ -46,9 +48,14 @@ public final class VehicleAlertNotifier {
         }
 
         long now = System.currentTimeMillis();
-        String carLabel = (status.modelName != null && !status.modelName.isEmpty())
-                ? status.modelName
-                : "Vehicle";
+        BydWatchApp app = BydWatchApp.getInstance();
+        ConfigStore configStore = app != null ? app.getConfigStore() : null;
+        String vin = status.vin != null && !status.vin.trim().isEmpty()
+                ? status.vin : (configStore != null ? configStore.getVin() : "");
+        String carLabel = configStore != null
+                ? configStore.resolveVehicleDisplayName(vin, status.modelName)
+                : ((status.modelName != null && !status.modelName.isEmpty())
+                        ? status.modelName : "Vehicle");
 
         // 1. Unlocked grace period check
         if (!status.locked) {

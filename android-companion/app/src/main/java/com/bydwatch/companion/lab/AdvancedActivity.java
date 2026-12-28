@@ -59,7 +59,6 @@ public class AdvancedActivity extends AppCompatActivity {
     private SwitchMaterial switchMicrogMaps;
     private SwitchMaterial switchShowWatchBridgeMenu;
     private SwitchMaterial switchShowOverdriveMenu;
-    private RadioGroup rgControlsVisibility;
     private EditText etBase;
     private RadioGroup rgTop;
     private RadioGroup rgMore;
@@ -116,7 +115,6 @@ public class AdvancedActivity extends AppCompatActivity {
         switchMicrogMaps = findViewById(R.id.switchAdvMicrogMaps);
         switchShowWatchBridgeMenu = findViewById(R.id.switchAdvShowWatchBridgeMenu);
         switchShowOverdriveMenu = findViewById(R.id.switchAdvShowOverdriveMenu);
-        rgControlsVisibility = findViewById(R.id.rgAdvControlsVisibility);
         etBase = findViewById(R.id.etAdvBaseUrl);
         rgTop = findViewById(R.id.rgAdvTopPages);
         rgMore = findViewById(R.id.rgAdvMorePages);
@@ -288,13 +286,8 @@ public class AdvancedActivity extends AppCompatActivity {
     private String displayNameFor(String vin) {
         String key = OverdriveSession.normalizeVin(vin);
         if (configStore != null) {
-            String custom = configStore.getVehicleCustomName(key);
-            if (custom != null && !custom.trim().isEmpty()) return custom.trim();
-            for (VehicleSummary car : vehicles) {
-                if (car != null && OverdriveSession.normalizeVin(car.vin).equals(key)) {
-                    return VehicleSummary.formatDisplayModel(car.watchShortLabel());
-                }
-            }
+            String resolved = configStore.resolveVehicleDisplayName(key, null);
+            if (!"Vehicle".equals(resolved)) return resolved;
         }
         return VehicleMeta.maskVin(key);
     }
@@ -746,7 +739,6 @@ public class AdvancedActivity extends AppCompatActivity {
                     && VehicleStatusBroadcaster.MICROG_TARGET_PACKAGE.equals(
                             configStore.getVehicleStatusTargetPackage()));
         }
-        checkControlsVisibility(CarWebPrefs.overdriveControlsVisibility(this));
         checkDefaultLiveView(CarWebPrefs.defaultLiveView(this));
         if (etSessionTtl != null) {
             etSessionTtl.setText(String.valueOf(configStore != null
@@ -799,7 +791,6 @@ public class AdvancedActivity extends AppCompatActivity {
         if (switchMicrogMaps != null) switchMicrogMaps.setChecked(false);
         if (switchShowWatchBridgeMenu != null) switchShowWatchBridgeMenu.setChecked(false);
         if (switchShowOverdriveMenu != null) switchShowOverdriveMenu.setChecked(false);
-        checkControlsVisibility(CarWebPrefs.CONTROLS_HIDDEN);
         checkDefaultLiveView(CarWebPrefs.LIVE_VIEW_GRID);
         if (etSessionTtl != null) {
             etSessionTtl.setText(String.valueOf(ConfigStore.DEFAULT_SESSION_TTL_MINUTES));
@@ -877,7 +868,6 @@ public class AdvancedActivity extends AppCompatActivity {
     private void persistAndFinish(int ttlMinutes, float capacityKwh,
                                   String targetVin, String rawBase, String page) {
         CarWebPrefs.setHideUrlBar(this, switchHideUrl.isChecked());
-        CarWebPrefs.setOverdriveControlsVisibility(this, selectedControlsVisibility());
         CarWebPrefs.setDefaultLiveView(this, selectedDefaultLiveView());
         if (configStore != null) {
             configStore.setSessionTtlMinutes(ttlMinutes);
@@ -921,26 +911,7 @@ public class AdvancedActivity extends AppCompatActivity {
         }
     }
 
-    private void checkControlsVisibility(String visibility) {
-        if (rgControlsVisibility == null) return;
-        int id;
-        if (CarWebPrefs.CONTROLS_ALWAYS.equals(visibility)) {
-            id = R.id.rbAdvControlsAlways;
-        } else if (CarWebPrefs.CONTROLS_CONNECTED.equals(visibility)) {
-            id = R.id.rbAdvControlsConnected;
-        } else {
-            id = R.id.rbAdvControlsHidden;
-        }
-        rgControlsVisibility.check(id);
-    }
 
-    private String selectedControlsVisibility() {
-        if (rgControlsVisibility == null) return CarWebPrefs.CONTROLS_HIDDEN;
-        int id = rgControlsVisibility.getCheckedRadioButtonId();
-        if (id == R.id.rbAdvControlsAlways) return CarWebPrefs.CONTROLS_ALWAYS;
-        if (id == R.id.rbAdvControlsConnected) return CarWebPrefs.CONTROLS_CONNECTED;
-        return CarWebPrefs.CONTROLS_HIDDEN;
-    }
 
     private void checkDefaultLiveView(String mode) {
         if (rgLiveViewMode == null) return;

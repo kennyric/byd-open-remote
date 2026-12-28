@@ -176,21 +176,36 @@ public class JourneyListActivity extends AppCompatActivity {
     /** "BYD Atto 3" from the account's vehicle list, optionally disambiguated by its VIN tail. */
     static String formatCarBadgeLabel(@Nullable String vin, @Nullable List<VehicleSummary> vehicles,
                                       boolean includeVinSuffix) {
-        String modelName = null;
-        if (vin != null && vehicles != null) {
-            for (VehicleSummary car : vehicles) {
-                if (car == null || car.vin == null) continue;
-                if (car.vin.equalsIgnoreCase(vin)) {
-                    modelName = car.modelName;
-                    break;
-                }
+        return formatCarBadgeLabel(vin, vehicles, null, includeVinSuffix);
+    }
+
+    static String formatCarBadgeLabel(@Nullable String vin, @Nullable List<VehicleSummary> vehicles,
+                                      @Nullable ConfigStore configStore,
+                                      boolean includeVinSuffix) {
+        String label = null;
+        if (configStore != null && vin != null && !vin.trim().isEmpty()) {
+            String custom = configStore.resolveVehicleCustomName(vin);
+            if (custom != null && !custom.trim().isEmpty()) {
+                label = custom.trim();
             }
         }
-        if (modelName == null || modelName.trim().isEmpty()
-                || VehicleSummary.isGenericModelName(modelName)) {
-            modelName = "BYD";
+        if (label == null) {
+            String modelName = null;
+            if (vin != null && vehicles != null) {
+                for (VehicleSummary car : vehicles) {
+                    if (car == null || car.vin == null) continue;
+                    if (car.vin.equalsIgnoreCase(vin)) {
+                        modelName = car.modelName;
+                        break;
+                    }
+                }
+            }
+            if (modelName == null || modelName.trim().isEmpty()
+                    || VehicleSummary.isGenericModelName(modelName)) {
+                modelName = "BYD";
+            }
+            label = modelName.trim();
         }
-        String label = modelName.trim();
         if (includeVinSuffix && vin != null && vin.length() >= 4) {
             label = label + " \u00B7 " + vin.substring(vin.length() - 4);
         }
@@ -241,7 +256,7 @@ public class JourneyListActivity extends AppCompatActivity {
                     JourneyTimeline.Point b = timeline.get(end);
                     entries.add(new TripEntry(
                             vin,
-                            formatCarBadgeLabel(vin, knownVehicles, false),
+                            formatCarBadgeLabel(vin, knownVehicles, cfg, false),
                             a.ts, b.ts, meters, end - start + 1,
                             a.lat, a.lng, b.lat, b.lng));
                 }
@@ -258,7 +273,7 @@ public class JourneyListActivity extends AppCompatActivity {
                 for (int i = 0; i < entries.size(); i++) {
                     TripEntry entry = entries.get(i);
                     entries.set(i, entry.relabel(
-                            formatCarBadgeLabel(entry.vin, knownVehicles, true)));
+                            formatCarBadgeLabel(entry.vin, knownVehicles, cfg, true)));
                 }
             }
 
@@ -286,7 +301,7 @@ public class JourneyListActivity extends AppCompatActivity {
         if (distinctTripVins.size() < 2) return;
         rowFilters.addView(filterChip(getString(R.string.journeys_filter_all), null));
         for (String vin : distinctTripVins) {
-            rowFilters.addView(filterChip(formatCarBadgeLabel(vin, vehicles, false), vin));
+            rowFilters.addView(filterChip(formatCarBadgeLabel(vin, vehicles, configStore(), false), vin));
         }
     }
 

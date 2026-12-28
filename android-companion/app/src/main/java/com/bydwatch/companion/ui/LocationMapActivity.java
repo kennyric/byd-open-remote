@@ -192,7 +192,13 @@ public class LocationMapActivity extends AppCompatActivity {
             soc = status.soc;
             rangeKm = status.rangeKm;
             charging = status.isCharging();
-            if (label == null || label.trim().isEmpty()) label = status.modelName;
+            if (label == null || label.trim().isEmpty()) {
+                label = configStore != null
+                        ? configStore.resolveVehicleDisplayName(
+                                status.vin != null && !status.vin.isEmpty() ? status.vin : configStore.getVin(),
+                                status.modelName)
+                        : status.modelName;
+            }
         }
     }
 

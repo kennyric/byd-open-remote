@@ -90,6 +90,7 @@ public class WidgetSyncJobService extends JobService {
     public static boolean isSchedulerNeeded(Context context) {
         if (hasAnyActiveWidgets(context)) return true;
         if (isCharging(context)) return true;
+        if (com.bydwatch.companion.automation.AutomationStore.anyAlertsEnabled(context)) return true;
         BydWatchApp app = resolveApp(context);
         ConfigStore cfg = app != null ? app.getConfigStore() : null;
         return cfg != null && cfg.isDriveTrackingEnabled();

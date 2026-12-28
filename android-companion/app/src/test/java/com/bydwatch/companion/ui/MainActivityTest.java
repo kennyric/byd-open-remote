@@ -2019,7 +2019,7 @@ public class MainActivityTest {
         ShadowLooper.idleMainLooper();
         assertFalse(swipeRefresh.isEnabled());
 
-        navView.getMenu().performIdentifierAction(R.id.nav_controls, 0);
+        activity.findViewById(R.id.navTabControls).performClick();
         ShadowLooper.idleMainLooper();
         assertTrue(swipeRefresh.isEnabled());
 
@@ -2041,48 +2041,8 @@ public class MainActivityTest {
         assertEquals(0, fakeGateway.fetchRealtimeCalls.get());
     }
 
-    @Test
-    public void overdriveControlsCardIsHiddenByDefault() {
-        CarWebPrefs.reset(activity);
-
-        goToControlsPage();
-
-        assertEquals(View.GONE,
-                activity.findViewById(R.id.cardOverdriveControls).getVisibility());
-    }
-
-    @Test
-    public void alwaysShowOverdriveControlsCardIgnoresConnection() {
-        CarWebPrefs.reset(activity);
-        CarWebPrefs.setOverdriveControlsVisibility(activity, CarWebPrefs.CONTROLS_ALWAYS);
-
-        controller.pause().stop().start().resume();
-        ShadowLooper.idleMainLooper();
-        goToControlsPage();
-
-        assertEquals(View.VISIBLE,
-                activity.findViewById(R.id.cardOverdriveControls).getVisibility());
-        TextView status = activity.findViewById(R.id.tvOverdriveControlsStatus);
-        assertEquals("Not connected", status.getText().toString());
-    }
-
-    @Test
-    public void onlyWhenConnectedKeepsCardHiddenWithoutACar() {
-        CarWebPrefs.reset(activity);
-        CarWebPrefs.setOverdriveControlsVisibility(activity, CarWebPrefs.CONTROLS_CONNECTED);
-
-        controller.pause().stop().start().resume();
-        ShadowLooper.idleMainLooper();
-        goToControlsPage();
-
-        assertEquals(View.GONE,
-                activity.findViewById(R.id.cardOverdriveControls).getVisibility());
-    }
-
     private void goToControlsPage() {
-        com.google.android.material.navigation.NavigationView navView =
-                activity.findViewById(R.id.navView);
-        navView.getMenu().performIdentifierAction(R.id.nav_controls, 0);
+        activity.findViewById(R.id.navTabControls).performClick();
         ShadowLooper.idleMainLooper();
     }
 

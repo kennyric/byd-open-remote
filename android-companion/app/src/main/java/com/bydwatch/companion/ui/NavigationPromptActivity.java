@@ -35,7 +35,13 @@ public class NavigationPromptActivity extends AppCompatActivity {
                 lat = cached.latitude;
                 lng = cached.longitude;
                 if (label == null || label.trim().isEmpty()) {
-                    label = cached.modelName;
+                    com.bydwatch.companion.BydWatchApp app = com.bydwatch.companion.BydWatchApp.getInstance();
+                    com.bydwatch.companion.data.ConfigStore cfg = app != null ? app.getConfigStore() : null;
+                    label = cfg != null
+                            ? cfg.resolveVehicleDisplayName(
+                                    cached.vin != null && !cached.vin.isEmpty() ? cached.vin : cfg.getVin(),
+                                    cached.modelName)
+                            : cached.modelName;
                 }
             }
         }

@@ -440,7 +440,19 @@ public class SecureConfigStore implements ConfigStore {
     @Override
     public String getVehicleCustomName(String vin) {
         if (vin == null || vin.trim().isEmpty()) return "";
-        String name = readVehicleCustomNames().optString(vin.trim(), "");
+        String target = vin.trim();
+        JSONObject names = readVehicleCustomNames();
+        String name = names.optString(target, "");
+        if (name == null || name.trim().isEmpty()) {
+            java.util.Iterator<String> keys = names.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                if (k != null && k.trim().equalsIgnoreCase(target)) {
+                    name = names.optString(k, "");
+                    break;
+                }
+            }
+        }
         return name != null ? name.trim() : "";
     }
 

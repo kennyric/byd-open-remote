@@ -312,6 +312,11 @@ public class BydRepository {
             statusByVin.put(updated.vin, updated);
             bumpGeneration(updated.vin);
             LocationStore.recordStatus(BydWatchApp.getInstance(), updated, "status-other");
+            BydWatchApp app = BydWatchApp.getInstance();
+            if (app != null) {
+                com.bydwatch.companion.automation.AutomationNotifier.evaluateStatus(
+                        app, updated.vin, updated);
+            }
         }
     }
 
@@ -333,6 +338,12 @@ public class BydRepository {
             if (status.vin != null && !status.vin.isEmpty()) bumpGeneration(status.vin);
             if (configStore != null) {
                 configStore.setLastVehicleOn(status.vehicleOn, System.currentTimeMillis());
+            }
+            BydWatchApp alertApp = BydWatchApp.getInstance();
+            if (alertApp != null) {
+                String targetVin = (status.vin != null && !status.vin.isEmpty())
+                        ? status.vin : (configStore != null ? configStore.getVin() : "");
+                com.bydwatch.companion.automation.AutomationNotifier.evaluateStatus(alertApp, targetVin, status);
             }
             if (status.vin != null && !status.vin.isEmpty()) statusByVin.put(status.vin, status);
             for (StatusListener listener : statusListeners) {

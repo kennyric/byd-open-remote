@@ -145,12 +145,18 @@ public final class BatteryActivity extends AppCompatActivity {
         if (shareJson != null) shareJson.setOnClickListener(v -> shareJson());
 
         load();
+        com.bydwatch.companion.ui.V2BottomNav.bind(
+                this, com.bydwatch.companion.ui.V2BottomNav.TAB_BATTERY,
+                configStore != null ? configStore.getVin() : "");
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         load();
+        com.bydwatch.companion.ui.V2BottomNav.bind(
+                this, com.bydwatch.companion.ui.V2BottomNav.TAB_BATTERY,
+                configStore != null ? configStore.getVin() : "");
     }
 
     private void selectRange(int checkedId) {

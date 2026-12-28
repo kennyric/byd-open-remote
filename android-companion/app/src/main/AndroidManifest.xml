@@ -96,6 +96,19 @@
             android:label="@string/map_title" />
 
         <activity
+            android:name=".automation.AutomationsActivity"
+            android:exported="false"
+            android:label="@string/auto_title"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".automation.GeofencePickerActivity"
+            android:exported="false"
+            android:label="@string/auto_picker_title"
+            android:parentActivityName=".automation.AutomationsActivity"
+            android:windowSoftInputMode="adjustNothing" />
+
+        <activity
             android:name=".lab.CarWebActivity"
             android:exported="false"
             android:label="@string/overdrive_title"
@@ -182,6 +195,10 @@
 
         <receiver
             android:name=".ui.WidgetActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".automation.AutomationActionReceiver"
             android:exported="false" />
 
         <receiver
