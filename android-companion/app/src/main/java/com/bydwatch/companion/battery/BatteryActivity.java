@@ -306,7 +306,11 @@ public final class BatteryActivity extends AppCompatActivity {
         if (summary.sessions == null || summary.sessions.isEmpty()) {
             return context.getString(R.string.battery_no_value);
         }
-        return formatDurationText(context, summary.sessions.get(0).durationMin);
+        BatteryStats.ChargeSession session = summary.sessions.get(0);
+        String duration = formatDurationText(context, session.durationMin);
+        return session.inferred
+                ? context.getString(R.string.battery_chip_estimated_fmt, duration)
+                : duration;
     }
 
     static String formatLastChargeCaption(Context context, BatteryStats.Summary summary) {
@@ -316,7 +320,9 @@ public final class BatteryActivity extends AppCompatActivity {
         BatteryStats.ChargeSession session = summary.sessions.get(0);
         String type = context.getString(session.dc
                 ? R.string.battery_dc_fast
-                : R.string.battery_charge_type_ac);
+                : (session.inferred
+                        ? R.string.battery_charge_type_estimated
+                        : R.string.battery_charge_type_ac));
         return context.getString(R.string.battery_last_charge_caption_fmt,
                 type, session.startSoc, session.endSoc, formatOne(session.kwh));
     }
@@ -381,10 +387,18 @@ public final class BatteryActivity extends AppCompatActivity {
 
         if (item.isCharge()) {
             BatteryStats.ChargeSession session = item.charge;
-            title.setText(getString(session.dc
-                            ? R.string.battery_dc_fast_title_fmt
-                            : R.string.battery_ac_charge_title_fmt,
-                    formatDuration(session.durationMin)));
+            if (session.inferred && !session.dc) {
+                title.setText(R.string.battery_charge_estimated_title);
+            } else if (session.inferred) {
+                title.setText(getString(R.string.battery_dc_fast_title_fmt,
+                        getString(R.string.battery_chip_estimated_fmt,
+                                formatDuration(session.durationMin))));
+            } else {
+                title.setText(getString(session.dc
+                                ? R.string.battery_dc_fast_title_fmt
+                                : R.string.battery_ac_charge_title_fmt,
+                        formatDuration(session.durationMin)));
+            }
             sub.setText(formatRowTimeRange(session.startTs, session.endTs, session.endEstimated));
             soc.setText(getString(R.string.battery_row_soc_fmt,
                     session.startSoc, session.endSoc));
@@ -394,7 +408,9 @@ public final class BatteryActivity extends AppCompatActivity {
                     : getString(R.string.battery_discharge_soc_fmt, -change));
             kwh.setText(getString(R.string.battery_session_kwh_fmt, formatOne(session.kwh)));
             cost.setVisibility(View.VISIBLE);
-            cost.setText(formatRupiah(session.costRp));
+            cost.setText(session.inferred && !session.dc
+                    ? getString(R.string.battery_chip_estimated_fmt, formatRupiah(session.costRp))
+                    : formatRupiah(session.costRp));
             if (meta != null) {
                 meta.setVisibility(View.GONE);
                 meta.setText("");
@@ -478,25 +494,35 @@ public final class BatteryActivity extends AppCompatActivity {
         SocChartView dialogChart = view.findViewById(R.id.dialogSocChart);
         ChipGroup chips = view.findViewById(R.id.chipGroupSession);
 
-        title.setText(session.dc ? R.string.battery_dc_fast : R.string.battery_ac_charge);
+        title.setText(session.dc
+                ? R.string.battery_dc_fast
+                : (session.inferred
+                        ? R.string.battery_charge_estimated
+                        : R.string.battery_ac_charge));
         sub.setText(formatSessionSub(session));
 
         dialogChart.setData(pointsInRange(session.startTs, session.endTs), Collections.emptyList());
 
         chips.removeAllViews();
         String duration = formatDuration(session.durationMin);
-        String avgKw = getString(R.string.battery_chip_avg_kw_fmt, formatOne(session.avgKw));
-        if (session.endEstimated) {
-            addChip(chips, getString(R.string.battery_chip_estimated_fmt, duration));
-            addChip(chips, getString(R.string.battery_chip_estimated_fmt, avgKw));
+        if (session.inferred && !session.dc) {
+            addChip(chips, getString(R.string.battery_chip_window_fmt, duration));
+            addChip(chips, getString(R.string.battery_chip_estimated_fmt,
+                    formatRupiah(session.costRp)));
         } else {
-            addChip(chips, duration);
-            addChip(chips, avgKw);
-        }
-        addChip(chips, formatRupiah(session.costRp));
-        if (session.impliedCapacityKwh != null) {
-            addChip(chips, getString(R.string.battery_chip_implied_fmt,
-                    formatOne(session.impliedCapacityKwh)));
+            String avgKw = getString(R.string.battery_chip_avg_kw_fmt, formatOne(session.avgKw));
+            if (session.endEstimated) {
+                addChip(chips, getString(R.string.battery_chip_estimated_fmt, duration));
+                addChip(chips, getString(R.string.battery_chip_estimated_fmt, avgKw));
+            } else {
+                addChip(chips, duration);
+                addChip(chips, avgKw);
+            }
+            addChip(chips, formatRupiah(session.costRp));
+            if (session.impliedCapacityKwh != null) {
+                addChip(chips, getString(R.string.battery_chip_implied_fmt,
+                        formatOne(session.impliedCapacityKwh)));
+            }
         }
 
         new AlertDialog.Builder(this)

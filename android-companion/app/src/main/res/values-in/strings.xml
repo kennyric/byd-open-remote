@@ -513,6 +513,7 @@
     <string name="battery_tile_last_charge">Pengisian terakhir</string>
     <string name="battery_tile_last_full">Pengisian 100% terakhir</string>
     <string name="battery_charge_type_ac">AC</string>
+    <string name="battery_charge_type_estimated">Est.</string>
     <string name="battery_health_caption_fmt">%1$s dari %2$s kWh</string>
     <string name="battery_energy_caption_fmt">kWh · %1$s · %2$s</string>
     <string name="battery_energy_caption_no_cost_fmt">kWh · %1$s</string>
@@ -535,6 +536,8 @@
     <string name="battery_activity">Aktivitas</string>
     <string name="battery_no_activity">Belum ada aktivitas baterai</string>
     <string name="battery_ac_charge">Pengisian AC</string>
+    <string name="battery_charge_estimated">Pengisian (estimasi)</string>
+    <string name="battery_charge_estimated_title">Pengisian · estimasi</string>
     <string name="battery_dc_fast">DC cepat</string>
     <string name="battery_discharge">Pengosongan</string>
     <string name="battery_ac_charge_title_fmt">Pengisian AC · %1$s</string>
@@ -564,6 +567,7 @@
     <string name="battery_chip_duration_hm_fmt">%1$dj %2$dm</string>
     <string name="battery_chip_avg_kw_fmt">rata-rata %1$s kW</string>
     <string name="battery_chip_estimated_fmt">~%1$s</string>
+    <string name="battery_chip_window_fmt">Dalam %1$s</string>
     <string name="battery_chip_implied_fmt">~%1$s kWh terpakai</string>
     <string name="battery_chip_energy_set_capacity">Atur kapasitas untuk kWh</string>
     <string name="battery_summary_current">Saat ini</string>

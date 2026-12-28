@@ -948,4 +948,205 @@ public class BatteryStatsTest {
         assertEquals(0.0, negativeCapacity.get(0).kwh, 1e-9);
         assertNull(negativeCapacity.get(0).estimatedKwhPer100Km);
     }
+
+    @Test
+    public void ownerDec2026ExportDetectsUnloggedChargesAndSplitsDischarges() {
+        // Real timestamps/SOC/odometer from the owner's 22-28 Dec export (30.08 kWh pack).
+        List<BatteryPoint> points = Arrays.asList(
+                // 22 Dec unlogged charge (+17%, 0 km)
+                drive(1797964591L, 51, 19843),
+                drive(1797976914L, 68, 19843),
+                // Drive down to 34%
+                drive(1797986836L, 68, 19843),
+                drive(1797987354L, 45, 19866),
+                drive(1798017232L, 34, 19912),
+                // 23 Dec observed AC charge (23% -> 99% active, then 100% within 9 min)
+                point(1798026869L, 23, VehicleStatus.CHARGING_ACTIVE, null, 19923),
+                point(1798063300L, 99, VehicleStatus.CHARGING_ACTIVE, null, 19923),
+                drive(1798063819L, 100, 19923),
+                // 24 Dec driving with small regen bounces (48 -> 49 -> 50 -> 49 -> 50)
+                drive(1798097863L, 48, 20031),
+                drive(1798098181L, 49, 20036),
+                drive(1798098571L, 50, 20040),
+                drive(1798098865L, 49, 20040),
+                drive(1798100203L, 50, 20048),
+                drive(1798148848L, 39, 20102),
+                // 24-25 Dec unlogged DC charge inside 4h 17m poll gap (+56%, +15 km)
+                drive(1798164270L, 95, 20117),
+                // 25-28 Dec drive and parked LFP rebound (43 -> 49, +6%)
+                drive(1798400858L, 43, 20263),
+                drive(1798415058L, 49, 20263),
+                drive(1798422229L, 49, 20263));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 30.08f, 2050f, 2500f);
+
+        assertEquals(3, sessions.size());
+
+        BatteryStats.ChargeSession first = sessions.get(0);
+        assertEquals(51, first.startSoc);
+        assertEquals(68, first.endSoc);
+        assertTrue(first.inferred);
+        assertFalse(first.dc);
+        assertTrue(first.endEstimated);
+        assertFalse(first.hasPower);
+        assertEquals(0.17 * 30.08, first.kwh, 1e-6);
+
+        BatteryStats.ChargeSession second = sessions.get(1);
+        assertEquals(23, second.startSoc);
+        assertEquals(100, second.endSoc);
+        assertFalse(second.inferred);
+        assertFalse(second.dc);
+        assertFalse(second.endEstimated);
+
+        BatteryStats.ChargeSession third = sessions.get(2);
+        assertEquals(1798148848L, third.startTs);
+        assertEquals(1798164270L, third.endTs);
+        assertEquals(39, third.startSoc);
+        assertEquals(95, third.endSoc);
+        assertTrue(third.inferred);
+        assertFalse(third.dc);
+        assertTrue(third.endEstimated);
+        assertFalse(third.hasPower);
+        assertEquals(0.56 * 30.08, third.kwh, 1e-6);
+
+        List<BatteryStats.DischargeSession> discharges =
+                BatteryStats.discharges(points, 30.08f);
+
+        assertEquals(3, discharges.size());
+
+        assertEquals(68, discharges.get(0).startSoc);
+        assertEquals(34, discharges.get(0).endSoc);
+        assertEquals(Integer.valueOf(69), discharges.get(0).distanceKm);
+
+        assertEquals(100, discharges.get(1).startSoc);
+        assertEquals(39, discharges.get(1).endSoc);
+        assertEquals(Integer.valueOf(179), discharges.get(1).distanceKm);
+        assertEquals(10.25, discharges.get(1).estimatedKwhPer100Km, 0.05);
+
+        assertEquals(95, discharges.get(2).startSoc);
+        assertEquals(49, discharges.get(2).endSoc);
+        assertEquals(Integer.valueOf(146), discharges.get(2).distanceKm);
+        assertEquals(9.48, discharges.get(2).estimatedKwhPer100Km, 0.05);
+    }
+
+    @Test
+    public void shortGapInferredChargeAboveElevenKwIsClassifiedAsDcFast() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 39, 20102),
+                drive(35L * 60L, 95, 20102));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 30.08f, 2000f, 3000f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        double expectedKwh = 0.56 * 30.08;
+        assertTrue(session.inferred);
+        assertTrue(session.dc);
+        assertTrue(session.endEstimated);
+        assertFalse(session.hasPower);
+        assertEquals(expectedKwh, session.kwh, 1e-6);
+        assertTrue(session.avgKw > 11.0);
+        assertEquals(expectedKwh * 3000.0, session.costRp, 1e-3);
+    }
+
+    @Test
+    public void multiStepNonChargingRiseMergesIntoOneSessionAndSkipsInteriorInDischarges() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 50, 1000),
+                drive(600L, 39, 1000),
+                drive(1200L, 65, 1000),
+                drive(1800L, 95, 1000),
+                drive(3600L, 80, 1020));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 30.08f, 2000f, 3000f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        assertEquals(600L, session.startTs);
+        assertEquals(1800L, session.endTs);
+        assertEquals(39, session.startSoc);
+        assertEquals(95, session.endSoc);
+        assertTrue(session.inferred);
+        assertTrue(session.dc);
+
+        List<BatteryStats.DischargeSession> discharges =
+                BatteryStats.discharges(points, 30.08f);
+
+        assertEquals(2, discharges.size());
+        assertEquals(50, discharges.get(0).startSoc);
+        assertEquals(39, discharges.get(0).endSoc);
+        assertEquals(600L, discharges.get(0).endTs);
+        assertEquals(95, discharges.get(1).startSoc);
+        assertEquals(80, discharges.get(1).endSoc);
+        assertEquals(1800L, discharges.get(1).startTs);
+    }
+
+    @Test
+    public void smallEarlierReboundIsNotMergedAcrossGapIntoLaterCharge() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 43, 1000),
+                drive(4L * 3600L, 49, 1000),
+                drive(8L * 3600L, 95, 1000));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 30.08f, 2000f, 3000f);
+
+        assertEquals(1, sessions.size());
+        BatteryStats.ChargeSession session = sessions.get(0);
+        assertEquals(4L * 3600L, session.startTs);
+        assertEquals(8L * 3600L, session.endTs);
+        assertEquals(49, session.startSoc);
+        assertEquals(95, session.endSoc);
+        assertTrue(session.inferred);
+    }
+
+    @Test
+    public void adjacentGapSeparatedInferredChargesStaySeparateAndSplitDischarges() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 20, 1000),
+                drive(4L * 3600L, 50, 1000),
+                drive(10L * 3600L, 85, 1000),
+                drive(12L * 3600L, 70, 1030));
+
+        List<BatteryStats.ChargeSession> sessions =
+                BatteryStats.sessions(points, 60f, 2000f, 3000f);
+
+        assertEquals(2, sessions.size());
+        assertEquals(20, sessions.get(0).startSoc);
+        assertEquals(50, sessions.get(0).endSoc);
+        assertEquals(50, sessions.get(1).startSoc);
+        assertEquals(85, sessions.get(1).endSoc);
+
+        List<BatteryStats.DischargeSession> discharges =
+                BatteryStats.discharges(points, 60f);
+
+        assertEquals(1, discharges.size());
+        assertEquals(85, discharges.get(0).startSoc);
+        assertEquals(70, discharges.get(0).endSoc);
+        assertEquals(10L * 3600L, discharges.get(0).startTs);
+        assertEquals(12L * 3600L, discharges.get(0).endTs);
+    }
+
+    @Test
+    public void zeroOrNegativeCapacityOmitsInferredSessionButStillSplitsDischarges() {
+        List<BatteryPoint> points = Arrays.asList(
+                drive(0L, 80, 1000),
+                drive(3600L, 39, 1050),
+                drive(5L * 3600L, 95, 1065),
+                drive(8L * 3600L, 70, 1100));
+
+        assertTrue(BatteryStats.sessions(points, 0f, 2000f, 3000f).isEmpty());
+        assertTrue(BatteryStats.sessions(points, -5f, 2000f, 3000f).isEmpty());
+
+        List<BatteryStats.DischargeSession> discharges =
+                BatteryStats.discharges(points, 0f);
+        assertEquals(2, discharges.size());
+        assertEquals(80, discharges.get(0).startSoc);
+        assertEquals(39, discharges.get(0).endSoc);
+        assertEquals(95, discharges.get(1).startSoc);
+        assertEquals(70, discharges.get(1).endSoc);
+    }
 }

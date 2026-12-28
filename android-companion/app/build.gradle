@@ -74,8 +74,8 @@ android {
         applicationId 'com.bydopenremote.app'
         minSdk 26
         targetSdk 34
-        versionCode 24
-        versionName '2.0.0'
+        versionCode 25
+        versionName '2.0.1'
 
         buildConfigField "String", "CANONICAL_CERT_SHA256", "\"${canonicalCertSha256}\""
 

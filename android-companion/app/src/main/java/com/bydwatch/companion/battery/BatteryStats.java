@@ -33,6 +33,9 @@ public final class BatteryStats {
     /** Minimum distance before a consumption figure is considered meaningful. */
     public static final double MIN_CONSUMPTION_KM = 5.0;
 
+    /** Minimum net SOC rise across non-charging samples that proves an unlogged charge. */
+    public static final int MIN_INFERRED_CHARGE_SOC_DELTA = 12;
+
     private BatteryStats() {
     }
 
@@ -50,6 +53,7 @@ public final class BatteryStats {
         public final boolean dc;
         public final boolean hasPower;
         public final boolean endEstimated;
+        public final boolean inferred;
         @Nullable
         public final Double impliedCapacityKwh;
 
@@ -57,6 +61,14 @@ public final class BatteryStats {
                       double durationMin, double avgKw, double peakKw, double costRp,
                       boolean dc, boolean hasPower, boolean endEstimated,
                       @Nullable Double impliedCapacityKwh) {
+            this(startTs, endTs, startSoc, endSoc, kwh, durationMin, avgKw, peakKw, costRp,
+                    dc, hasPower, endEstimated, impliedCapacityKwh, false);
+        }
+
+        ChargeSession(long startTs, long endTs, int startSoc, int endSoc, double kwh,
+                      double durationMin, double avgKw, double peakKw, double costRp,
+                      boolean dc, boolean hasPower, boolean endEstimated,
+                      @Nullable Double impliedCapacityKwh, boolean inferred) {
             this.startTs = startTs;
             this.endTs = endTs;
             this.startSoc = startSoc;
@@ -70,6 +82,7 @@ public final class BatteryStats {
             this.hasPower = hasPower;
             this.endEstimated = endEstimated;
             this.impliedCapacityKwh = impliedCapacityKwh;
+            this.inferred = inferred;
         }
     }
 
@@ -154,8 +167,7 @@ public final class BatteryStats {
                 }
                 continue;
             }
-            boolean active = point.charging != null
-                    && point.charging == VehicleStatus.CHARGING_ACTIVE;
+            boolean active = isChargingActive(point);
             if (!active) {
                 if (current != null) {
                     maybeExtendAcrossGap(current, point);
@@ -181,6 +193,16 @@ public final class BatteryStats {
         if (current != null) {
             addSession(out, current, ratedKwh, acTariff, dcTariff);
         }
+        for (InferredSpan span : findInferredCharges(points)) {
+            ChargeSession session = buildInferredSession(span, ratedKwh, acTariff, dcTariff);
+            if (session != null) {
+                out.add(session);
+            }
+        }
+        Collections.sort(out, (a, b) -> {
+            int cmp = Long.compare(a.startTs, b.startTs);
+            return cmp != 0 ? cmp : Long.compare(a.endTs, b.endTs);
+        });
         return out;
     }
 
@@ -195,6 +217,8 @@ public final class BatteryStats {
             return new ArrayList<>();
         }
         List<DischargeSession> out = new ArrayList<>();
+        List<InferredSpan> inferred = findInferredCharges(points);
+        int spanIdx = 0;
         boolean active = false;
         long startTs = 0L;
         long endTs = 0L;
@@ -204,10 +228,14 @@ public final class BatteryStats {
         Integer lastOdo = null;
         int validOdoCount = 0;
         boolean odoMonotonic = true;
-        for (BatteryPoint point : points) {
+        for (int i = 0; i < points.size(); i++) {
+            BatteryPoint point = points.get(i);
+            while (spanIdx < inferred.size() && inferred.get(spanIdx).endIdx <= i) {
+                spanIdx++;
+            }
+            InferredSpan currentSpan = spanIdx < inferred.size() ? inferred.get(spanIdx) : null;
             if (point == null) continue;
-            boolean charging = point.charging != null
-                    && point.charging == VehicleStatus.CHARGING_ACTIVE;
+            boolean charging = isChargingActive(point);
             if (charging) {
                 if (active) {
                     addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc,
@@ -216,7 +244,10 @@ public final class BatteryStats {
                 }
                 continue;
             }
-            if (point.soc == null || point.soc <= 0 || point.soc > 100) continue;
+            if (currentSpan != null && i > currentSpan.startIdx && i < currentSpan.endIdx) {
+                continue;
+            }
+            if (!hasValidSoc(point)) continue;
             if (!active) {
                 active = true;
                 startTs = point.ts;
@@ -242,6 +273,11 @@ public final class BatteryStats {
                     lastOdo = point.odoKm;
                 }
                 validOdoCount++;
+            }
+            if (currentSpan != null && i == currentSpan.startIdx) {
+                addDischarge(out, ratedKwh, startTs, endTs, startSoc, endSoc,
+                        firstOdo, lastOdo, validOdoCount, odoMonotonic);
+                active = false;
             }
         }
         if (active) {
@@ -307,6 +343,111 @@ public final class BatteryStats {
         }
         if (odoDelta < 0 || odoDelta > MAX_ESTIMATED_ODO_DELTA_KM) return;
         builder.extendEnd(next.ts, next.soc);
+    }
+
+    private static boolean isChargingActive(@Nullable BatteryPoint point) {
+        return point != null
+                && point.charging != null
+                && point.charging == VehicleStatus.CHARGING_ACTIVE;
+    }
+
+    private static boolean hasValidSoc(@Nullable BatteryPoint point) {
+        return point != null
+                && point.soc != null
+                && point.soc > 0
+                && point.soc <= 100;
+    }
+
+    private static final class InferredSpan {
+        final int startIdx;
+        final int endIdx;
+        final BatteryPoint startPoint;
+        final BatteryPoint endPoint;
+
+        InferredSpan(int startIdx, int endIdx, BatteryPoint startPoint, BatteryPoint endPoint) {
+            this.startIdx = startIdx;
+            this.endIdx = endIdx;
+            this.startPoint = startPoint;
+            this.endPoint = endPoint;
+        }
+    }
+
+    private static List<InferredSpan> findInferredCharges(List<BatteryPoint> points) {
+        List<InferredSpan> out = new ArrayList<>();
+        int prevIdx = -1;
+        BatteryPoint prev = null;
+        int riseStartIdx = -1;
+        BatteryPoint riseStart = null;
+        int riseEndIdx = -1;
+        BatteryPoint riseEnd = null;
+        for (int i = 0; i < points.size(); i++) {
+            BatteryPoint point = points.get(i);
+            if (point == null || isChargingActive(point)) {
+                maybeEmitInferredSpan(out, riseStartIdx, riseEndIdx, riseStart, riseEnd);
+                prevIdx = -1;
+                prev = null;
+                riseStartIdx = -1;
+                riseStart = null;
+                riseEndIdx = -1;
+                riseEnd = null;
+                continue;
+            }
+            if (!hasValidSoc(point)) {
+                continue;
+            }
+            if (prev != null && point.ts > prev.ts && point.soc > prev.soc) {
+                if (riseStart != null && point.ts - prev.ts > MAX_CHARGING_GAP_SEC) {
+                    maybeEmitInferredSpan(out, riseStartIdx, riseEndIdx, riseStart, riseEnd);
+                    riseStartIdx = prevIdx;
+                    riseStart = prev;
+                } else if (riseStart == null) {
+                    riseStartIdx = prevIdx;
+                    riseStart = prev;
+                }
+                riseEndIdx = i;
+                riseEnd = point;
+            } else {
+                maybeEmitInferredSpan(out, riseStartIdx, riseEndIdx, riseStart, riseEnd);
+                riseStartIdx = -1;
+                riseStart = null;
+                riseEndIdx = -1;
+                riseEnd = null;
+            }
+            prevIdx = i;
+            prev = point;
+        }
+        maybeEmitInferredSpan(out, riseStartIdx, riseEndIdx, riseStart, riseEnd);
+        return out;
+    }
+
+    private static void maybeEmitInferredSpan(List<InferredSpan> out,
+                                              int startIdx, int endIdx,
+                                              @Nullable BatteryPoint start,
+                                              @Nullable BatteryPoint end) {
+        if (start != null && end != null && (end.soc - start.soc) >= MIN_INFERRED_CHARGE_SOC_DELTA) {
+            out.add(new InferredSpan(startIdx, endIdx, start, end));
+        }
+    }
+
+    @Nullable
+    private static ChargeSession buildInferredSession(InferredSpan span, float ratedKwh,
+                                                      float acTariff, float dcTariff) {
+        if (ratedKwh <= 0f) {
+            return null;
+        }
+        int socDelta = span.endPoint.soc - span.startPoint.soc;
+        if (socDelta < MIN_INFERRED_CHARGE_SOC_DELTA) {
+            return null;
+        }
+        double kwh = socDelta / 100.0 * ratedKwh;
+        double durationMin = Math.max(0L, span.endPoint.ts - span.startPoint.ts) / 60.0;
+        double avgKw = durationMin > 0.0 ? kwh / (durationMin / 60.0) : 0.0;
+        boolean dc = avgKw > 11.0;
+        double tariff = dc ? dcTariff : acTariff;
+        double costRp = tariff > 0f ? kwh * tariff : 0.0;
+        return new ChargeSession(span.startPoint.ts, span.endPoint.ts,
+                span.startPoint.soc, span.endPoint.soc, kwh, durationMin,
+                avgKw, 0.0, costRp, dc, false, true, null, true);
     }
 
     private static boolean isKnownNonCharging(@Nullable Integer charging) {

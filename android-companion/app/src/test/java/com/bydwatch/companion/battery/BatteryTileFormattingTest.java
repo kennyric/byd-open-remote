@@ -121,6 +121,29 @@ public class BatteryTileFormattingTest {
     }
 
     @Test
+    public void lastChargeTileFormatsInferredEstimatedAndInferredDcSessions() {
+        BatteryStats.ChargeSession inferredUnknown = new BatteryStats.ChargeSession(
+                0L, 257L * 60L, 39, 95, 16.84, 257.0, 3.93, 0.0, 34522.0,
+                false, false, true, null, true);
+        BatteryStats.Summary unknownSummary = summary(
+                Collections.singletonList(inferredUnknown), 16.84, null);
+
+        assertEquals("~4h 17m", BatteryActivity.formatLastChargeValue(context(), unknownSummary));
+        assertEquals("Est. · 39% → 95% · +16.8 kWh",
+                BatteryActivity.formatLastChargeCaption(context(), unknownSummary));
+
+        BatteryStats.ChargeSession inferredDc = new BatteryStats.ChargeSession(
+                0L, 35L * 60L, 39, 95, 16.84, 35.0, 28.87, 0.0, 50520.0,
+                true, false, true, null, true);
+        BatteryStats.Summary dcSummary = summary(
+                Collections.singletonList(inferredDc), 16.84, null);
+
+        assertEquals("~35 min", BatteryActivity.formatLastChargeValue(context(), dcSummary));
+        assertEquals("DC fast · 39% → 95% · +16.8 kWh",
+                BatteryActivity.formatLastChargeCaption(context(), dcSummary));
+    }
+
+    @Test
     public void lastFullTileFormatsDateAndTimeOrNone() {
         long fullTs = ts(2026, 12, 15, 6, 53);
         Context context = context();
