@@ -6,6 +6,8 @@ import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -43,6 +45,8 @@ public class LocationMapActivity extends AppCompatActivity {
     public static final String EXTRA_LABEL = "extra_label";
 
     private static final int REQ_MY_LOCATION = 41;
+    /** A refresh that never answers must not leave the button dead forever. */
+    private static final long REFRESH_WATCHDOG_MS = 25_000L;
 
     static final float FIT_SIDE_MARGIN_DP = 64f;
     static final float FIT_TOP_MARGIN_DP = 52f;
@@ -70,8 +74,11 @@ public class LocationMapActivity extends AppCompatActivity {
 
     private boolean carLocationFitted;
 
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable refreshWatchdog = this::stopRefreshing;
+
     private final BydRepository.StatusListener statusListener =
-            status -> runOnUiThread(() -> applyStatus(status));
+            status -> runOnUiThread(() -> applyStatus(status, false));
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -98,6 +105,8 @@ public class LocationMapActivity extends AppCompatActivity {
         bindSheet();
         findViewById(R.id.btnMapBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnMapMyLocation).setOnClickListener(v -> showMyLocation());
+        View btnRefresh = findViewById(R.id.btnMapRefresh);
+        if (btnRefresh != null) btnRefresh.setOnClickListener(v -> refreshFromMap());
 
         if (hasCarCoordinates(lat, lng)) {
             surface.setCar(lat, lng, heading);
@@ -316,8 +325,8 @@ public class LocationMapActivity extends AppCompatActivity {
         }
     }
 
-    /** A status arrived from an overall sync elsewhere in the app. */
-    private void applyStatus(@Nullable VehicleStatus status) {
+    /** A status arrived from the refresh button or an overall sync elsewhere in the app. */
+    private void applyStatus(@Nullable VehicleStatus status, boolean recenterOnCar) {
         if (status == null || !status.hasLocation() || isFinishing() || isDestroyed()) return;
         boolean firstLocation = !carLocationFitted;
         lat = status.latitude;
@@ -337,9 +346,73 @@ public class LocationMapActivity extends AppCompatActivity {
                     fitSinglePoint(surface, lat, lng);
                 }
                 carLocationFitted = true;
+            } else if (recenterOnCar) {
+                surface.animateTo(lat, lng);
             }
         } catch (RuntimeException mapHiccup) {
             LocationStore.diag("[map] status update failed: " + mapHiccup);
+        }
+    }
+
+    private void refreshFromMap() {
+        if (repository == null) {
+            Toast.makeText(this, R.string.map_refresh_no_session, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        startRefreshing();
+        repository.refreshFromUi(new BydRepository.RefreshCallback() {
+            @Override
+            public void onSuccess(VehicleStatus status) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (status != null && status.hasLocation()) {
+                        applyStatus(status, true);
+                    } else {
+                        if (status != null) {
+                            soc = status.soc;
+                            rangeKm = status.rangeKm;
+                            charging = status.isCharging();
+                            bindSheet();
+                        } else {
+                            bindFreshness();
+                        }
+                    }
+                    stopRefreshing();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    stopRefreshing();
+                    String text = (message != null && !message.trim().isEmpty())
+                            ? message
+                            : getString(R.string.map_refresh_no_session);
+                    Toast.makeText(LocationMapActivity.this, text, Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+    }
+
+    private void startRefreshing() {
+        View button = findViewById(R.id.btnMapRefresh);
+        if (button != null) {
+            button.setEnabled(false);
+            button.setAlpha(0.35f);
+        }
+        Toast.makeText(this, R.string.map_refresh_running, Toast.LENGTH_SHORT).show();
+        ui.removeCallbacks(refreshWatchdog);
+        ui.postDelayed(refreshWatchdog, REFRESH_WATCHDOG_MS);
+    }
+
+    private void stopRefreshing() {
+        ui.removeCallbacks(refreshWatchdog);
+        if (isFinishing() || isDestroyed()) return;
+        View button = findViewById(R.id.btnMapRefresh);
+        if (button != null) {
+            button.setEnabled(true);
+            button.setAlpha(1f);
         }
     }
 
@@ -489,6 +562,7 @@ public class LocationMapActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(refreshWatchdog);
         if (repository != null) repository.removeStatusListener(statusListener);
         if (surface != null) surface.onDestroy();
         super.onDestroy();

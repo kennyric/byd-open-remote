@@ -570,10 +570,12 @@ public class LocationFeatureTest {
     }
 
     @Test
-    public void locationMapLayoutDoesNotExposeBtnMapRefresh() throws Exception {
+    public void locationMapLayoutExposesBtnMapRefresh() throws Exception {
         final String androidNs = "http://schemas.android.com/apk/res/android";
         int refreshId = app.getResources().getIdentifier("btnMapRefresh", "id", app.getPackageName());
         boolean foundInLayout = false;
+        boolean hasRefreshIcon = false;
+        boolean hasRefreshDesc = false;
 
         XmlResourceParser parser = app.getResources().getLayout(R.layout.activity_location_map);
         try {
@@ -582,14 +584,20 @@ public class LocationFeatureTest {
                 if (event == XmlPullParser.START_TAG) {
                     int attrResId = parser.getAttributeResourceValue(androidNs, "id", 0);
                     String rawId = parser.getAttributeValue(androidNs, "id");
-                    if ((refreshId != 0 && attrResId == refreshId)
+                    boolean isRefreshButton = (refreshId != 0 && attrResId == refreshId)
                             || "@id/btnMapRefresh".equals(rawId)
-                            || "@+id/btnMapRefresh".equals(rawId)) {
+                            || "@+id/btnMapRefresh".equals(rawId)
+                            || (attrResId != 0 && "btnMapRefresh".equals(safeResourceEntryName(attrResId)));
+                    if (isRefreshButton) {
                         foundInLayout = true;
-                        break;
-                    }
-                    if (attrResId != 0 && "btnMapRefresh".equals(safeResourceEntryName(attrResId))) {
-                        foundInLayout = true;
+                        int srcResId = parser.getAttributeResourceValue(androidNs, "src", 0);
+                        String rawSrc = parser.getAttributeValue(androidNs, "src");
+                        hasRefreshIcon = (srcResId != 0 && "ic_map_refresh".equals(safeResourceEntryName(srcResId)))
+                                || "@drawable/ic_map_refresh".equals(rawSrc);
+                        int descResId = parser.getAttributeResourceValue(androidNs, "contentDescription", 0);
+                        String rawDesc = parser.getAttributeValue(androidNs, "contentDescription");
+                        hasRefreshDesc = (descResId != 0 && "map_refresh".equals(safeResourceEntryName(descResId)))
+                                || "@string/map_refresh".equals(rawDesc);
                         break;
                     }
                 }
@@ -599,7 +607,9 @@ public class LocationFeatureTest {
             parser.close();
         }
 
-        assertFalse("LocationMapActivity layout must not expose btnMapRefresh", foundInLayout);
+        assertTrue("LocationMapActivity layout must expose btnMapRefresh", foundInLayout);
+        assertTrue("btnMapRefresh must use ic_map_refresh", hasRefreshIcon);
+        assertTrue("btnMapRefresh must use map_refresh contentDescription", hasRefreshDesc);
     }
 
     private String safeResourceEntryName(int resId) {
